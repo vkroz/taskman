@@ -3,3 +3,7 @@
 _taskman.lock
 
 .cache/
+
+# The configuration of a deployment: keep it out of version control.
+deploy/*/*.env
+!deploy/*/example.env

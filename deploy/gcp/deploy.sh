@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Deploy one Taskman image to a Google Cloud environment.
 #
-#   deploy/gcp/deploy.sh deploy/gcp/nemos-infra.env IMAGE
+#   deploy/gcp/deploy.sh CONFIG IMAGE
 #
-# IMAGE is a pushed image reference; the workflow passes a digest. The steps:
+# CONFIG is your copy of deploy/gcp/example.env. IMAGE is a pushed image
+# reference; the workflow passes a digest. The steps:
 #
 # 1. Update the schema job and run it: taskman db upgrade creates or upgrades the
 #    schema. When it fails, the deployment stops: the job has the new image, and the
@@ -16,8 +17,8 @@
 # image. Deploy again, with the new image after a fix or with the previous image.
 # gcloud run deploy fails when the new revision does not start.
 #
-# The GitHub workflow .github/workflows/deploy-nemos-infra.yml runs this script. A
-# person runs it the same way with their own gcloud sign-in.
+# The GitHub workflow .github/workflows/deploy-gcp.yml runs this script. A person
+# runs it the same way with their own gcloud sign-in.
 set -euo pipefail
 
 if [[ $# -ne 2 ]]; then
@@ -26,7 +27,7 @@ if [[ $# -ne 2 ]]; then
 fi
 config=$1
 image=$2
-# shellcheck source=deploy/gcp/nemos-infra.env
+# shellcheck source=deploy/gcp/example.env
 source "$config"
 
 connection="$PROJECT_ID:$REGION:$SQL_INSTANCE"

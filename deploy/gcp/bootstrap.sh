@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Set up the Google Cloud resources of a Taskman environment once, before the first
-# deployment. Run it as a project owner:
+# deployment. Run it as a project owner, with your copy of deploy/gcp/example.env:
 #
-#   deploy/gcp/bootstrap.sh deploy/gcp/nemos-infra.env
+#   deploy/gcp/bootstrap.sh ~/.config/taskman/gcp.env
 #
 # A repeated run creates only what is missing and never replaces a password. It
 # creates: the APIs, the Artifact Registry repository, the service accounts and their
@@ -15,9 +15,10 @@
 # password yet but the database or the user already exists, these names belong to
 # something else: the script stops before it sets up any resource.
 #
-# It prints the two GitHub variables of the deployment workflow, the service address
-# for PUBLIC_URL, and the OAuth redirect URI at the end. docs/deploy-gcp.md, "Set up
-# the environment once", gives the order of the setup steps.
+# It prints the service address for PUBLIC_URL, the OAuth redirect URI, and the
+# commands that set the three variables of the GitHub environment gcp at the end.
+# docs/deploy-gcp.md, "Set up the environment once", gives the order of the setup
+# steps.
 set -euo pipefail
 
 if [[ $# -ne 1 ]]; then
@@ -25,10 +26,10 @@ if [[ $# -ne 1 ]]; then
   exit 2
 fi
 config=$1
-# shellcheck source=deploy/gcp/nemos-infra.env
+# shellcheck source=deploy/gcp/example.env
 source "$config"
-# The GitHub environment has the name of the configuration file.
-environment=$(basename "$config" .env)
+# The GitHub environment of the workflow deploy-gcp.yml.
+environment=gcp
 
 project=(--project "$PROJECT_ID")
 instance=(--instance "$SQL_INSTANCE" "${project[@]}")
@@ -249,15 +250,20 @@ url=${PUBLIC_URL:-https://$SERVICE-$number.$REGION.run.app}
 
 cat <<EOF
 
-Done. In GitHub, create the environment $environment of $GITHUB_REPOSITORY, limit its
-deployment branches to $DEPLOY_BRANCH, and set these variables on it:
-
-  GCP_WORKLOAD_IDENTITY_PROVIDER=$pool/providers/$WIF_PROVIDER
-  GCP_DEPLOYER_SERVICE_ACCOUNT=$(account "$DEPLOYER_SA")
-
+Done.
 Service address: $url
-Set PUBLIC_URL=$url in $config.
 OAuth redirect URI of browser login: $url/auth/callback
+
+Set PUBLIC_URL=$url in $config.
+
+In GitHub, create the environment $environment of $GITHUB_REPOSITORY and limit its
+deployment branches to $DEPLOY_BRANCH. Then set its variables with the GitHub CLI:
+
+  gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER --repo $GITHUB_REPOSITORY --env $environment --body $pool/providers/$WIF_PROVIDER
+  gh variable set GCP_DEPLOYER_SERVICE_ACCOUNT --repo $GITHUB_REPOSITORY --env $environment --body $(account "$DEPLOYER_SA")
+  gh variable set DEPLOY_CONFIG --repo $GITHUB_REPOSITORY --env $environment < $config
+
+DEPLOY_CONFIG holds the content of $config. Set it again after each change of the file.
 
 Check the providers of the pool $WIF_POOL above: each one that admits $GITHUB_REPOSITORY
 can sign in as the deployer, so its condition must admit only branches that you trust.
