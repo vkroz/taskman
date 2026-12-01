@@ -25,7 +25,7 @@ class Api:
     def __init__(self, store):
         self.store = store
         self.server = ThreadingHTTPServer(("localhost", 0), _make_handler(store))
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.base = f"http://localhost:{self.server.server_port}"
 
     def raw(self, path, data=None):

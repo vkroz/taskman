@@ -51,7 +51,7 @@ def complete(item):
 def server(settings):
     store = open_sql_store(settings, actor="UI")
     http = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(store))
-    thread = threading.Thread(target=http.serve_forever, daemon=True)
+    thread = threading.Thread(target=http.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
         yield f"http://127.0.0.1:{http.server_port}"
