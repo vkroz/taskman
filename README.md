@@ -9,11 +9,13 @@ The browser UI creates tasks and displays their hierarchy, status and evidence. 
 Requires Python 3.11+, [uv](https://docs.astral.sh/uv/) and the coding tools you want to use.
 
 ```sh
-uv tool install 'git+https://github.com/vkroz/taskman.git#subdirectory=taskman'
+uv tool install 'git+https://github.com/vkroz/taskman.git@main#subdirectory=taskman'
 taskman install --platform codex --platform claude-code
 ```
 
 Choose either platform or repeat `--platform` for both. `taskman` and `tm` are equivalent commands. Start a fresh coding session after installing the plugin.
+
+Both commands install from `main`, the production branch. If an earlier install registered the plugin from `vkroz/taskman` without `@main`, `taskman install` reports a conflict. Remove the old registration with `claude plugin marketplace remove taskman` or `codex plugin marketplace remove taskman`, then run `taskman install` again.
 
 For a local checkout under development:
 
@@ -140,7 +142,7 @@ taskman activity TM-42
 
 `context` includes the activity of the item. A done item keeps its position among its siblings.
 
-`taskman db upgrade` creates the schema in a new database and upgrades an older one. It does nothing when the schema is current. The postgres backend needs the `postgres` extra: `uv tool install 'taskman[postgres] @ git+https://github.com/vkroz/taskman.git#subdirectory=taskman'`.
+`taskman db upgrade` creates the schema in a new database and upgrades an older one. It does nothing when the schema is current. The postgres backend needs the `postgres` extra: `uv tool install 'taskman[postgres] @ git+https://github.com/vkroz/taskman.git@main#subdirectory=taskman'`.
 
 SQLite:
 
@@ -200,7 +202,7 @@ To run the same image on Google Cloud Run with Cloud SQL, follow [docs/deploy-gc
 
 ### Log in
 
-Install the CLI from `staging`, as [Install](#install) shows. The CLI on `main` has no `auth` command.
+Install the CLI as [Install](#install) shows.
 
 On a computer with a browser:
 
@@ -235,7 +237,7 @@ The `/auth/token` page shows the same list after you sign in, with a Revoke butt
 A cloud agent session starts without the CLI, the server address and a token. Set these items one time in the settings of the cloud environment, never in the repository:
 
 1. Network access: allow the exact host of the server, for example `taskman.example.com`. Do not allow a wildcard such as `*.run.app`, because it opens every service in that domain. Allow all HTTP methods: the CLI sends each change as a POST request.
-2. Setup step: install the CLI from the branch that the server deploys from. Use the `staging` command in [Install](#install).
+2. Setup step: install the CLI with the `uv tool install` command in [Install](#install).
 3. `TASKMAN_SERVER_URL`: set the server address as a plain variable, for example `https://taskman.example.com`. The address is not a secret.
 4. Token: on your computer, open `https://taskman.example.com/auth/token` and sign in. The page shows a token one time. Give it to the environment in one of two ways:
    - The platform proxy adds the token to each request: save the token as a network secret for the host. For a Claude Code network secret, use the header `Authorization` and the prefix `Bearer`. Then set the plain variable `TASKMAN_TOKEN=proxy-injected`. The proxy replaces this placeholder.
