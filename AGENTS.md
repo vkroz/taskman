@@ -18,7 +18,7 @@ Work only in this repository. Any change to another repository needs the owner's
 
 `taskman/` is the Python 3.11+ CLI. `src/taskman/commands/` implements Typer commands. Commands use the storage interface in `src/taskman/storage/store.py` and check lifecycle rules through `src/taskman/lifecycle.py`. `src/taskman/storage/sql_store.py` is the SQL backend (SQLite and Postgres) for the model in `docs/data-model.md`; `settings.py`, `sql.py` and `schema.py` beside it hold the settings, connections and schema versions. `tests/` mirrors those behaviors with pytest; `tests/test_storage_contract.py` holds the cases every SQL backend must pass.
 
-`taskman/Dockerfile`, `.github/workflows/` and `deploy/` hold the image, the continuous integration (CI) and the deployment scripts; an operator deploys to Google Cloud by hand with `deploy/gcp/deploy.sh` (`docs/adrs/0001-deploy-the-server-to-google-cloud.md`). This repository holds no values of a private deployment, and GitHub Actions does not deploy; never add either (`docs/adrs/0002-keep-deployment-configuration-out-of-the-repository.md`).
+`taskman/Dockerfile` and `deploy/` hold the image and the deployment scripts; an operator deploys to Google Cloud by hand with `deploy/gcp/deploy.sh` (`docs/adrs/0001-deploy-the-server-to-google-cloud.md`). This repository holds no values of a private deployment, and GitHub Actions does not deploy; never add either (`docs/adrs/0002-keep-deployment-configuration-out-of-the-repository.md`). The repository has no continuous integration (CI) until the local and manual deployments are settled; run the tests locally.
 
 ## Build, Test, and Development Commands
 
@@ -26,10 +26,10 @@ Run Python commands from `taskman/`:
 
 ```bash
 uv sync --extra dev --extra postgres --extra ui   # create/update the development environment
-uv run playwright install chromium   # install the browser of the browser tests; CI adds --with-deps for its system libraries
+uv run playwright install chromium   # install the browser of the browser tests; add --with-deps on Linux for its system libraries
 uv run pytest                   # run the full test suite; Postgres tests skip without a test database
 TASKMAN_TEST_DATABASE_URL=postgresql://user:pass@host:5432/taskman_test uv run pytest   # include Postgres; the name must end in _test
-TASKMAN_TEST_REQUIRE_BROWSER=1 uv run pytest   # as in CI: browser tests fail, not skip, without Playwright or Chromium
+TASKMAN_TEST_REQUIRE_BROWSER=1 uv run pytest   # browser tests fail, not skip, without Playwright or Chromium
 uv run pytest tests/test_model_names.py -q
 uv run taskman --help           # exercise the local CLI entry point
 ```

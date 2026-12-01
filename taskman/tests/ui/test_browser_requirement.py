@@ -1,5 +1,5 @@
 """The browser tests skip without Playwright or Chromium, and fail instead with
-``TASKMAN_TEST_REQUIRE_BROWSER=1``, as in CI. Each case runs one browser test in
+``TASKMAN_TEST_REQUIRE_BROWSER=1``. Each case runs one browser test in
 its own pytest process.
 """
 from __future__ import annotations

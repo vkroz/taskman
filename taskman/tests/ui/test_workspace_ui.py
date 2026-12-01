@@ -3,7 +3,7 @@
 Each test drives Chromium through Playwright. A session server serves read-only
 checks; tests that change data get their own server on a copy of the seed. The
 tests are marked ``ui`` and skip when Playwright or its browser is missing. With
-``TASKMAN_TEST_REQUIRE_BROWSER=1``, as in CI, they fail instead.
+``TASKMAN_TEST_REQUIRE_BROWSER=1``, they fail instead.
 """
 from __future__ import annotations
 

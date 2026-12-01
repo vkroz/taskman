@@ -39,7 +39,7 @@ The script:
 
 A failure at any step stops the deployment. A failed build changes nothing in Google Cloud. A failed schema upgrade leaves the new image on the job only: the service keeps its previous image. The server listens only after it connects to the database and finds the current schema. Thus `gcloud run deploy` fails when the new revision cannot start, and the previous revision continues to serve.
 
-Pull requests to this repository run the checks of [`ci.yml`](../.github/workflows/ci.yml). Deploy a commit only after its checks pass.
+The repository has no continuous integration (CI) for now. Before you deploy a commit, run `uv run pytest` in `taskman/` and `shellcheck -x deploy/gcp/*.sh`, and deploy only when both pass.
 
 The service runs `taskman serve` on port 8080, with 1 CPU (central processing unit), 512 MiB (mebibytes) of memory, 0 to 3 instances and a request timeout of 120 seconds. Each instance keeps one database connection. When the connection breaks, for example after a Cloud SQL restart, the next call opens a new connection. A connection that drops with no signal is found within 5 seconds. The first `/readyz` after such a drop can fail one probe. `/readyz` answers 503 only while the database is away. A liveness probe calls `/readyz` every 30 seconds, and after 3 failures Cloud Run replaces the instance.
 

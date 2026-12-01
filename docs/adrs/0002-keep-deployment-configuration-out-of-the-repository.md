@@ -14,7 +14,7 @@ The logs of GitHub Actions in a public repository are public. A deployment run p
 
 - **Template in the repository, values outside.** [`deploy/gcp/example.env`](../../deploy/gcp/example.env) names every setting, with example values. An operator copies it to a location outside version control and sets the values. Git ignores `deploy/*/*.env` except the template.
 - **Deployment by hand.** The operator runs [`deploy/gcp/deploy.sh`](../../deploy/gcp/deploy.sh) with the path of the copy, from a clean checkout and with their own `gcloud` sign-in. Without an image argument, the script builds the image of the commit for `linux/amd64`, pushes it, and deploys it by digest. With an image argument, it deploys that image, for example to roll back.
-- **No deployment from GitHub Actions.** The repository has no deployment workflow, no GitHub environment, and no Workload Identity Federation setup. `ci.yml` still checks each pull request.
+- **No deployment from GitHub Actions.** The repository has no deployment workflow, no GitHub environment, and no Workload Identity Federation setup. The repository removed its CI workflow `ci.yml` on Dec 1, 2026, until the local and manual deployments are settled.
 - **Generic documents.** The runbook [Run the Taskman server on Google Cloud](../deploy-gcp.md) and ADR 0001 name settings, for example `PROJECT_ID`, not their values.
 - **Local and AWS.** The local target is the Docker Compose stack in `taskman/`; it needs no private values. The repository has no AWS scripts yet; the runbook lists the equivalent AWS services. An AWS deployment follows the same split.
 
