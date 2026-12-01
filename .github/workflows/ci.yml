@@ -1,11 +1,9 @@
-# Checks of every pull request, and of each push to staging (staging.yml calls this
-# workflow before it requests a deployment). The commands are those of AGENTS.md, "Build, Test, and
-# Development Commands".
+# Checks of every pull request. The commands are those of AGENTS.md, "Build, Test,
+# and Development Commands".
 name: CI
 
 on:
   pull_request:
-  workflow_call:
 
 permissions:
   contents: read

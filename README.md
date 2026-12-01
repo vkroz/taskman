@@ -196,7 +196,7 @@ Replace `<printed token>` with the token that `token create` printed. Git ignore
 
 On Linux with umask 077, the container user cannot read the password file: run `chmod 644 .secrets/db_password`. The server does not connect again after Postgres restarts: run `docker compose restart server`. To change the password, change it in Postgres or delete all local data with `docker compose down -v`: Postgres reads the file only when it creates its data volume.
 
-To run the same image on Google Cloud Run with Cloud SQL, follow [docs/deploy-gcp.md](docs/deploy-gcp.md). `deploy/gcp/` holds the scripts that set up a project and deploy to it, and the templates of their configuration file and deployment workflow. Your copies of the templates live in a private repository of your own, which deploys each push to the `staging` branch. [`deploy/README.md`](deploy/README.md) lists the deployment targets.
+To run the same image on Google Cloud Run with Cloud SQL, follow [docs/deploy-gcp.md](docs/deploy-gcp.md). `deploy/gcp/` holds the scripts that set up a project and deploy to it, and the template of their configuration file. Your copy of the template stays outside version control, and you run `deploy.sh` by hand. [`deploy/README.md`](deploy/README.md) lists the deployment targets.
 
 ### Log in
 

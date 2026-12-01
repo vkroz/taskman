@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Deploy one Taskman image to a Google Cloud environment.
+# Deploy Taskman to a Google Cloud environment.
 #
-#   deploy/gcp/deploy.sh CONFIG IMAGE
+#   deploy/gcp/deploy.sh CONFIG          build the current commit, push it, deploy it
+#   deploy/gcp/deploy.sh CONFIG IMAGE    deploy a pushed image, for example to roll back
 #
-# CONFIG is your copy of deploy/gcp/example.env. IMAGE is a pushed image
-# reference; the workflow passes a digest. The steps:
+# CONFIG is your copy of deploy/gcp/example.env. Run the script with your own gcloud
+# sign-in. Without IMAGE, the script needs a clean checkout and Docker with buildx: it
+# builds taskman/Dockerfile for linux/amd64, pushes it to Artifact Registry with the
+# commit as its tag, and deploys it by digest. The steps:
 #
 # 1. Update the schema job and run it: taskman db upgrade creates or upgrades the
 #    schema. When it fails, the deployment stops: the job has the new image, and the
@@ -16,17 +19,15 @@
 # A failure in step 2 leaves the job on the new image and the service on its current
 # image. Deploy again, with the new image after a fix or with the previous image.
 # gcloud run deploy fails when the new revision does not start.
-#
-# The GitHub workflow .github/workflows/deploy-gcp.yml runs this script. A person
-# runs it the same way with their own gcloud sign-in.
 set -euo pipefail
 
-if [[ $# -ne 2 ]]; then
-  echo "usage: $0 CONFIG IMAGE" >&2
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+  echo "usage: $0 CONFIG [IMAGE]" >&2
   exit 2
 fi
 config=$1
-image=$2
+image=${2:-}
+root=$(cd "$(dirname "$0")/../.." && pwd)
 # shellcheck source=deploy/gcp/example.env
 source "$config"
 
@@ -50,7 +51,6 @@ database_env=(
 )
 database_secret="TASKMAN_DB_PASSWORD=$SECRET_DB_PASSWORD:latest"
 runtime=(
-  --image "$image"
   --service-account "$(account "$SERVER_SA")"
   --set-cloudsql-instances "$connection"
   --labels app=taskman
@@ -78,8 +78,28 @@ if [[ -n ${GOOGLE_CLIENT_ID:-} ]]; then
   service_secrets+=",TASKMAN_GOOGLE_CLIENT_SECRET=$SECRET_GOOGLE_CLIENT:latest"
 fi
 
+if [[ -z $image ]]; then
+  if [[ -n $(git -C "$root" status --porcelain) ]]; then
+    echo "The checkout $root has uncommitted changes. Commit or stash them: the image tag names one commit." >&2
+    exit 2
+  fi
+  registry="$REGION-docker.pkg.dev"
+  repository="$registry/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME"
+  commit=$(git -C "$root" rev-parse HEAD)
+  metadata=$(mktemp)
+  trap 'rm -f "$metadata"' EXIT
+  echo "Building $repository:$commit"
+  gcloud auth configure-docker "$registry" --quiet
+  # linux/amd64: Cloud Run runs amd64 images, also when the build runs on an arm64 Mac.
+  docker buildx build --platform linux/amd64 --push --tag "$repository:$commit" \
+    --label "org.opencontainers.image.revision=$commit" \
+    --metadata-file "$metadata" "$root/taskman"
+  digest=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$metadata")
+  image="$repository@$digest"
+fi
+
 echo "Upgrading the schema with $image"
-gcloud run jobs deploy "$UPGRADE_JOB" "${common[@]}" "${runtime[@]}" \
+gcloud run jobs deploy "$UPGRADE_JOB" "${common[@]}" --image "$image" "${runtime[@]}" \
   --set-env-vars "$(env_vars "${database_env[@]}")" \
   --set-secrets "$database_secret" \
   --args db,upgrade \
@@ -89,7 +109,7 @@ gcloud run jobs execute "$UPGRADE_JOB" "${common[@]}" --wait
 echo "Deploying $SERVICE"
 # Without --[no-]allow-unauthenticated and --[no-]invoker-iam-check, gcloud changes no
 # IAM setting: the service keeps the public setting of bootstrap.sh.
-gcloud run deploy "$SERVICE" "${common[@]}" "${runtime[@]}" \
+gcloud run deploy "$SERVICE" "${common[@]}" --image "$image" "${runtime[@]}" \
   --set-env-vars "$(env_vars "${service_env[@]}")" \
   --set-secrets "$service_secrets" \
   --port 8080 --ingress all --cpu 1 --memory 512Mi --min-instances 0 --max-instances 3 \
