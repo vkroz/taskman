@@ -59,3 +59,38 @@ def test_install_failure_is_not_reported_as_success(monkeypatch):
     assert result.exit_code != 0
     assert "Installed Taskman" not in result.output
     assert "taskman auth login" not in result.output
+
+
+def fake_host(monkeypatch, marketplaces):
+    monkeypatch.setattr(module.shutil, "which", lambda cmd: cmd)
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, json.dumps(marketplaces) if "list" in args else "ok", "")
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    return calls
+
+
+def test_default_source_is_the_production_branch(monkeypatch):
+    calls = fake_host(monkeypatch, [])
+    result = CliRunner().invoke(app, ["install", "--platform", "codex", "--platform", "claude-code"])
+    assert result.exit_code == 0, result.output
+    assert [c[-1] for c in calls if c[1:4] == ["plugin", "marketplace", "add"]] == ["vkroz/taskman@main", "vkroz/taskman@main"]
+
+
+def test_registration_with_the_same_ref_is_reused(monkeypatch):
+    calls = fake_host(monkeypatch, [{"name": "taskman", "source": "github", "repo": "vkroz/taskman", "ref": "main"}])
+    result = CliRunner().invoke(app, ["install", "--platform", "claude-code"])
+    assert result.exit_code == 0, result.output
+    assert not [c for c in calls if c[1:4] == ["plugin", "marketplace", "add"]]
+    assert ["claude", "plugin", "marketplace", "update", "taskman"] in calls
+
+
+def test_registration_of_the_default_branch_is_a_conflict(monkeypatch):
+    calls = fake_host(monkeypatch, [{"name": "taskman", "source": "github", "repo": "vkroz/taskman"}])
+    result = CliRunner().invoke(app, ["install", "--platform", "claude-code"])
+    assert result.exit_code != 0
+    assert "'vkroz/taskman'" in result.output
+    assert all("list" in call for call in calls)

@@ -27,6 +27,9 @@ class Platform:
             if existing is None:
                 return False
             current = (existing.get("marketplaceSource") or {}).get("source") or existing.get("path") or existing.get("repo")
+            ref = existing.get("ref") or (existing.get("marketplaceSource") or {}).get("ref")
+            if ref and isinstance(current, str) and "@" not in current:
+                current = f"{current}@{ref}"
             if current != source:
                 raise typer.BadParameter(f"{self.executable} already has a taskman marketplace from {current!r}; choose that source or remove that registration explicitly")
             return True
@@ -54,7 +57,7 @@ def run(args: list[str]) -> str:
 
 def install(
     platform: list[str] | None = typer.Option(None, "--platform", help="Target platform; repeat to install into multiple hosts."),
-    source: str = typer.Option("vkroz/taskman", "--source", help="GitHub repository or local Taskman checkout."),
+    source: str = typer.Option("vkroz/taskman@main", "--source", help="GitHub repository as OWNER/REPO@REF, or a local Taskman checkout."),
     list_platforms: bool = typer.Option(False, "--list-platforms", help="Show supported installation adapters."),
 ) -> None:
     """Install the plugin into selected platforms; the Taskman CLI is shared."""
