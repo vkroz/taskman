@@ -342,10 +342,10 @@ Each person does these steps on a computer with a browser. They need [uv](https:
 
    Output: a version, for example `uv 0.13.7 (Homebrew 2026-11-03 aarch64-apple-darwin)`. If the shell cannot find the command, install uv as its [installation page](https://docs.astral.sh/uv/getting-started/installation/) shows.
 
-2. Install the CLI from `staging`. The CLI on `main` has no `auth` command.
+2. Install the CLI from `main`, the production branch.
 
    ```bash
-   uv tool install --force 'git+https://github.com/vkroz/taskman.git@staging#subdirectory=taskman'
+   uv tool install --force 'git+https://github.com/vkroz/taskman.git@main#subdirectory=taskman'
    ```
 
    Output: the installed packages, then `Installed 2 executables: taskman, tm`.
