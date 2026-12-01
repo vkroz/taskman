@@ -18,7 +18,7 @@ Work only in this repository. Any change to another repository needs the owner's
 
 `taskman/` is the Python 3.11+ CLI. `src/taskman/commands/` implements Typer commands. Commands use the storage interface in `src/taskman/storage/store.py` and check lifecycle rules through `src/taskman/lifecycle.py`. `src/taskman/storage/sql_store.py` is the SQL backend (SQLite and Postgres) for the model in `docs/data-model.md`; `settings.py`, `sql.py` and `schema.py` beside it hold the settings, connections and schema versions. `tests/` mirrors those behaviors with pytest; `tests/test_storage_contract.py` holds the cases every SQL backend must pass.
 
-`taskman/Dockerfile`, `.github/workflows/` and `deploy/` hold the image, the continuous integration (CI) and the deployment scripts; each push to `staging` deploys to Google Cloud (`docs/adrs/0001-deploy-the-server-to-google-cloud.md`). The repository holds no values of a private deployment: they live in a configuration file outside version control and in the GitHub environment `gcp` (`docs/adrs/0002-keep-deployment-configuration-out-of-the-repository.md`).
+`taskman/Dockerfile`, `.github/workflows/` and `deploy/` hold the image, the continuous integration (CI) and the deployment scripts; each push to `staging` is checked, then deployed by a private deployment repository (`docs/adrs/0001-deploy-the-server-to-google-cloud.md`). This repository holds no values of a private deployment and runs no deployment; never add them (`docs/adrs/0002-keep-deployment-configuration-out-of-the-repository.md`).
 
 ## Build, Test, and Development Commands
 

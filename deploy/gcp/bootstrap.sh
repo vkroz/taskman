@@ -2,7 +2,7 @@
 # Set up the Google Cloud resources of a Taskman environment once, before the first
 # deployment. Run it as a project owner, with your copy of deploy/gcp/example.env:
 #
-#   deploy/gcp/bootstrap.sh ~/.config/taskman/gcp.env
+#   deploy/gcp/bootstrap.sh ../taskman-deploy/gcp/production.env
 #
 # A repeated run creates only what is missing and never replaces a password. It
 # creates: the APIs, the Artifact Registry repository, the service accounts and their
@@ -15,8 +15,8 @@
 # password yet but the database or the user already exists, these names belong to
 # something else: the script stops before it sets up any resource.
 #
-# It prints the service address for PUBLIC_URL, the OAuth redirect URI, and the
-# commands that set the three variables of the GitHub environment gcp at the end.
+# It prints the values of PROJECT_NUMBER and PUBLIC_URL and the OAuth redirect URI
+# at the end.
 # docs/deploy-gcp.md, "Set up the environment once", gives the order of the setup
 # steps.
 set -euo pipefail
@@ -28,8 +28,6 @@ fi
 config=$1
 # shellcheck source=deploy/gcp/example.env
 source "$config"
-# The GitHub environment of the workflow deploy-gcp.yml.
-environment=gcp
 
 project=(--project "$PROJECT_ID")
 instance=(--instance "$SQL_INSTANCE" "${project[@]}")
@@ -254,20 +252,15 @@ Done.
 Service address: $url
 OAuth redirect URI of browser login: $url/auth/callback
 
-Set PUBLIC_URL=$url in $config.
+Set these values in $config:
 
-In GitHub, create the environment $environment of $GITHUB_REPOSITORY and limit its
-deployment branches to $DEPLOY_BRANCH. Then set its variables with the GitHub CLI:
-
-  gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER --repo $GITHUB_REPOSITORY --env $environment --body $pool/providers/$WIF_PROVIDER
-  gh variable set GCP_DEPLOYER_SERVICE_ACCOUNT --repo $GITHUB_REPOSITORY --env $environment --body $(account "$DEPLOYER_SA")
-  gh variable set DEPLOY_CONFIG --repo $GITHUB_REPOSITORY --env $environment < $config
-
-DEPLOY_CONFIG holds the content of $config. Set it again after each change of the file.
+  PROJECT_NUMBER=$number
+  PUBLIC_URL=$url
 
 Check the providers of the pool $WIF_POOL above: each one that admits $GITHUB_REPOSITORY
 can sign in as the deployer, so its condition must admit only branches that you trust.
 
-Next: set up the GitHub environment, then merge to $DEPLOY_BRANCH. The first
-deployment replaces the placeholder image.
+Next: commit $config and the deployment workflow (deploy/gcp/example-workflow.yml) to
+$DEPLOY_BRANCH of $GITHUB_REPOSITORY, and run the workflow. The first deployment
+replaces the placeholder image.
 EOF

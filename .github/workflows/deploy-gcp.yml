@@ -1,88 +1,90 @@
-# Deploy the Taskman server to Google Cloud whenever a change lands on the staging
-# branch (a merged pull request or a push).
+# Reusable workflow: deploy the Taskman server to Google Cloud.
 #
-# The repository holds no project names. The GitHub environment gcp holds them in
-# three variables: DEPLOY_CONFIG, the content of a copy of deploy/gcp/example.env,
-# and the two values of the Workload Identity Federation sign-in.
-# deploy/gcp/bootstrap.sh creates the Google Cloud resources and prints the commands
-# that set the variables. docs/deploy-gcp.md, "Set up the environment once",
-# describes the setup.
+# A private deployment repository calls this workflow; deploy/gcp/example-workflow.yml
+# is the template of the caller. The run, its logs and the configuration file stay in
+# the private repository, so this public repository holds no project names.
 #
-# The workflow runs the CI checks, builds the image, pushes it to Artifact Registry,
+# The workflow checks out the caller (the configuration file) and the Taskman source
+# at taskman-ref. It signs in to Google Cloud through Workload Identity Federation as
+# DEPLOYER_SA, builds the image of taskman/Dockerfile, pushes it to Artifact Registry,
 # and runs deploy/gcp/deploy.sh: the schema job first, then the service.
+# docs/deploy-gcp.md, "Set up the environment once", describes the setup.
 name: Deploy to Google Cloud
 
 on:
-  push:
-    branches: [staging]
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      config:
+        description: Path of the configuration file in the caller repository.
+        required: true
+        type: string
+      taskman-ref:
+        description: Branch, tag or commit of the Taskman source to deploy.
+        required: false
+        type: string
+        default: staging
+      taskman-repository:
+        description: Repository of the Taskman source.
+        required: false
+        type: string
+        default: vkroz/taskman
 
 permissions:
   contents: read
 
-# One staging deployment at a time, in order; a running deployment is never
-# cancelled. A manual run from another branch only runs the checks, in its own group.
-concurrency:
-  group: deploy-gcp-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  checks:
-    uses: ./.github/workflows/ci.yml
-
   deploy:
     name: Build and deploy
-    needs: checks
-    if: github.ref == 'refs/heads/staging'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    environment:
-      name: gcp
     permissions:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the configuration
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: config
 
-      - name: Check the one-time setup
-        # bootstrap.sh prints the commands that set these variables of the GitHub
-        # environment gcp. Without them, the sign-in fails with an unclear error.
-        env:
-          CONFIG: ${{ vars.DEPLOY_CONFIG }}
-          PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          DEPLOYER: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
-        run: |
-          missing=()
-          [[ -n $CONFIG ]] || missing+=(DEPLOY_CONFIG)
-          [[ -n $PROVIDER ]] || missing+=(GCP_WORKLOAD_IDENTITY_PROVIDER)
-          [[ -n $DEPLOYER ]] || missing+=(GCP_DEPLOYER_SERVICE_ACCOUNT)
-          if (( ${#missing[@]} )); then
-            echo "::error title=Google Cloud setup missing::Set ${missing[*]} on the GitHub environment gcp. A project owner runs deploy/gcp/bootstrap.sh once; it creates the resources and prints the commands that set them. See docs/deploy-gcp.md, 'Set up the environment once'."
-            exit 1
-          fi
+      - name: Check out Taskman
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.taskman-repository }}
+          ref: ${{ inputs.taskman-ref }}
+          path: taskman
 
-      - name: Read the environment configuration
+      - name: Read the configuration
         id: config
         env:
-          CONFIG: ${{ vars.DEPLOY_CONFIG }}
+          CONFIG: config/${{ inputs.config }}
         run: |
-          file="$RUNNER_TEMP/gcp.env"
-          printf '%s\n' "$CONFIG" > "$file"
-          source "$file"
+          if [[ ! -f $CONFIG ]]; then
+            echo "::error title=Configuration missing::$CONFIG does not exist in the caller repository."
+            exit 1
+          fi
+          # shellcheck source=/dev/null
+          source "$CONFIG"
+          if [[ -z ${PROJECT_NUMBER:-} ]]; then
+            echo "::error title=PROJECT_NUMBER missing::Set PROJECT_NUMBER in $CONFIG. bootstrap.sh prints it. See docs/deploy-gcp.md, 'Set up the environment once'."
+            exit 1
+          fi
           registry="$REGION-docker.pkg.dev"
           {
-            echo "file=$file"
+            echo "file=$GITHUB_WORKSPACE/$CONFIG"
             echo "project=$PROJECT_ID"
             echo "registry=$registry"
             echo "image=$registry/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME"
+            echo "provider=projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/$WIF_POOL/providers/$WIF_PROVIDER"
+            echo "deployer=$DEPLOYER_SA@$PROJECT_ID.iam.gserviceaccount.com"
+            echo "revision=$(git -C taskman rev-parse HEAD)"
           } >> "$GITHUB_OUTPUT"
 
       - name: Sign in to Google Cloud
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
           project_id: ${{ steps.config.outputs.project }}
-          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+          workload_identity_provider: ${{ steps.config.outputs.provider }}
+          service_account: ${{ steps.config.outputs.deployer }}
 
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
@@ -95,27 +97,25 @@ jobs:
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: taskman
+          context: taskman/taskman
           push: true
-          tags: |
-            ${{ steps.config.outputs.image }}:${{ github.sha }}
-            ${{ steps.config.outputs.image }}:staging
+          tags: ${{ steps.config.outputs.image }}:${{ steps.config.outputs.revision }}
           labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ inputs.taskman-repository }}
+            org.opencontainers.image.revision=${{ steps.config.outputs.revision }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Deploy
         # By digest: the job and the service run exactly the image that this run built.
         run: >-
-          deploy/gcp/deploy.sh "${{ steps.config.outputs.file }}"
+          taskman/deploy/gcp/deploy.sh "${{ steps.config.outputs.file }}"
           "${{ steps.config.outputs.image }}@${{ steps.build.outputs.digest }}"
 
       - name: Summary
         run: |
           {
             echo "### Deployed to ${{ steps.config.outputs.project }}"
-            echo "Commit: \`${{ github.sha }}\`"
+            echo "Taskman commit: \`${{ steps.config.outputs.revision }}\`"
             echo "Image: \`${{ steps.config.outputs.image }}@${{ steps.build.outputs.digest }}\`"
           } >> "$GITHUB_STEP_SUMMARY"

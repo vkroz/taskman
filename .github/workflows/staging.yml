@@ -1,0 +1,48 @@
+# Checks of each push to staging (a merged pull request or a push), then a deployment
+# request to a private deployment repository.
+#
+# This public repository runs no deployment: the private repository does, so that
+# its logs and configuration stay private. Two repository secrets name it; secrets,
+# because GitHub hides their values in the public logs:
+#
+#   DEPLOY_REPOSITORY      the private deployment repository, for example my-org/taskman-deploy
+#   DEPLOY_DISPATCH_TOKEN  a fine-grained token with "Contents: read and write" on it
+#
+# Without them, the run only checks. docs/deploy-gcp.md, "Private deployment
+# repository", describes the setup.
+name: Staging
+
+on:
+  push:
+    branches: [staging]
+
+permissions:
+  contents: read
+
+# One request at a time, in push order.
+concurrency:
+  group: staging
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  dispatch:
+    name: Request deployment
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Send the commit to the deployment repository
+        env:
+          REPOSITORY: ${{ secrets.DEPLOY_REPOSITORY }}
+          GH_TOKEN: ${{ secrets.DEPLOY_DISPATCH_TOKEN }}
+        run: |
+          if [[ -z $REPOSITORY || -z $GH_TOKEN ]]; then
+            echo "::notice title=No deployment::DEPLOY_REPOSITORY or DEPLOY_DISPATCH_TOKEN is not set; nothing to deploy."
+            exit 0
+          fi
+          gh api "repos/$REPOSITORY/dispatches" -f event_type=taskman-staging \
+            -f "client_payload[sha]=$GITHUB_SHA" --silent
+          echo "Requested deployment of $GITHUB_SHA."

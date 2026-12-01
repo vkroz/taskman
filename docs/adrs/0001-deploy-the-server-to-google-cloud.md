@@ -1,6 +1,6 @@
 # ADR 0001: Deploy the server to Google Cloud
 
-Status: accepted, Nov 12, 2026. [ADR 0002](0002-keep-deployment-configuration-out-of-the-repository.md) replaces the decision "Requirement R9 amended" and removed the names of the private environment from this record on Dec 1, 2026. An ADR (Architecture Decision Record) records one decision. This one builds the Google Cloud target of the [deployment](../architecture.md#deployment) of the Taskman server.
+Status: accepted, Nov 12, 2026. [ADR 0002](0002-keep-deployment-configuration-out-of-the-repository.md) replaces the decision "Requirement R9 amended", moves the deployment run to a private repository, and removed the names of the private environment from this record on Dec 1, 2026. An ADR (Architecture Decision Record) records one decision. This one builds the Google Cloud target of the [deployment](../architecture.md#deployment) of the Taskman server.
 
 ## Context
 

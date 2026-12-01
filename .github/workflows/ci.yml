@@ -1,5 +1,5 @@
-# Checks of every pull request, and of every deployment (deploy-gcp.yml calls this
-# workflow first). The commands are those of AGENTS.md, "Build, Test, and
+# Checks of every pull request, and of each push to staging (staging.yml calls this
+# workflow before it requests a deployment). The commands are those of AGENTS.md, "Build, Test, and
 # Development Commands".
 name: CI
 
