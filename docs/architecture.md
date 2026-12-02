@@ -72,6 +72,8 @@ Each sign-in works one time and for 10 minutes. The one-time code works for 2 mi
 
 The `/auth/token` page also lists the person's tokens, with a Revoke button for each. A button posts the token ID and a random page key to `/auth/token/revoke`. The server keeps only the SHA-256 fingerprint of the page key, in the login's row. It revokes a token only for the person of that login, and for 10 minutes after the sign-in. Another site cannot know the page key, so it cannot make a browser revoke a token.
 
+The web UI signs a browser in at `/auth/web`. With Google sign-in on, the steps are the same, and the server then creates a token labeled `browser` that expires after 30 days. The server binds the sign-in to the browser that started it: that browser gets a random key in the `taskman_login` cookie for 10 minutes, and the login's row keeps the SHA-256 challenge of the key. The callback starts a session only when the browser sends the key, so a person cannot send an unused callback address to another person and sign them in as themselves. A sign-in that starts at another address of the service first goes to the public address, where Google returns. Without Google sign-in, the page asks for a personal access token, and the server creates a `browser` token for the person of that token. The browser keeps the `browser` token in the `taskman_session` cookie: `HttpOnly`, `SameSite=Lax`, and `Secure` behind HTTPS. Sign out revokes the `browser` token and leaves the other tokens of the person working. After the sign-in, the browser returns to the page that it asked for, but only to a path on the same server.
+
 ## Deployment
 
 - One container image runs the server. The entry point is `taskman`, and the default command is `serve --host 0.0.0.0`. Other arguments run another command with the same image, for example `db upgrade`.
@@ -91,10 +93,12 @@ The `/auth/token` page also lists the person's tokens, with a Revoke button for 
 
 `taskman ui` serves the page at `127.0.0.1`. The server accepts only requests with a local `Host` header. Requests that change data must also send the `X-Taskman` header. The page polls the server every 5 seconds. All server threads share one store, and the store serializes access to its connection.
 
+The Taskman server serves the same page at `/` and `/items/KEY`, the address that Copy link gives, and runs the same workspace API. A request needs the session cookie of a signed-in browser; a page request without it goes to `/auth/web` and comes back after the sign-in. The person of the session is the author of each change. A request that changes data must send the `X-Taskman` header and an `Origin` with the same scheme, host and port as the server, so another site cannot make a signed-in browser change data. The page has a Content Security Policy that allows only its own inline script and styles and calls to the same server.
+
 ## Limits
 
-- Browser login supports Google only.
-- The server does not serve the workspace page. `taskman ui` serves it on the computer of the user.
+- Google is the only sign-in provider. Without it, a person signs in to the web UI with a personal access token.
+- Each open workspace page polls every 5 seconds, and each poll reads all items of the database.
 - The server uses one database connection for all calls. On Postgres, the first statement of a transaction has a 5-second time limit. After it, the connection counts as lost. When a transaction starts on a closed, broken or lost connection, the server opens a new connection and tries the start again, at most 3 more times, after 0.5, 1 and 2 seconds. It does not try again a transaction that failed after its start, so a change is never written twice. After a database restart, `/readyz` answers 200 again at the first call after the database is back, in the same server process. While the database is away, `/readyz` answers 503. On Cloud Run, a liveness probe on `/readyz` replaces an instance after 3 failed checks.
 - With browser login on, anyone can open `/auth/token` and `/auth/cli` without a token. Each request adds a row to the `logins` table and deletes old rows, under the database write lock. A row stays 1 day when Google signed in a person who may use the server, and 1 hour in all other cases. A sign-in that returns with an error, or that fails a later check, stays 1 hour. Taskman does not limit the rate of these requests.
 - Taskman does not read `tasks/` Markdown files from earlier versions, and imports nothing from them (decision D4).

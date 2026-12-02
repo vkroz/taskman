@@ -180,6 +180,8 @@ taskman token create --person "Ada"         # prints a token one time; it expire
 taskman serve                               # listens on 127.0.0.1 and the port in PORT, or 8080
 ```
 
+Open the server address, here `http://127.0.0.1:8080`, in a browser for the workspace UI. Without [browser login](#turn-on-browser-login), the page asks for a token: paste one from `taskman token create`. The browser gets a session token of its own for 30 days; **Sign out** revokes it.
+
 `taskman serve --host 0.0.0.0` accepts calls from other machines. `taskman token list --database` shows the tokens of every person without their secrets, and `taskman token revoke ID --database` stops one. With no server set, `--database` is not needed.
 
 ### Run the server in a container
@@ -194,7 +196,7 @@ docker compose run --rm server token create --person "you@example.com"
 export TASKMAN_SERVER_URL=http://127.0.0.1:8080 TASKMAN_TOKEN=<printed token>
 ```
 
-Replace `<printed token>` with the token that `token create` printed. Git ignores `taskman/.secrets/`. The server accepts calls only from this computer, on `127.0.0.1:8080`. After you get a new version, run `docker compose up -d --build` again: the stack upgrades the schema before the server starts. `docker compose down` stops the stack and keeps the data.
+Replace `<printed token>` with the token that `token create` printed. Open `http://127.0.0.1:8080` and paste the same token to use the workspace UI. Git ignores `taskman/.secrets/`. The server accepts calls only from this computer, on `127.0.0.1:8080`. After you get a new version, run `docker compose up -d --build` again: the stack upgrades the schema before the server starts. `docker compose down` stops the stack and keeps the data.
 
 On Linux with umask 077, the container user cannot read the password file: run `chmod 644 .secrets/db_password`. The server does not connect again after Postgres restarts: run `docker compose restart server`. To change the password, change it in Postgres or delete all local data with `docker compose down -v`: Postgres reads the file only when it creates its data volume.
 
@@ -257,7 +259,7 @@ The lines below give the mechanism of each platform on Nov 15, 2026. They are no
 
 ### Turn on browser login
 
-Browser login needs a Google OAuth (Open Authorization) client of type "Web application". Create it on the Clients page of Google Auth Platform in the Google Cloud console, as [Google sign-in client and secret](docs/deploy-gcp.md#google-sign-in-client-and-secret) shows. Add `<public address>/auth/callback` as an authorized redirect URI (Uniform Resource Identifier). Then start the server with:
+Browser login signs people in to the CLI, to the `/auth/token` page and to the workspace UI of the server. It needs a Google OAuth (Open Authorization) client of type "Web application". Create it on the Clients page of Google Auth Platform in the Google Cloud console, as [Google sign-in client and secret](docs/deploy-gcp.md#google-sign-in-client-and-secret) shows. Add `<public address>/auth/callback` as an authorized redirect URI (Uniform Resource Identifier). Then start the server with:
 
 | Variable | Value |
 | --- | --- |
@@ -294,7 +296,7 @@ Python code is under `taskman/src/taskman/`; plugin sources are under `plugins/t
 
 ### Workspace UI
 
-Run `taskman ui` for the local workspace. The sidebar selects a view (Attention, Active, Ready, Blocked, Drafts, Backlog or Done) and a project. Search, facet filters and the epic scope apply at once and stay in the URL. Sort orders siblings; drag an open item to change its position within its parent and project. Select a row to open its details; Back or Esc closes them. [docs/ui-design.md](docs/ui-design.md) describes the page.
+Run `taskman ui` for the local workspace, or open the address of a Taskman server in a browser. **Copy link** gives `SERVER/items/KEY`, which opens the item there. The sidebar selects a view (Attention, Active, Ready, Blocked, Drafts, Backlog or Done) and a project. Search, facet filters and the epic scope apply at once and stay in the URL. Sort orders siblings; drag an open item to change its position within its parent and project. Select a row to open its details; Back or Esc closes them. [docs/ui-design.md](docs/ui-design.md) describes the page.
 
 Create work with **New**; a top-level item needs a project key. Details show the state, blockers, close readiness and one timeline of comments and changes. In open work, click the title, the description, the status, the assignee, the labels or the repositories to change them. Each field saves when it loses focus; Esc cancels. A reason for a title or description change is optional; a given reason becomes a decision comment. The status offers only the moves that the lifecycle allows now, and Done needs all close checks. The menu offers **Add comment** with a kind (and a result for a verification or a review) and **Delete draft** for draft leaves with no incoming dependencies. Finalized and completed work cannot be deleted. Completed work shows read-only fields. A draft shows its definition of ready: each check with pass or fail, and **Finalize**, which stays disabled while a check fails and names the cause. **Copy link** in the item header copies the server address and the key, for example `https://taskman.example.com/items/TM-42`, to paste into a coding session; without a server it copies the key.
 

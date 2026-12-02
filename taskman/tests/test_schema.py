@@ -363,7 +363,7 @@ def test_upgrade_from_version_6_allows_review_comments_and_keeps_every_row(db):
         with transaction(conn, dialect):
             conn.execute(q(_COMMENT), (2, "review", "pass", "pytest", "too early", 1, now))
 
-    assert upgrade(conn, dialect) == [7]
+    assert upgrade(conn, dialect, MIGRATIONS[:7]) == [7]
 
     assert _rows(conn) == rows
     assert indexes <= _indexes(conn, dialect)
@@ -398,3 +398,30 @@ def test_a_failed_review_migration_leaves_version_6(db, monkeypatch):
     assert _schema_snapshot(conn, dialect) == before
     with transaction(conn, dialect):
         assert database_version(conn, dialect) == 6
+
+
+_LOGIN = "INSERT INTO logins (state_hash, kind, nonce, verifier, created_at) VALUES (?, ?, 'n', 'v', ?)"
+
+
+def test_upgrade_from_version_7_allows_web_logins_and_keeps_every_row(db):
+    conn, dialect = db
+    q = dialect.sql
+    now = "2026-12-02T00:00:00+00:00"
+    _version_3_database_with_items(conn, dialect)
+    assert upgrade(conn, dialect, MIGRATIONS[:7]) == [4, 5, 6, 7]
+    with transaction(conn, dialect):
+        conn.execute(q(_LOGIN), ("cli-state", "cli", now))
+    rows = _rows(conn)
+    with pytest.raises(Exception):
+        with transaction(conn, dialect):
+            conn.execute(q(_LOGIN), ("too-early", "web", now))
+
+    assert upgrade(conn, dialect) == [8]
+
+    assert _rows(conn) == rows
+    with transaction(conn, dialect):
+        conn.execute(q(_LOGIN), ("web-state", "web", now))
+        assert conn.execute("SELECT COUNT(*) FROM logins").fetchone()[0] == 2
+    with pytest.raises(Exception):
+        with transaction(conn, dialect):
+            conn.execute(q(_LOGIN), ("other-state", "other", now))
