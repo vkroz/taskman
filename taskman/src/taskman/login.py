@@ -37,6 +37,8 @@ from taskman.storage.sql_store import SqlStore
 from taskman.storage.store import StorageConfigError
 
 TOKEN_DAYS = 90
+# How long a browser session of the web UI lasts. Its cookie holds a token labeled "browser".
+SESSION_DAYS = 30
 LOGIN_TIME = timedelta(minutes=10)
 EXCHANGE_TIME = timedelta(minutes=2)
 # How long the logins table keeps a row without and with a signed-in person. Both are well
@@ -106,6 +108,15 @@ def login_settings(environ: Mapping[str, str] = os.environ) -> LoginSettings | N
     if not emails and not domains:
         raise StorageConfigError("Browser login needs TASKMAN_ALLOWED_EMAILS or TASKMAN_ALLOWED_DOMAINS.")
     return LoginSettings(client_id, secret, public_url, emails, domains)
+
+
+def local_path(value: str) -> str:
+    """``value`` when it is a path on this server, else ``/``: a sign-in never sends the browser to another site."""
+    parts = urlsplit(value)
+    if (not value.startswith("/") or value.startswith("//") or "\\" in value or parts.scheme or parts.netloc
+            or len(value) > 2000 or any(ord(char) < 32 for char in value)):
+        return "/"
+    return value
 
 
 class LoginError(Exception):
@@ -193,6 +204,9 @@ class Logins:
         if len(label) > 60:
             raise LoginError(400, "A label has 60 characters or fewer.")
         port = cli_state = challenge = None
+        if kind == "web":
+            # A web login keeps the page to return to where a CLI login keeps the CLI's state.
+            cli_state = local_path(query.get("next", "/"))
         if kind == "cli":
             try:
                 port = int(query.get("port", ""))
@@ -229,8 +243,12 @@ class Logins:
             "prompt": "select_account",
         })
 
-    def finish(self, query: dict[str, str]) -> tuple[str, str]:
-        """Handle the provider's return. Gives ``("redirect", url)`` for the CLI, or ``("token", html)``."""
+    def finish(self, query: dict[str, str]) -> tuple[str, Any]:
+        """Handle the provider's return.
+
+        Gives ``("redirect", url)`` for the CLI, ``("token", html)`` for the token page, or
+        ``("session", (token, page))`` for the web UI: a browser token and the page to return to.
+        """
         state = query.get("state", "")
         now = _now()
         with self.store.lock():
@@ -267,6 +285,9 @@ class Logins:
                         (email, _fingerprint(page_key), login_id))
                 _, token = create_token(self.store, email, label or "web page", TOKEN_DAYS)
             return "token", token_page(email, token, list_tokens(self.store, email), page_key)
+        if kind == "web":
+            _, token = create_token(self.store, email, "browser", SESSION_DAYS)
+            return "session", (token, local_path(cli_state or "/"))
         code = secrets.token_urlsafe(32)
         with self.store.lock():
             self._q("UPDATE logins SET person = ?, exchange_hash = ? WHERE id = ?", (email, _fingerprint(code), login_id))
@@ -404,6 +425,26 @@ def error_page(message: str) -> str:
     # The CLI listens on 127.0.0.1 and gets no answer when the login fails on the server.
     return page("Taskman login failed", (
         f"<h1>Login failed</h1><p>{html.escape(message)}</p>"
-        "<p>A <b>taskman auth login</b> command that waits in a terminal does not stop by itself. "
+        "<p>In the browser, <a href=\"/auth/web\">sign in again</a>. "
+        "A <b>taskman auth login</b> command that waits in a terminal does not stop by itself. "
         "Press Ctrl+C in that terminal, then run the command again.</p>"
     ))
+
+
+def sign_in_page(next_page: str, message: str = "") -> str:
+    """The sign-in form of the web UI on a server without Google sign-in: a personal access token."""
+    note = f"<p><b>{html.escape(message)}</b></p>" if message else ""
+    return page("Sign in to Taskman", (
+        "<h1>Sign in to Taskman</h1>" + note +
+        "<p>Paste a personal access token. On the machine of the server, "
+        "<b>taskman token create --person NAME</b> prints one.</p>"
+        "<form method=\"post\" action=\"/auth/web\">"
+        f"<input type=\"hidden\" name=\"next\" value=\"{html.escape(next_page)}\">"
+        "<p><label>Token <input type=\"password\" name=\"token\" autocomplete=\"off\" required autofocus "
+        "size=\"50\"></label></p><p><button type=\"submit\">Sign in</button></p></form>"
+        "<p>The browser keeps a session token of its own for 30 days. Sign out revokes it.</p>"
+    ))
+
+
+def signed_out_page() -> str:
+    return page("Signed out of Taskman", "<h1>Signed out</h1><p><a href=\"/auth/web\">Sign in again</a></p>")

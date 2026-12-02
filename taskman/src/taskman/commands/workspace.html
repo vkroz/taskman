@@ -1823,6 +1823,9 @@
           <button class="btn ghost sm" id="shortcuts-btn" type="button">
             <span data-icon="keyboard"></span>Shortcuts <kbd>?</kbd>
           </button>
+          <form method="post" action="/auth/logout" id="sign-out" hidden>
+            <button class="btn ghost sm" type="submit">Sign out</button>
+          </form>
         </div>
       </aside>
       <main class="main" id="main">
@@ -2170,6 +2173,11 @@
           if (error.name === "AbortError") throw error;
           throw Object.assign(new Error("Taskman server is not reachable"), { network: true });
         }
+        // A hosted page whose sign-in ended: the reload goes through the sign-in and back to this page.
+        if (response.status === 401) {
+          location.reload();
+          return new Promise(() => {});
+        }
         let value;
         try {
           value = await response.json();
@@ -2200,7 +2208,7 @@
       function readURL() {
         const url = new URL(location.href);
         const p = url.searchParams;
-        const pathKey = url.pathname.slice(1);
+        const pathKey = url.pathname.replace(/^\/(items\/)?/, "");
         S.view = VIEWS.some((v) => v.key === p.get("view")) ? p.get("view") : "attention";
         S.project = p.get("project") || "";
         S.q = p.get("q") || "";
@@ -4506,6 +4514,8 @@
         for (const slot of $$("[data-icon]")) slot.append(icon(slot.dataset.icon));
         buildToolbar();
         loadCollapsed();
+        // The server marks a page of a browser session; `taskman ui` has no session to end.
+        $("#sign-out").hidden = !document.body.hasAttribute("data-session");
         readURL();
         if (location.pathname !== "/") history.replaceState({ panel: false }, "", buildURL());
         syncControls();

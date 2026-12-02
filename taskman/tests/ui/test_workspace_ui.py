@@ -1631,3 +1631,31 @@ def test_a_person_revokes_an_own_token_on_the_token_page(sqlite_env, chromium):
     finally:
         context.close()
         server.stop()
+
+
+def test_the_server_hosts_the_page_behind_a_token_sign_in(chromium, sqlite_env):
+    """Copy link opens the item on the server; the browser signs in with a token, works and signs out."""
+    from tests.conftest import RunningServer
+
+    server = RunningServer(sqlite_env)
+    context, page = _page(chromium, DESKTOP)
+    try:
+        messages: list[str] = []
+        page.on("console", lambda message: messages.append(message.text))
+        with server.store.lock():
+            server.store.actor = "Vlad"
+            key = lifecycle.create(server.store, "Hosted item", "task", None, None, project="TM").id
+        page.goto(f"{server.url}/items/{key}")
+        page.fill("input[name=token]", server.token)
+        page.get_by_role("button", name="Sign in").click()
+        expect(page.locator("#preview")).to_contain_text("Hosted item")
+        expect(page.locator("#sign-out")).to_be_visible()
+        page.get_by_role("button", name="Sign out").click()
+        expect(page.get_by_role("heading", name="Signed out")).to_be_visible()
+        page.goto(f"{server.url}/")
+        expect(page.locator("input[name=token]")).to_be_visible()
+        assert not page.errors
+        assert not [text for text in messages if "Content Security Policy" in text]
+    finally:
+        context.close()
+        server.stop()
