@@ -205,8 +205,10 @@ class Logins:
             raise LoginError(400, "A label has 60 characters or fewer.")
         port = cli_state = challenge = None
         if kind == "web":
-            # A web login keeps the page to return to where a CLI login keeps the CLI's state.
+            # A web login keeps the page to return to where a CLI login keeps the CLI's state, and the
+            # challenge of a key in a cookie of the browser that started it, as a CLI login keeps its PKCE challenge.
             cli_state = local_path(query.get("next", "/"))
+            challenge = challenge_for(query.get("browser_key", ""))
         if kind == "cli":
             try:
                 port = int(query.get("port", ""))
@@ -243,8 +245,8 @@ class Logins:
             "prompt": "select_account",
         })
 
-    def finish(self, query: dict[str, str]) -> tuple[str, Any]:
-        """Handle the provider's return.
+    def finish(self, query: dict[str, str], browser_key: str = "") -> tuple[str, Any]:
+        """Handle the provider's return. ``browser_key`` is the login cookie of the browser that returns.
 
         Gives ``("redirect", url)`` for the CLI, ``("token", html)`` for the token page, or
         ``("session", (token, page))`` for the web UI: a browser token and the page to return to.
@@ -253,7 +255,7 @@ class Logins:
         now = _now()
         with self.store.lock():
             row = self._q(
-                "SELECT id, kind, cli_port, cli_state, label, nonce, verifier, created_at FROM logins "
+                "SELECT id, kind, cli_port, cli_state, code_challenge, label, nonce, verifier, created_at FROM logins "
                 "WHERE state_hash = ? AND finished_at IS NULL",
                 (_fingerprint(state),),
             ).fetchone()
@@ -261,9 +263,12 @@ class Logins:
                 raise LoginError(400, "This sign-in is unknown or already used. Start the login again.")
             # One use only, also when a later check fails.
             self._q("UPDATE logins SET finished_at = ? WHERE id = ?", (now.isoformat(), row[0]))
-        login_id, kind, port, cli_state, label, nonce, verifier, created_at = row
+        login_id, kind, port, cli_state, challenge, label, nonce, verifier, created_at = row
         if now - datetime.fromisoformat(created_at) > LOGIN_TIME:
             raise LoginError(400, "This sign-in took more than 10 minutes. Start the login again.")
+        # A web sign-in ends only in the browser that started it, so nobody can give another person their session.
+        if kind == "web" and not (browser_key and secrets.compare_digest(challenge_for(browser_key), challenge or "")):
+            raise LoginError(400, "This sign-in was started in another browser. Open the page again to sign in.")
         if query.get("error"):
             raise LoginError(400, f"Google did not sign you in: {query['error']}.")
         if not query.get("code"):

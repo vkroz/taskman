@@ -1823,7 +1823,7 @@
           <button class="btn ghost sm" id="shortcuts-btn" type="button">
             <span data-icon="keyboard"></span>Shortcuts <kbd>?</kbd>
           </button>
-          <form method="post" action="/auth/logout" id="sign-out" hidden>
+          <form method="post" action="/auth/logout" id="sign-out" data-sign-out hidden>
             <button class="btn ghost sm" type="submit">Sign out</button>
           </form>
         </div>
@@ -1858,6 +1858,9 @@
               <span data-icon="filter"></span><span id="filters-label">Filters</span>
             </button>
             <select id="project-select" aria-label="Project"></select>
+            <form method="post" action="/auth/logout" id="sign-out-m" data-sign-out hidden>
+              <button class="btn ghost sm" type="submit">Sign out</button>
+            </form>
           </div>
           <div class="applied" id="applied" hidden></div>
           <div class="message error" id="message" role="alert" hidden></div>
@@ -4515,7 +4518,7 @@
         buildToolbar();
         loadCollapsed();
         // The server marks a page of a browser session; `taskman ui` has no session to end.
-        $("#sign-out").hidden = !document.body.hasAttribute("data-session");
+        for (const form of $$("[data-sign-out]")) form.hidden = !document.body.hasAttribute("data-session");
         readURL();
         if (location.pathname !== "/") history.replaceState({ panel: false }, "", buildURL());
         syncControls();

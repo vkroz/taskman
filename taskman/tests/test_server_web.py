@@ -14,20 +14,28 @@ from tests.test_login import FakeGoogle, settings
 
 
 class Browser:
-    """Requests as a browser sends them to one server: its own Origin, and the session cookie once it has one."""
+    """Requests as a browser sends them to one server: its own Origin, and the cookies that the server set."""
 
-    def __init__(self, server) -> None:
+    def __init__(self, server, scheme: str = "http", host: str = "") -> None:
+        # The scheme and host of the address that the person opens, for example the public address of the server.
+        self.scheme = scheme
         self.server = server
         self.netloc = urlsplit(server.url).netloc
-        self.cookie = ""
+        self.host = host or self.netloc
+        self.cookies: dict[str, str] = {}
+
+    @property
+    def cookie(self) -> str:
+        """The session token in the browser, or ``""``."""
+        return self.cookies.get("taskman_session", "")
 
     def request(self, method: str, path: str, body: bytes | None = None, headers: dict | None = None,
                 origin: str | None = "own") -> tuple[int, dict, str]:
-        sent = {"Host": self.netloc} | (headers or {})
+        sent = {"Host": self.host} | (headers or {})
         if origin:
-            sent["Origin"] = f"http://{self.netloc}" if origin == "own" else origin
-        if self.cookie:
-            sent["Cookie"] = f"taskman_session={self.cookie}"
+            sent["Origin"] = f"{self.scheme}://{self.host}" if origin == "own" else origin
+        if self.cookies:
+            sent["Cookie"] = "; ".join(f"{name}={value}" for name, value in self.cookies.items())
         conn = http.client.HTTPConnection(self.netloc, timeout=10)
         try:
             conn.request(method, path, body=body, headers=sent)
@@ -36,8 +44,9 @@ class Browser:
         finally:
             conn.close()
         cookie = answer[1].get("Set-Cookie", "")
-        if cookie.startswith("taskman_session="):
-            self.cookie = cookie.split(";")[0].split("=", 1)[1]
+        if cookie:
+            name, value = cookie.split(";")[0].split("=", 1)
+            self.cookies[name] = value
         return answer
 
     def get(self, path: str, **more) -> tuple[int, dict, str]:
@@ -104,8 +113,15 @@ def test_a_token_starts_a_session_with_a_browser_token_of_its_own(server, browse
 def test_a_session_behind_https_gets_a_secure_cookie(server, browser):
     status, headers, _ = browser.request("POST", "/auth/web", urlencode({"token": server.token}).encode(),
                                          {"Content-Type": "application/x-www-form-urlencoded",
-                                          "X-Forwarded-Proto": "https"})
+                                          "X-Forwarded-Proto": "https"}, origin=f"https://{browser.netloc}")
     assert status == 302 and "; Secure" in headers["Set-Cookie"]
+
+
+def test_an_http_page_at_the_same_host_is_another_origin_for_an_https_server(server, browser):
+    status, headers, _ = browser.request("POST", "/auth/web", urlencode({"token": server.token}).encode(),
+                                         {"Content-Type": "application/x-www-form-urlencoded",
+                                          "X-Forwarded-Proto": "https"}, origin=f"http://{browser.netloc}")
+    assert status == 403 and "Set-Cookie" not in headers
 
 
 @pytest.mark.parametrize("token", ["", "tmn_wrong"])
@@ -160,7 +176,7 @@ def test_copy_link_uses_the_public_address_when_it_is_set(sqlite_env, monkeypatc
     monkeypatch.setenv("TASKMAN_PUBLIC_URL", "https://taskman.example.com/")
     running = RunningServer(sqlite_env)
     try:
-        browser = Browser(running)
+        browser = Browser(running, "https")
         browser.sign_in(running.token)
         key = browser.api("/api/items", {"title": "Linked", "type": "task", "project": "TM"})[1]["id"]
         assert browser.api(f"/api/show/{key}")[1]["link"] == f"https://taskman.example.com/items/{key}"
@@ -241,7 +257,7 @@ def login_server(sqlite_env, google):
 
 
 def test_google_sign_in_returns_to_the_page_with_a_session(login_server, google):
-    browser = Browser(login_server)
+    browser = Browser(login_server, "https", "taskman.example.com")
     status, headers, _ = browser.get("/items/TM-1")
     status, headers, _ = browser.get(headers["Location"])
     assert status == 302 and headers["Location"].startswith("https://accounts.example/auth?")
@@ -255,14 +271,33 @@ def test_google_sign_in_returns_to_the_page_with_a_session(login_server, google)
     assert browser.api("/api/query", {})[1]["actor"] == "ada@example.com"
 
 
+def test_a_google_sign_in_ends_only_in_the_browser_that_started_it(login_server, google):
+    """A person who sends their unused callback address to another person cannot sign that person in as themselves."""
+    attacker = Browser(login_server, "https", "taskman.example.com")
+    victim = Browser(login_server, "https", "taskman.example.com")
+    _, headers, _ = attacker.get("/auth/web")
+    callback = "/auth/callback?" + urlencode(google.sign_in(headers["Location"]))
+    status, headers, body = victim.get(callback)
+    assert status == 400 and "another browser" in body and "Set-Cookie" not in headers
+    assert not victim.cookie
+    assert list_tokens(login_server.store, "ada@example.com") == []
+
+
+def test_a_google_sign_in_starts_at_the_public_address(login_server):
+    """The login cookie must be on the host that Google returns to."""
+    status, headers, _ = Browser(login_server, "https").get("/auth/web?next=/TM-2")
+    assert (status, headers["Location"]) == (302, "https://taskman.example.com/auth/web?next=%2FTM-2")
+    assert "Set-Cookie" not in headers
+
+
 def test_a_google_sign_in_never_returns_to_another_site(login_server, google):
-    browser = Browser(login_server)
+    browser = Browser(login_server, "https", "taskman.example.com")
     _, headers, _ = browser.get("/auth/web?next=" + "https://evil.example/")
     _, headers, _ = browser.get("/auth/callback?" + urlencode(google.sign_in(headers["Location"])))
     assert headers["Location"] == "/"
 
 
 def test_a_server_with_google_takes_no_token_form(login_server):
-    browser = Browser(login_server)
+    browser = Browser(login_server, "https", "taskman.example.com")
     status, headers, _ = browser.sign_in(login_server.token)
     assert status == 404 and "Set-Cookie" not in headers

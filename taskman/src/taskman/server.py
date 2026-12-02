@@ -15,6 +15,7 @@ import inspect
 import json
 import os
 import re
+import secrets
 import types
 import typing
 from collections.abc import Callable
@@ -27,7 +28,7 @@ from taskman import lifecycle
 from taskman.commands.ui import PAGE_PATH, UI_ERRORS, UI_POSTS, read_json, render_page, ui_post, ui_show
 from taskman.model.ordering import reorder_item
 from taskman.login import (
-    SESSION_DAYS, LoginError, Logins, error_page, local_path, sign_in_page, signed_out_page, token_error_page,
+    LOGIN_TIME, SESSION_DAYS, LoginError, Logins, error_page, local_path, sign_in_page, signed_out_page, token_error_page,
 )
 from taskman.storage.accounts import create_token, list_tokens, person_for_token, revoke_own_token, revoke_token
 from taskman.storage.sql_store import SqlStore
@@ -40,6 +41,9 @@ _TOKEN_REVOKE = re.compile(r"^/api/v1/tokens/(\d{1,18})/revoke$")
 _TOKEN_FIELDS = ("id", "label", "created_at", "expires_at", "last_used_at", "revoked_at")
 # The cookie of a browser session of the web UI. It holds a token labeled "browser".
 SESSION_COOKIE = "taskman_session"
+# The cookie that binds a Google sign-in of the web UI to the browser that started it.
+LOGIN_COOKIE = "taskman_login"
+LOGIN_SECONDS = int(LOGIN_TIME.total_seconds())
 # The workspace page has its script and styles inline, and calls only this server.
 _WORKSPACE_POLICY = ("default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; "
                      "connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
@@ -221,7 +225,7 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
                 if path in ("/auth/cli", "/auth/token"):
                     self._send_page(302, "", logins.start(path[len("/auth/"):], query))
                 elif path == "/auth/callback":
-                    kind, result = logins.finish(query)
+                    kind, result = logins.finish(query, self._cookies().get(LOGIN_COOKIE, ""))
                     if kind == "redirect":
                         self._send_page(302, "", result)
                     elif kind == "session":
@@ -269,18 +273,21 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             """The address that people open, for Copy link."""
             return public_url or f"{'https' if self._https() else 'http'}://{self.headers.get('Host', '')}"
 
-        def _cookie(self, token: str, days: int = SESSION_DAYS) -> str:
+        def _cookie(self, value: str, seconds: int = SESSION_DAYS * 86400, name: str = SESSION_COOKIE) -> str:
             secure = "; Secure" if self._https() else ""
-            return f"{SESSION_COOKIE}={token}; Max-Age={days * 86400}; Path=/; HttpOnly; SameSite=Lax{secure}"
+            return f"{name}={value}; Max-Age={seconds}; Path=/; HttpOnly; SameSite=Lax{secure}"
 
-        def _session(self) -> tuple[str, str] | None:
-            """The person and the token of the browser session, or ``None``."""
+        def _cookies(self) -> dict[str, str]:
             cookie = SimpleCookie()
             try:
                 cookie.load(self.headers.get("Cookie", ""))
             except CookieError:
-                return None
-            token = cookie[SESSION_COOKIE].value if SESSION_COOKIE in cookie else ""
+                return {}
+            return {name: morsel.value for name, morsel in cookie.items()}
+
+        def _session(self) -> tuple[str, str] | None:
+            """The person and the token of the browser session, or ``None``."""
+            token = self._cookies().get(SESSION_COOKIE, "")
             person = person_for_token(store, token) if token else None
             return (person, token) if person else None
 
@@ -291,9 +298,12 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             return session[0]
 
         def _same_origin(self) -> bool:
-            """Whether a browser POST comes from a page of this server. Browsers send Origin with each POST."""
-            origin = self.headers.get("Origin", "")
-            return bool(origin) and urlsplit(origin).netloc == self.headers.get("Host", "")
+            """Whether a browser POST comes from a page of this server: same scheme, host and port.
+
+            Browsers send Origin with each POST. An http page at the same host is another origin.
+            """
+            scheme = "https" if self._https() else "http"
+            return self.headers.get("Origin", "") == f"{scheme}://{self.headers.get('Host', '')}"
 
         def _ui(self, respond: Callable[[], tuple[int, dict[str, Any]]]) -> None:
             """Send an answer of the workspace API, with errors in the form that the page reads."""
@@ -350,8 +360,14 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             try:
                 if self._session() is not None:
                     self._send_page(302, "", next_page)
+                elif logins is not None and urlsplit(public_url).netloc != self.headers.get("Host", ""):
+                    # Google returns to the public address, so the login cookie must be set there:
+                    # another address of the service, such as the second Cloud Run address, sends the browser there.
+                    self._send_page(302, "", f"{public_url}/auth/web?next=" + quote(next_page, safe=""))
                 elif logins is not None:
-                    self._send_page(302, "", logins.start("web", {"next": next_page}))
+                    browser_key = secrets.token_urlsafe(32)
+                    self._send_page(302, "", logins.start("web", {"next": next_page, "browser_key": browser_key}),
+                                    self._cookie(browser_key, LOGIN_SECONDS, LOGIN_COOKIE))
                 else:
                     self._send_page(200, sign_in_page(next_page), referrer="same-origin")
             except LoginError as exc:

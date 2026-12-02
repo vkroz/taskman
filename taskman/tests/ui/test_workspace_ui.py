@@ -1650,7 +1650,11 @@ def test_the_server_hosts_the_page_behind_a_token_sign_in(chromium, sqlite_env):
         page.get_by_role("button", name="Sign in").click()
         expect(page.locator("#preview")).to_contain_text("Hosted item")
         expect(page.locator("#sign-out")).to_be_visible()
-        page.get_by_role("button", name="Sign out").click()
+        # Phones see the Sign out of the bar below the top bar; the sidebar is hidden there.
+        page.set_viewport_size(MOBILE["viewport"])
+        expect(page.locator("#sign-out-m")).to_be_visible()
+        page.set_viewport_size(DESKTOP["viewport"])
+        page.locator("#sign-out").get_by_role("button", name="Sign out").click()
         expect(page.get_by_role("heading", name="Signed out")).to_be_visible()
         page.goto(f"{server.url}/")
         expect(page.locator("input[name=token]")).to_be_visible()
