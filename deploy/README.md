@@ -11,6 +11,7 @@ This repository gives the deployment scripts and templates. You keep the values 
 Google Cloud, in short:
 
 ```bash
+mkdir -p ~/.config/taskman
 cp deploy/gcp/example.env ~/.config/taskman/gcp.env   # then set your values
 deploy/gcp/bootstrap.sh ~/.config/taskman/gcp.env      # once, as a project owner
 deploy/gcp/deploy.sh ~/.config/taskman/gcp.env         # build, push and deploy this commit

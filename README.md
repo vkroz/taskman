@@ -30,6 +30,7 @@ Open `http://127.0.0.1:8080` and paste the printed token. [Run the server in a c
 **A server on Google Cloud.** You need a Google Cloud project where you are an Owner, `gcloud`, and Docker with buildx. The scripts take about 10 minutes. The Google sign-in client takes a few more minutes in the Google Cloud console. From a clone of this repository:
 
 ```sh
+mkdir -p ~/.config/taskman
 cp deploy/gcp/example.env ~/.config/taskman/gcp.env   # set your project; keep the file out of git
 deploy/gcp/bootstrap.sh ~/.config/taskman/gcp.env      # one time: database, secrets, service
 deploy/gcp/deploy.sh ~/.config/taskman/gcp.env         # build and deploy this commit
