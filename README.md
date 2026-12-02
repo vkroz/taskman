@@ -4,6 +4,44 @@ Taskman keeps requirements, plans, dependencies, decisions and verification as s
 
 The browser UI creates tasks and displays their hierarchy, status and evidence. Agents plan and execute through the CLI. Completion means the agreed acceptance criteria work locally; deployment is outside this workflow.
 
+## Quick start
+
+Choose one setup. Each one needs Python 3.11+ and [uv](https://docs.astral.sh/uv/).
+
+**On your computer, without a server.** Agents on this computer and the workspace UI share one SQLite file. This takes about 1 minute:
+
+```sh
+uv tool install 'git+https://github.com/vkroz/taskman.git@main#subdirectory=taskman'
+taskman db upgrade   # creates ~/.local/share/taskman/taskman.db
+taskman ui           # opens the workspace UI on http://localhost:8080
+```
+
+**A server on your computer, with Docker.** The server runs with Postgres in containers, as in the cloud. This takes about 5 minutes. From a clone of this repository:
+
+```sh
+cd taskman
+mkdir -p .secrets && python3 -c "import secrets; print(secrets.token_urlsafe(24))" > .secrets/db_password
+docker compose up -d --build
+docker compose run --rm server token create --person "you@example.com"
+```
+
+Open `http://127.0.0.1:8080` and paste the printed token. [Run the server in a container](#run-the-server-in-a-container) tells how to connect the CLI and gives more details.
+
+**A server on Google Cloud.** You need a Google Cloud project where you are an Owner, `gcloud`, and Docker with buildx. The scripts take about 10 minutes. The Google sign-in client takes a few more minutes in the Google Cloud console. From a clone of this repository:
+
+```sh
+mkdir -p ~/.config/taskman
+cp deploy/gcp/example.env ~/.config/taskman/gcp.env   # set your project; keep the file out of git
+deploy/gcp/bootstrap.sh ~/.config/taskman/gcp.env      # one time: database, secrets, service
+deploy/gcp/deploy.sh ~/.config/taskman/gcp.env         # build and deploy this commit
+```
+
+Set up [the Google sign-in client](docs/deploy-gcp.md#google-sign-in-client-and-secret), then open the service address that `bootstrap.sh` prints and sign in with Google. [Run the Taskman server on Google Cloud](docs/deploy-gcp.md) gives all the steps.
+
+**AWS (Amazon Web Services).** No scripts yet. [`deploy/README.md`](deploy/README.md) lists the equivalent services.
+
+Then install the plugin for your coding tools, as [Install](#install) shows.
+
 ## Install
 
 Requires Python 3.11+, [uv](https://docs.astral.sh/uv/) and the coding tools you want to use.
