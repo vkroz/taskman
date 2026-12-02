@@ -112,7 +112,10 @@ def login_settings(environ: Mapping[str, str] = os.environ) -> LoginSettings | N
 
 def local_path(value: str) -> str:
     """``value`` when it is a path on this server, else ``/``: a sign-in never sends the browser to another site."""
-    parts = urlsplit(value)
+    try:
+        parts = urlsplit(value)
+    except ValueError:  # for example "//[": not a valid address
+        return "/"
     if (not value.startswith("/") or value.startswith("//") or "\\" in value or parts.scheme or parts.netloc
             or len(value) > 2000 or any(ord(char) < 32 for char in value)):
         return "/"

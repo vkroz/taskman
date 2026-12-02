@@ -145,6 +145,7 @@ def test_a_sign_in_form_from_another_site_is_refused(server, browser, origin):
     ("/\\evil.example", "/"),
     ("evil", "/"),
     ("/a\r\nSet-Cookie: x=1", "/"),
+    ("//[", "/"),
 ])
 def test_a_sign_in_returns_only_to_a_page_of_this_server(value, expected):
     assert local_path(value) == expected
@@ -288,6 +289,21 @@ def test_a_google_sign_in_starts_at_the_public_address(login_server):
     status, headers, _ = Browser(login_server, "https").get("/auth/web?next=/TM-2")
     assert (status, headers["Location"]) == (302, "https://taskman.example.com/auth/web?next=%2FTM-2")
     assert "Set-Cookie" not in headers
+
+
+def test_a_malformed_return_path_goes_to_the_start_page(browser):
+    status, _, body = browser.get("/auth/web?next=%2F%2F%5B")
+    assert status == 200 and 'name="next" value="/"' in body
+
+
+@pytest.mark.parametrize("public_url", ["https://Taskman.Example.com", "https://taskman.example.com:443/"])
+def test_a_public_address_with_capitals_or_the_default_port_starts_google_at_once(sqlite_env, google, public_url):
+    running = RunningServer(sqlite_env, login=settings(public_url), post_form=google.post_form)
+    try:
+        _, headers, _ = Browser(running, "https", "taskman.example.com").get("/auth/web")
+        assert headers["Location"].startswith("https://accounts.example/auth?")
+    finally:
+        running.stop()
 
 
 def test_a_google_sign_in_never_returns_to_another_site(login_server, google):

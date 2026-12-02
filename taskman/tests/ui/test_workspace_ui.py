@@ -1635,6 +1635,7 @@ def test_a_person_revokes_an_own_token_on_the_token_page(sqlite_env, chromium):
 
 def test_the_server_hosts_the_page_behind_a_token_sign_in(chromium, sqlite_env):
     """Copy link opens the item on the server; the browser signs in with a token, works and signs out."""
+    from taskman.storage.accounts import list_tokens, revoke_token
     from tests.conftest import RunningServer
 
     server = RunningServer(sqlite_env)
@@ -1650,6 +1651,14 @@ def test_the_server_hosts_the_page_behind_a_token_sign_in(chromium, sqlite_env):
         page.get_by_role("button", name="Sign in").click()
         expect(page.locator("#preview")).to_contain_text("Hosted item")
         expect(page.locator("#sign-out")).to_be_visible()
+        # An ended session shows a message and keeps the page, so no open editor loses its text.
+        browser_token = next(row["id"] for row in list_tokens(server.store) if row["label"] == "browser")
+        revoke_token(server.store, browser_token)
+        expect(page.locator("#message")).to_contain_text("Reload the page to sign in again", timeout=15000)
+        page.reload()
+        page.fill("input[name=token]", server.token)
+        page.get_by_role("button", name="Sign in").click()
+        expect(page.locator("#preview")).to_contain_text("Hosted item")
         # Phones see the Sign out of the bar below the top bar; the sidebar is hidden there.
         page.set_viewport_size(MOBILE["viewport"])
         expect(page.locator("#sign-out-m")).to_be_visible()

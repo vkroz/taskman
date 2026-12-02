@@ -121,6 +121,17 @@ def author_name(person: str, actor: Any) -> str:
     return f"{actor.strip()} for {person}"
 
 
+def authority(scheme: str, netloc: str) -> str:
+    """Host and port in the form that browsers send: lower case, without the default port of the scheme."""
+    parts = urlsplit(f"//{netloc}")
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    default = 443 if scheme == "https" else 80
+    return (parts.hostname or "").lower() + (f":{port}" if port and port != default else "")
+
+
 def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None) -> type[BaseHTTPRequestHandler]:
     # The address that people open. Without it, the server uses the address of each request.
     public_url = logins.settings.public_url if logins else os.environ.get("TASKMAN_PUBLIC_URL", "").strip().rstrip("/")
@@ -303,7 +314,14 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             Browsers send Origin with each POST. An http page at the same host is another origin.
             """
             scheme = "https" if self._https() else "http"
-            return self.headers.get("Origin", "") == f"{scheme}://{self.headers.get('Host', '')}"
+            origin = urlsplit(self.headers.get("Origin", ""))
+            return (origin.scheme == scheme and bool(origin.netloc)
+                    and authority(scheme, origin.netloc) == authority(scheme, self.headers.get("Host", "")))
+
+        def _other_address(self) -> bool:
+            """Whether the request reached another address than the public address, such as a second Cloud Run address."""
+            public = urlsplit(public_url)
+            return authority(public.scheme, public.netloc) != authority(public.scheme, self.headers.get("Host", ""))
 
         def _ui(self, respond: Callable[[], tuple[int, dict[str, Any]]]) -> None:
             """Send an answer of the workspace API, with errors in the form that the page reads."""
@@ -360,7 +378,7 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             try:
                 if self._session() is not None:
                     self._send_page(302, "", next_page)
-                elif logins is not None and urlsplit(public_url).netloc != self.headers.get("Host", ""):
+                elif logins is not None and self._other_address():
                     # Google returns to the public address, so the login cookie must be set there:
                     # another address of the service, such as the second Cloud Run address, sends the browser there.
                     self._send_page(302, "", f"{public_url}/auth/web?next=" + quote(next_page, safe=""))

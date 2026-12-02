@@ -2176,11 +2176,6 @@
           if (error.name === "AbortError") throw error;
           throw Object.assign(new Error("Taskman server is not reachable"), { network: true });
         }
-        // A hosted page whose sign-in ended: the reload goes through the sign-in and back to this page.
-        if (response.status === 401) {
-          location.reload();
-          return new Promise(() => {});
-        }
         let value;
         try {
           value = await response.json();
