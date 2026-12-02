@@ -70,7 +70,7 @@ def forwarder():
     directory = Path(tempfile.mkdtemp(prefix="tm-", dir="/tmp"))
     # libpq names the socket after the port; without a port it uses 5432.
     server = _Forwarder(str(directory / ".s.PGSQL.5432"), (url.hostname, url.port or 5432))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     yield server, directory, url
     server.shutdown()
     server.server_close()

@@ -3264,9 +3264,15 @@
         const selected = selection && !selection.isCollapsed && preview.contains(selection.anchorNode);
         return selected || preview.contains(document.activeElement) || !!preview.querySelector("[data-unsaved]");
       };
+      // Each fetch of the open item takes a ticket. A response with a ticket below detailFloor left before a
+      // response already taken or before a field save ended, so it is dropped: it can show values before the save.
+      let detailTickets = 0;
+      let detailFloor = 0;
+      let fieldSaves = 0; // field saves that run now: until they end, a fetched item can be older than the save
       /** Fetch the open item. Re-render only when it changed and the user is not reading or typing in it.
        * force is true, or a function that decides after the fetch, when the user can have started to type. */
       async function loadDetail(id, { force = false, signal } = {}) {
+        const ticket = ++detailTickets;
         let result;
         // The etag of the rendered detail: the server answers "unchanged" until there is something new to show.
         const etag = !force && !S.missing && S.detailSig ? "?etag=" + encodeURIComponent(S.detailSig) : "";
@@ -3284,6 +3290,8 @@
           }
           throw error;
         }
+        if ((ticket < detailFloor || fieldSaves) && S.detail) return; // a panel that shows nothing yet takes it
+        detailFloor = Math.max(detailFloor, ticket);
         if (S.item !== id || result.unchanged) return;
         for (const entry of result.frontmatter.journal || []) {
           if (entry.kind === "verification" || entry.kind === "handoff") S.agents.add(entry.actor);
@@ -3453,6 +3461,7 @@
           }
           busy = true;
           saving = value;
+          fieldSaves += 1;
           try {
             await save(value, self.saved);
             self.saved = value;
@@ -3463,6 +3472,8 @@
             if (!error.isConnected) toast(`Not saved: ${failure.message}`);
             else self.report(onError?.(failure, self) || failure.message);
           } finally {
+            fieldSaves -= 1;
+            detailFloor = detailTickets + 1; // drop the fetches that left before the save ended
             busy = false;
             if (again) {
               again = false;

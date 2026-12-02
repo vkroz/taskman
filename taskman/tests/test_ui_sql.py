@@ -20,7 +20,7 @@ from tests import ready
 
 def _serve(store):
     server = ThreadingHTTPServer(("localhost", 0), _make_handler(store))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     base = f"http://localhost:{server.server_port}"
 
     def call(path, data=None, status=200):
