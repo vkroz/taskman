@@ -1,0 +1,27 @@
+# A pull request into main must come from the staging branch of this repository
+# (AGENTS.md, "Commit & Pull Request Guidelines"). Branch protection of main
+# requires this check, so a pull request from another branch cannot merge.
+name: Release source
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  source:
+    name: Release from staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - name: Require the staging branch of this repository
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REF" != staging ] || [ "$HEAD_REPO" != "$REPO" ]; then
+            echo "::error::Only a pull request from staging can merge into main. This one is from $HEAD_REPO:$HEAD_REF."
+            exit 1
+          fi
