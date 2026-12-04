@@ -7,3 +7,6 @@ _taskman.lock
 # The configuration of a deployment: keep it out of version control.
 deploy/*/*.env
 !deploy/*/example.env
+
+# The copy of the tm skills that Codex writes when you run taskman install --platform codex in the checkout.
+/.agents/
