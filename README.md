@@ -310,6 +310,7 @@ Browser login signs people in to the CLI, to the `/auth/token` page and to the w
 ## Develop Taskman
 
 ```sh
+git config core.hooksPath .githooks   # refuse to push branches that break the naming rule of AGENTS.md
 cd taskman
 uv sync --extra dev
 uv run pytest

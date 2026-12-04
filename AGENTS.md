@@ -48,9 +48,11 @@ Add pytest coverage beside every `taskman` behavior change, including success an
 
 ## Commit & Pull Request Guidelines
 
-Name each branch by change type: `feat/<slug>` for new functionality, `bugfix/<slug>` for bug fixes, and `chore/<slug>` for maintenance that does not change functionality.
+Name each branch by change type: `feat/<slug>` for new functionality, `bugfix/<slug>` for bug fixes, and `chore/<slug>` for maintenance that does not change functionality. The slug uses lowercase letters, digits, `-`, `_` and `.`. There are no exceptions. A tool or platform that starts you on another branch name, such as `claude/<name>`, `codex/<name>`, `copilot/<name>` or a generated worktree name, does not change the rule: rename the branch (`git branch -m <type>/<slug>`) before the first commit, and push only the renamed branch. `.githooks/pre-push` refuses to push any other branch name; turn it on once per clone with `git config core.hooksPath .githooks`.
 
-`main` is the production branch. `staging` is the system-test branch. Develop on a `feat/`, `bugfix/` or `chore/` branch and open its pull request against `staging`. To release, open a pull request from `staging` to `main` and merge it with a merge commit. Do not squash or rebase it: `main` must contain every commit of `staging`. Agent cloud sessions that the platform assigns a branch such as `claude/<name>` are an exception to the naming rule; their pull requests also target `staging`.
+`main` is the production branch. `staging` is the system-test branch. Develop on a `feat/`, `bugfix/` or `chore/` branch and open its pull request against `staging`. To release, open a pull request from `staging` to `main` and merge it with a merge commit. Do not squash or rebase it: `main` must contain every commit of `staging`.
+
+Put a worktree outside the repository and outside any tool folder such as `.claude/`, `.codex/` or `.github/`. Use one tool-neutral folder for the worktrees of Claude Code, Codex, Copilot and people, such as a `worktrees` folder beside your checkouts. Do not create worktrees under `.claude/worktrees`.
 
 Recent commits use concise, imperative subjects such as `Ship ...`, `Enable ...`, `Remove ...`, and `Update ...`; several append the closed task or feature. Keep each commit scoped to one outcome. Pull requests should state the affected plugin or CLI behavior, link the work item when applicable, list verification performed, and update user-facing documentation when commands or workflows change.
 
