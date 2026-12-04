@@ -976,6 +976,32 @@ def test_text_typed_while_a_save_reloads_the_item_is_kept(rw, desktop):
     expect(desktop.locator("#preview .tokens .chip")).to_have_text(["backend", "bug", "ui"])
 
 
+def test_a_reload_sent_before_a_save_does_not_render_over_it(rw, desktop):
+    # A slow reload that left before the assignee save must not show the old assignee when it arrives after it.
+    visit(desktop, rw, "/?item=RES-5")
+    expect(detail_key(desktop)).to_have_text("RES-5")
+    held = []
+    desktop.route("**/api/show/RES-5*", lambda route: route.continue_() if held or "etag=" in route.request.url
+                  else held.append((route, route.fetch())))
+    status = desktop.locator("#status-field")
+    status.focus()
+    status.select_option("active")
+    desktop.keyboard.press("Tab")
+    eventually(lambda: desktop.wait_for_timeout(50) or held)
+    assignee = desktop.locator("#assignee-field")
+    assignee.fill("Codex")
+    assignee.press("Enter")
+    eventually(lambda: rw.api("/api/show/RES-5")["frontmatter"]["assignee"] == "Codex")
+    desktop.wait_for_timeout(300)  # the page reloads the item after the save
+    route, response = held[0]
+    with desktop.expect_response(lambda r: r.request == route.request):
+        route.fulfill(response=response)
+    desktop.wait_for_timeout(100)  # the page renders after the response arrives
+    desktop.unroute("**/api/show/RES-5*")
+    expect(assignee).to_have_value("Codex")
+    expect(desktop.locator("#status-field")).to_have_value("active")
+
+
 def test_esc_during_a_running_save_keeps_the_value_that_is_saved(rw, desktop):
     # TASKMAN-43: Esc while a save is running restores the value being saved and does not send a second save.
     visit(desktop, rw, "/?item=RES-5")
@@ -1029,6 +1055,7 @@ def test_labels_typed_in_a_row_keep_focus_and_esc_cancels_them(rw, desktop):
     desktop.keyboard.press("Enter")
     desktop.keyboard.press("Tab")
     eventually(lambda: rw.api("/api/show/RES-5")["frontmatter"]["labels"] == ["bug", "docs", "jobs", "ui"])
+    desktop.wait_for_timeout(300)  # the sync API delivers request events only during a Playwright call
     assert len(labels) == 1
 
 
@@ -1600,6 +1627,47 @@ def test_a_person_revokes_an_own_token_on_the_token_page(sqlite_env, chromium):
             urllib.request.urlopen(request, timeout=10)
         assert refused.value.code == 401
         assert list_tokens(server.store, "ada@example.com")[-1]["revoked_at"] is None
+        assert not [text for text in messages if "Content Security Policy" in text]
+    finally:
+        context.close()
+        server.stop()
+
+
+def test_the_server_hosts_the_page_behind_a_token_sign_in(chromium, sqlite_env):
+    """Copy link opens the item on the server; the browser signs in with a token, works and signs out."""
+    from taskman.storage.accounts import list_tokens, revoke_token
+    from tests.conftest import RunningServer
+
+    server = RunningServer(sqlite_env)
+    context, page = _page(chromium, DESKTOP)
+    try:
+        messages: list[str] = []
+        page.on("console", lambda message: messages.append(message.text))
+        with server.store.lock():
+            server.store.actor = "Vlad"
+            key = lifecycle.create(server.store, "Hosted item", "task", None, None, project="TM").id
+        page.goto(f"{server.url}/items/{key}")
+        page.fill("input[name=token]", server.token)
+        page.get_by_role("button", name="Sign in").click()
+        expect(page.locator("#preview")).to_contain_text("Hosted item")
+        expect(page.locator("#sign-out")).to_be_visible()
+        # An ended session shows a message and keeps the page, so no open editor loses its text.
+        browser_token = next(row["id"] for row in list_tokens(server.store) if row["label"] == "browser")
+        revoke_token(server.store, browser_token)
+        expect(page.locator("#message")).to_contain_text("Reload the page to sign in again", timeout=15000)
+        page.reload()
+        page.fill("input[name=token]", server.token)
+        page.get_by_role("button", name="Sign in").click()
+        expect(page.locator("#preview")).to_contain_text("Hosted item")
+        # Phones see the Sign out of the bar below the top bar; the sidebar is hidden there.
+        page.set_viewport_size(MOBILE["viewport"])
+        expect(page.locator("#sign-out-m")).to_be_visible()
+        page.set_viewport_size(DESKTOP["viewport"])
+        page.locator("#sign-out").get_by_role("button", name="Sign out").click()
+        expect(page.get_by_role("heading", name="Signed out")).to_be_visible()
+        page.goto(f"{server.url}/")
+        expect(page.locator("input[name=token]")).to_be_visible()
+        assert not page.errors
         assert not [text for text in messages if "Content Security Policy" in text]
     finally:
         context.close()

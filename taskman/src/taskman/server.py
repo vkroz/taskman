@@ -1,26 +1,36 @@
-"""Taskman server: the HTTP API that the CLI calls.
+"""Taskman server: the HTTP API that the CLI calls, and the web UI.
 
 The server alone opens the database. A caller proves who they are with a
 token (``Authorization: Bearer ...``); the person of the token is the author
 of every change. Changes arrive as whole operations and run here, under the
 store lock, so the lifecycle rules are checked next to the data.
+
+The server also hosts the workspace page of ``taskman ui`` at ``/`` and
+``/items/KEY``. A browser signs in at ``/auth/web``, with Google or with a
+token, and keeps a session cookie that holds a token of its own.
 """
 from __future__ import annotations
 
 import inspect
 import json
+import os
 import re
+import secrets
 import types
 import typing
 from collections.abc import Callable
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import parse_qsl, unquote, urlsplit
+from urllib.parse import parse_qs, parse_qsl, quote, unquote, urlsplit
 
 from taskman import lifecycle
+from taskman.commands.ui import PAGE_PATH, UI_ERRORS, UI_POSTS, read_json, render_page, ui_post, ui_show
 from taskman.model.ordering import reorder_item
-from taskman.login import LoginError, Logins, error_page, token_error_page
-from taskman.storage.accounts import list_tokens, person_for_token, revoke_own_token, revoke_token
+from taskman.login import (
+    LOGIN_TIME, SESSION_DAYS, LoginError, Logins, error_page, local_path, sign_in_page, signed_out_page, token_error_page,
+)
+from taskman.storage.accounts import create_token, list_tokens, person_for_token, revoke_own_token, revoke_token
 from taskman.storage.sql_store import SqlStore
 from taskman.storage.store import Item, StorageError, item_data
 
@@ -29,6 +39,14 @@ MAX_REQUEST_BYTES = 1024 * 1024
 _ACTOR_LIMIT = 35
 _TOKEN_REVOKE = re.compile(r"^/api/v1/tokens/(\d{1,18})/revoke$")
 _TOKEN_FIELDS = ("id", "label", "created_at", "expires_at", "last_used_at", "revoked_at")
+# The cookie of a browser session of the web UI. It holds a token labeled "browser".
+SESSION_COOKIE = "taskman_session"
+# The cookie that binds a Google sign-in of the web UI to the browser that started it.
+LOGIN_COOKIE = "taskman_login"
+LOGIN_SECONDS = int(LOGIN_TIME.total_seconds())
+# The workspace page has its script and styles inline, and calls only this server.
+_WORKSPACE_POLICY = ("default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; "
+                     "connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 
 OPERATIONS: dict[str, Callable] = {
     operation.__name__: operation
@@ -103,7 +121,20 @@ def author_name(person: str, actor: Any) -> str:
     return f"{actor.strip()} for {person}"
 
 
+def authority(scheme: str, netloc: str) -> str:
+    """Host and port in the form that browsers send: lower case, without the default port of the scheme."""
+    parts = urlsplit(f"//{netloc}")
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    default = 443 if scheme == "https" else 80
+    return (parts.hostname or "").lower() + (f":{port}" if port and port != default else "")
+
+
 def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None) -> type[BaseHTTPRequestHandler]:
+    # The address that people open. Without it, the server uses the address of each request.
+    public_url = logins.settings.public_url if logins else os.environ.get("TASKMAN_PUBLIC_URL", "").strip().rstrip("/")
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "taskman"
@@ -179,17 +210,21 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
 
         # ---- browser login ---------------------------------------------
 
-        def _send_page(self, status: int, text: str, location: str | None = None) -> None:
+        def _send_page(self, status: int, text: str, location: str | None = None, cookie: str | None = None,
+                       referrer: str = "no-referrer") -> None:
             body = text.encode("utf-8")
             self.send_response(status)
             if location:
                 self.send_header("Location", location)
+            if cookie is not None:
+                self.send_header("Set-Cookie", cookie)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             # The pages carry one-time codes and tokens: no other site may frame them or see their address.
             self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
-            self.send_header("Referrer-Policy", "no-referrer")
+            # A form page needs "same-origin": with "no-referrer", the browser sends the Origin of its POST as "null".
+            self.send_header("Referrer-Policy", referrer)
             self.send_header("X-Frame-Options", "DENY")
             self.end_headers()
             self.wfile.write(body)
@@ -201,9 +236,12 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
                 if path in ("/auth/cli", "/auth/token"):
                     self._send_page(302, "", logins.start(path[len("/auth/"):], query))
                 elif path == "/auth/callback":
-                    kind, result = logins.finish(query)
+                    kind, result = logins.finish(query, self._cookies().get(LOGIN_COOKIE, ""))
                     if kind == "redirect":
                         self._send_page(302, "", result)
+                    elif kind == "session":
+                        token, next_page = result
+                        self._send_page(302, "", next_page, self._cookie(token))
                     else:
                         self._send_page(200, result)
                 else:
@@ -236,12 +274,175 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             except LoginError as exc:
                 raise _Refused(exc.status, "login", exc.message) from None
 
+        # ---- web UI ----------------------------------------------------
+
+        def _https(self) -> bool:
+            # Cloud Run and other proxies end TLS and name the scheme of the browser's request.
+            return public_url.startswith("https://") or self.headers.get("X-Forwarded-Proto", "") == "https"
+
+        def _address(self) -> str:
+            """The address that people open, for Copy link."""
+            return public_url or f"{'https' if self._https() else 'http'}://{self.headers.get('Host', '')}"
+
+        def _cookie(self, value: str, seconds: int = SESSION_DAYS * 86400, name: str = SESSION_COOKIE) -> str:
+            secure = "; Secure" if self._https() else ""
+            return f"{name}={value}; Max-Age={seconds}; Path=/; HttpOnly; SameSite=Lax{secure}"
+
+        def _cookies(self) -> dict[str, str]:
+            cookie = SimpleCookie()
+            try:
+                cookie.load(self.headers.get("Cookie", ""))
+            except CookieError:
+                return {}
+            return {name: morsel.value for name, morsel in cookie.items()}
+
+        def _session(self) -> tuple[str, str] | None:
+            """The person and the token of the browser session, or ``None``."""
+            token = self._cookies().get(SESSION_COOKIE, "")
+            person = person_for_token(store, token) if token else None
+            return (person, token) if person else None
+
+        def _session_person(self) -> str:
+            session = self._session()
+            if session is None:
+                raise _Refused(401, "session", "Your sign-in ended. Reload the page to sign in again.")
+            return session[0]
+
+        def _same_origin(self) -> bool:
+            """Whether a browser POST comes from a page of this server: same scheme, host and port.
+
+            Browsers send Origin with each POST. An http page at the same host is another origin.
+            """
+            scheme = "https" if self._https() else "http"
+            origin = urlsplit(self.headers.get("Origin", ""))
+            return (origin.scheme == scheme and bool(origin.netloc)
+                    and authority(scheme, origin.netloc) == authority(scheme, self.headers.get("Host", "")))
+
+        def _other_address(self) -> bool:
+            """Whether the request reached another address than the public address, such as a second Cloud Run address."""
+            public = urlsplit(public_url)
+            return authority(public.scheme, public.netloc) != authority(public.scheme, self.headers.get("Host", ""))
+
+        def _ui(self, respond: Callable[[], tuple[int, dict[str, Any]]]) -> None:
+            """Send an answer of the workspace API, with errors in the form that the page reads."""
+            try:
+                status, data = respond()
+            except _Refused as exc:
+                status, data = exc.status, {"error": exc.message}
+            except UI_ERRORS as exc:
+                status, data = 400, {"error": str(exc)}
+            except Exception:  # noqa: BLE001 - the page always gets JSON, never a traceback
+                status, data = 500, {"error": "The Taskman server failed."}
+            self._send(status, data)
+
+        def _workspace(self) -> None:
+            """The workspace page for a signed-in person. Others go to the sign-in first and come back."""
+            if self._session() is None:
+                self._send_page(302, "", "/auth/web?next=" + quote(self.path, safe=""))
+                return
+            # data-session shows Sign out on the page.
+            body = render_page().replace("<body>", "<body data-session>", 1).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Security-Policy", _WORKSPACE_POLICY)
+            self.send_header("Referrer-Policy", "same-origin")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _show(self) -> tuple[int, dict[str, Any]]:
+            url = urlsplit(self.path)
+            person = self._session_person()
+            with store.lock():
+                store.actor = person
+                return ui_show(store, url.path[len("/api/show/"):], parse_qs(url.query).get("etag", [None])[0],
+                               self._address())
+
+        def _ui_post(self) -> tuple[int, dict[str, Any]]:
+            # A cookie goes with each request of the browser. The header and the origin prove that the page
+            # of this server sends the request, not another site.
+            if self.headers.get("X-Taskman") != "1" or not self._same_origin():
+                raise _Refused(403, "origin", "Only requests from the Taskman page of this server are accepted.")
+            person = self._session_person()
+            data = read_json(self.headers, self.rfile)
+            with store.lock():
+                store.actor = person
+                return ui_post(store, urlsplit(self.path).path, data)
+
+        def _web_sign_in(self) -> None:
+            """``GET /auth/web``: sign in with Google, or with a token when the server has no Google sign-in."""
+            next_page = local_path(dict(parse_qsl(urlsplit(self.path).query)).get("next", "/"))
+            try:
+                if self._session() is not None:
+                    self._send_page(302, "", next_page)
+                elif logins is not None and self._other_address():
+                    # Google returns to the public address, so the login cookie must be set there:
+                    # another address of the service, such as the second Cloud Run address, sends the browser there.
+                    self._send_page(302, "", f"{public_url}/auth/web?next=" + quote(next_page, safe=""))
+                elif logins is not None:
+                    browser_key = secrets.token_urlsafe(32)
+                    self._send_page(302, "", logins.start("web", {"next": next_page, "browser_key": browser_key}),
+                                    self._cookie(browser_key, LOGIN_SECONDS, LOGIN_COOKIE))
+                else:
+                    self._send_page(200, sign_in_page(next_page), referrer="same-origin")
+            except LoginError as exc:
+                self._send_page(exc.status, error_page(exc.message))
+            except Exception:  # noqa: BLE001 - the browser gets a page, never a traceback
+                self._send_page(500, error_page("The Taskman server failed."))
+
+        def _token_sign_in(self) -> None:
+            """``POST /auth/web``: start a browser session with a personal access token."""
+            try:
+                if logins is not None:
+                    raise LoginError(404, "This server signs you in with Google. Open /auth/web.")
+                if not self._same_origin():
+                    raise LoginError(403, "Sign in on the sign-in page of this server.")
+                try:
+                    form = dict(parse_qsl(self._raw_body().decode("utf-8", "replace")))
+                except _Refused as exc:
+                    raise LoginError(exc.status, "The form is empty or too large.") from None
+                next_page, token = local_path(form.get("next", "/")), form.get("token", "").strip()
+                person = person_for_token(store, token) if token else None
+                if person is None:
+                    self._send_page(401, sign_in_page(next_page, "This token is unknown, expired or revoked."),
+                                    referrer="same-origin")
+                    return
+                # The session has a token of its own: Sign out revokes it and leaves the pasted token working.
+                _, session = create_token(store, person, "browser", SESSION_DAYS)
+                self._send_page(302, "", next_page, self._cookie(session))
+            except LoginError as exc:
+                self._send_page(exc.status, error_page(exc.message))
+            except Exception:  # noqa: BLE001 - the browser gets a page, never a traceback
+                self._send_page(500, error_page("The Taskman server failed."))
+
+        def _sign_out(self) -> None:
+            """``POST /auth/logout``: end the browser session and revoke its token."""
+            if not self._same_origin():
+                self._send_page(403, error_page("Sign out on a page of this server."))
+                return
+            session = self._session()
+            if session is not None:
+                revoke_own_token(store, session[1])
+            self._send_page(200, signed_out_page(), cookie=self._cookie("", 0))
+
         # ---- GET -------------------------------------------------------
 
         def do_GET(self) -> None:  # noqa: N802
             url = urlsplit(self.path)
+            if url.path == "/auth/web":
+                self._web_sign_in()
+                return
             if url.path.startswith("/auth/"):
                 self._login_page(url.path, dict(parse_qsl(url.query)))
+                return
+            if url.path == "/" or PAGE_PATH.match(url.path):
+                self._workspace()
+                return
+            if url.path.startswith("/api/show/"):
+                self._ui(self._show)
                 return
             self._answer(self._get)
 
@@ -291,10 +492,17 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
         # ---- POST ------------------------------------------------------
 
         def do_POST(self) -> None:  # noqa: N802
-            if urlsplit(self.path).path == "/auth/token/revoke":
+            path = urlsplit(self.path).path
+            if path == "/auth/token/revoke":
                 self._revoke_page()
-                return
-            self._answer(self._post)
+            elif path == "/auth/web":
+                self._token_sign_in()
+            elif path == "/auth/logout":
+                self._sign_out()
+            elif path in UI_POSTS:
+                self._ui(self._ui_post)
+            else:
+                self._answer(self._post)
 
         def _post(self) -> tuple[int, dict[str, Any]]:
             path = urlsplit(self.path).path

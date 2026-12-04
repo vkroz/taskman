@@ -1,23 +1,22 @@
 #!/usr/bin/env bash
 # Set up the Google Cloud resources of a Taskman environment once, before the first
-# deployment. Run it as a project owner:
+# deployment. Run it as a project owner, with your copy of deploy/gcp/example.env:
 #
-#   deploy/gcp/bootstrap.sh deploy/gcp/nemos-infra.env
+#   deploy/gcp/bootstrap.sh ~/.config/taskman/gcp.env
 #
 # A repeated run creates only what is missing and never replaces a password. It
-# creates: the APIs, the Artifact Registry repository, the service accounts and their
-# roles, the Cloud SQL instance, the database and its user, the Secret Manager
-# secrets, Workload Identity Federation for the GitHub deployment, and the public
-# Cloud Run service with a placeholder image. The first deployment replaces the
-# placeholder.
+# creates: the APIs, the Artifact Registry repository, the server service account and
+# its roles, the Cloud SQL instance, the database and its user, the Secret Manager
+# secrets, and the public Cloud Run service with a placeholder image. The first
+# deployment replaces the placeholder.
 #
 # The database and the user get the password of the secret. When the secret has no
 # password yet but the database or the user already exists, these names belong to
 # something else: the script stops before it sets up any resource.
 #
-# It prints the two GitHub variables of the deployment workflow, the service address
-# for PUBLIC_URL, and the OAuth redirect URI at the end. docs/deploy-gcp.md, "Set up
-# the environment once", gives the order of the setup steps.
+# It prints the value of PUBLIC_URL and the OAuth redirect URI at the end.
+# docs/deploy-gcp.md, "Set up the environment once", gives the order of the setup
+# steps.
 set -euo pipefail
 
 if [[ $# -ne 1 ]]; then
@@ -25,10 +24,8 @@ if [[ $# -ne 1 ]]; then
   exit 2
 fi
 config=$1
-# shellcheck source=deploy/gcp/nemos-infra.env
+# shellcheck source=deploy/gcp/example.env
 source "$config"
-# The GitHub environment has the name of the configuration file.
-environment=$(basename "$config" .env)
 
 project=(--project "$PROJECT_ID")
 instance=(--instance "$SQL_INSTANCE" "${project[@]}")
@@ -48,8 +45,7 @@ enabled_version() {
 echo "Enabling APIs"
 gcloud services enable "${project[@]}" \
   run.googleapis.com sqladmin.googleapis.com secretmanager.googleapis.com \
-  artifactregistry.googleapis.com iam.googleapis.com iamcredentials.googleapis.com \
-  sts.googleapis.com cloudresourcemanager.googleapis.com
+  artifactregistry.googleapis.com iam.googleapis.com cloudresourcemanager.googleapis.com
 
 echo "Checking the database $DB_NAME and the user $DB_USER on $SQL_INSTANCE"
 # Before any other change, so that a stop changes nothing. An assignment from a
@@ -90,11 +86,9 @@ exists gcloud artifacts repositories describe "$REPOSITORY" "${project[@]}" --lo
   gcloud artifacts repositories create "$REPOSITORY" "${project[@]}" --location "$REGION" \
     --repository-format docker --description "Taskman images"
 
-echo "Creating the service accounts"
-for name in "$DEPLOYER_SA" "$SERVER_SA"; do
-  exists gcloud iam service-accounts describe "$(account "$name")" "${project[@]}" ||
-    gcloud iam service-accounts create "$name" "${project[@]}" --display-name "Taskman $name"
-done
+echo "Creating the server service account"
+exists gcloud iam service-accounts describe "$(account "$SERVER_SA")" "${project[@]}" ||
+  gcloud iam service-accounts create "$SERVER_SA" "${project[@]}" --display-name "Taskman server"
 
 if ! grep -qxF -- "$SQL_INSTANCE" <<<"$instances"; then
   echo "Creating the Cloud SQL instance $SQL_INSTANCE (this takes several minutes)"
@@ -157,38 +151,7 @@ grant_project() {
     --condition None >/dev/null
 }
 grant_project "$(member "$SERVER_SA")" roles/cloudsql.client
-# The deployer updates the job and the service, and runs the job.
-grant_project "$(member "$DEPLOYER_SA")" roles/run.developer
-grant_project "$(member "$DEPLOYER_SA")" roles/cloudsql.viewer
-gcloud artifacts repositories add-iam-policy-binding "$REPOSITORY" "${project[@]}" \
-  --location "$REGION" --member "$(member "$DEPLOYER_SA")" \
-  --role roles/artifactregistry.writer >/dev/null
-gcloud iam service-accounts add-iam-policy-binding "$(account "$SERVER_SA")" "${project[@]}" \
-  --member "$(member "$DEPLOYER_SA")" --role roles/iam.serviceAccountUser >/dev/null
-
-echo "Setting up Workload Identity Federation for $GITHUB_REPOSITORY"
-exists gcloud iam workload-identity-pools describe "$WIF_POOL" "${project[@]}" --location global ||
-  gcloud iam workload-identity-pools create "$WIF_POOL" "${project[@]}" --location global \
-    --display-name "GitHub Actions"
-exists gcloud iam workload-identity-pools providers describe "$WIF_PROVIDER" "${project[@]}" \
-  --location global --workload-identity-pool "$WIF_POOL" ||
-  gcloud iam workload-identity-pools providers create-oidc "$WIF_PROVIDER" "${project[@]}" \
-    --location global --workload-identity-pool "$WIF_POOL" \
-    --display-name "Taskman deployment" \
-    --issuer-uri https://token.actions.githubusercontent.com \
-    --attribute-mapping "google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
-    --attribute-condition "assertion.repository == '$GITHUB_REPOSITORY' && assertion.ref == 'refs/heads/$DEPLOY_BRANCH'"
 number=$(gcloud projects describe "$PROJECT_ID" --format 'value(projectNumber)')
-pool="projects/$number/locations/global/workloadIdentityPools/$WIF_POOL"
-gcloud iam service-accounts add-iam-policy-binding "$(account "$DEPLOYER_SA")" "${project[@]}" \
-  --role roles/iam.workloadIdentityUser \
-  --member "principalSet://iam.googleapis.com/$pool/attribute.repository/$GITHUB_REPOSITORY" \
-  >/dev/null
-# The binding names the pool, not the provider: every provider of the pool that maps
-# attribute.repository can sign in as the deployer. The owner checks their conditions.
-echo "Providers of the pool $WIF_POOL:"
-gcloud iam workload-identity-pools providers list "${project[@]}" --location global \
-  --workload-identity-pool "$WIF_POOL" --format 'table(name.basename(),attributeCondition)'
 
 # The service is public: Cloud Run does not check IAM for callers, because agent
 # machines have no Google identity. Taskman checks its own token on each request.
@@ -249,19 +212,12 @@ url=${PUBLIC_URL:-https://$SERVICE-$number.$REGION.run.app}
 
 cat <<EOF
 
-Done. In GitHub, create the environment $environment of $GITHUB_REPOSITORY, limit its
-deployment branches to $DEPLOY_BRANCH, and set these variables on it:
-
-  GCP_WORKLOAD_IDENTITY_PROVIDER=$pool/providers/$WIF_PROVIDER
-  GCP_DEPLOYER_SERVICE_ACCOUNT=$(account "$DEPLOYER_SA")
-
+Done.
 Service address: $url
-Set PUBLIC_URL=$url in $config.
 OAuth redirect URI of browser login: $url/auth/callback
 
-Check the providers of the pool $WIF_POOL above: each one that admits $GITHUB_REPOSITORY
-can sign in as the deployer, so its condition must admit only branches that you trust.
+Set PUBLIC_URL=$url in $config.
 
-Next: set up the GitHub environment, then merge to $DEPLOY_BRANCH. The first
-deployment replaces the placeholder image.
+Next: deploy from a checkout of this repository with deploy/gcp/deploy.sh $config.
+The first deployment replaces the placeholder image.
 EOF

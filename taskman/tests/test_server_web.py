@@ -1,0 +1,319 @@
+"""The web UI on the Taskman server: the page, browser sign-in, the session cookie and the workspace API."""
+from __future__ import annotations
+
+import http.client
+import json
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+import pytest
+
+from taskman.login import local_path
+from taskman.storage.accounts import list_tokens, revoke_token
+from tests.conftest import RunningServer
+from tests.test_login import FakeGoogle, settings
+
+
+class Browser:
+    """Requests as a browser sends them to one server: its own Origin, and the cookies that the server set."""
+
+    def __init__(self, server, scheme: str = "http", host: str = "") -> None:
+        # The scheme and host of the address that the person opens, for example the public address of the server.
+        self.scheme = scheme
+        self.server = server
+        self.netloc = urlsplit(server.url).netloc
+        self.host = host or self.netloc
+        self.cookies: dict[str, str] = {}
+
+    @property
+    def cookie(self) -> str:
+        """The session token in the browser, or ``""``."""
+        return self.cookies.get("taskman_session", "")
+
+    def request(self, method: str, path: str, body: bytes | None = None, headers: dict | None = None,
+                origin: str | None = "own") -> tuple[int, dict, str]:
+        sent = {"Host": self.host} | (headers or {})
+        if origin:
+            sent["Origin"] = f"{self.scheme}://{self.host}" if origin == "own" else origin
+        if self.cookies:
+            sent["Cookie"] = "; ".join(f"{name}={value}" for name, value in self.cookies.items())
+        conn = http.client.HTTPConnection(self.netloc, timeout=10)
+        try:
+            conn.request(method, path, body=body, headers=sent)
+            response = conn.getresponse()
+            answer = (response.status, dict(response.getheaders()), response.read().decode())
+        finally:
+            conn.close()
+        cookie = answer[1].get("Set-Cookie", "")
+        if cookie:
+            name, value = cookie.split(";")[0].split("=", 1)
+            self.cookies[name] = value
+        return answer
+
+    def get(self, path: str, **more) -> tuple[int, dict, str]:
+        return self.request("GET", path, origin=None, **more)
+
+    def form(self, path: str, form: dict[str, str], **more) -> tuple[int, dict, str]:
+        return self.request("POST", path, urlencode(form).encode(),
+                            {"Content-Type": "application/x-www-form-urlencoded"}, **more)
+
+    def api(self, path: str, data: dict | None = None, headers: dict | None = None, **more) -> tuple[int, dict]:
+        """A workspace API request as the page sends it. POST when ``data`` is given."""
+        if data is None:
+            status, _, text = self.get(path)
+        else:
+            status, _, text = self.request("POST", path, json.dumps(data).encode(),
+                                           {"Content-Type": "application/json", "X-Taskman": "1"} | (headers or {}),
+                                           **more)
+        return status, json.loads(text)
+
+    def sign_in(self, token: str, next_page: str = "/") -> tuple[int, dict, str]:
+        return self.form("/auth/web", {"token": token, "next": next_page})
+
+
+@pytest.fixture
+def browser(server):
+    return Browser(server)
+
+
+@pytest.fixture
+def signed_in(server, browser):
+    status, headers, _ = browser.sign_in(server.token)
+    assert status == 302 and browser.cookie, headers
+    return browser
+
+
+# ---- page and sign-in without Google ---------------------------------------
+
+
+@pytest.mark.parametrize("path", ["/", "/items/TM-1", "/TM-1", "/?view=done&item=TM-1"])
+def test_a_page_without_a_session_goes_to_the_sign_in_and_back(browser, path):
+    status, headers, _ = browser.get(path)
+    assert status == 302
+    assert parse_qs(urlsplit(headers["Location"]).query)["next"] == [path]
+    status, headers, body = browser.get(headers["Location"])
+    assert status == 200 and 'action="/auth/web"' in body and 'type="password"' in body
+    # With "no-referrer", a browser sends the form with the Origin "null", and the server refuses it.
+    assert headers["Referrer-Policy"] == "same-origin"
+
+
+def test_a_token_starts_a_session_with_a_browser_token_of_its_own(server, browser):
+    status, headers, _ = browser.sign_in(server.token, "/items/TM-1")
+    assert (status, headers["Location"]) == (302, "/items/TM-1")
+    cookie = headers["Set-Cookie"]
+    assert "HttpOnly" in cookie and "SameSite=Lax" in cookie and "Path=/" in cookie
+    assert "Secure" not in cookie  # plain http on 127.0.0.1
+    assert browser.cookie and browser.cookie != server.token
+    assert [row["label"] for row in list_tokens(server.store, "Vlad")] == ["", "browser"]
+    status, headers, body = browser.get("/items/TM-1")
+    assert status == 200 and "<body data-session>" in body and 'id="sign-out"' in body
+    assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+    assert headers["Cache-Control"] == "no-store"
+
+
+def test_a_session_behind_https_gets_a_secure_cookie(server, browser):
+    status, headers, _ = browser.request("POST", "/auth/web", urlencode({"token": server.token}).encode(),
+                                         {"Content-Type": "application/x-www-form-urlencoded",
+                                          "X-Forwarded-Proto": "https"}, origin=f"https://{browser.netloc}")
+    assert status == 302 and "; Secure" in headers["Set-Cookie"]
+
+
+def test_an_http_page_at_the_same_host_is_another_origin_for_an_https_server(server, browser):
+    status, headers, _ = browser.request("POST", "/auth/web", urlencode({"token": server.token}).encode(),
+                                         {"Content-Type": "application/x-www-form-urlencoded",
+                                          "X-Forwarded-Proto": "https"}, origin=f"http://{browser.netloc}")
+    assert status == 403 and "Set-Cookie" not in headers
+
+
+@pytest.mark.parametrize("token", ["", "tmn_wrong"])
+def test_a_wrong_token_starts_no_session(server, browser, token):
+    status, headers, body = browser.sign_in(token)
+    assert status == 401 and "unknown, expired or revoked" in body and "Set-Cookie" not in headers
+    assert len(list_tokens(server.store)) == 1
+
+
+@pytest.mark.parametrize("origin", [None, "http://evil.example"])
+def test_a_sign_in_form_from_another_site_is_refused(server, browser, origin):
+    status, headers, _ = browser.form("/auth/web", {"token": server.token}, origin=origin)
+    assert status == 403 and "Set-Cookie" not in headers
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("/items/TM-1?view=done", "/items/TM-1?view=done"),
+    ("/", "/"),
+    ("//evil.example/x", "/"),
+    ("https://evil.example/", "/"),
+    ("/\\evil.example", "/"),
+    ("evil", "/"),
+    ("/a\r\nSet-Cookie: x=1", "/"),
+    ("//[", "/"),
+])
+def test_a_sign_in_returns_only_to_a_page_of_this_server(value, expected):
+    assert local_path(value) == expected
+
+
+def test_a_signed_in_browser_skips_the_sign_in(signed_in):
+    status, headers, _ = signed_in.get("/auth/web?next=/TM-3")
+    assert (status, headers["Location"]) == (302, "/TM-3")
+
+
+# ---- workspace API ----------------------------------------------------------
+
+
+def test_the_page_creates_and_shows_work_as_the_signed_in_person(server, signed_in):
+    status, created = signed_in.api("/api/items", {"title": "Hosted", "type": "task", "project": "TM"})
+    assert status == 201, created
+    key = created["id"]
+    status, query = signed_in.api("/api/query", {"project": "TM"})
+    assert status == 200 and query["actor"] == "Vlad" and [row["id"] for row in query["rows"]] == [key]
+    status, shown = signed_in.api(f"/api/show/{key}")
+    assert status == 200
+    assert shown["frontmatter"]["created_by"] == "Vlad"
+    assert shown["link"] == f"{server.url}/items/{key}"
+    assert signed_in.api("/api/comment", {"id": key, "kind": "decision", "text": "Hosted UI"})[0] == 200
+    assert server.store.get(key).metadata["journal"][-1]["actor"] == "Vlad"
+
+
+def test_copy_link_uses_the_public_address_when_it_is_set(sqlite_env, monkeypatch):
+    monkeypatch.setenv("TASKMAN_PUBLIC_URL", "https://taskman.example.com/")
+    running = RunningServer(sqlite_env)
+    try:
+        browser = Browser(running, "https")
+        browser.sign_in(running.token)
+        key = browser.api("/api/items", {"title": "Linked", "type": "task", "project": "TM"})[1]["id"]
+        assert browser.api(f"/api/show/{key}")[1]["link"] == f"https://taskman.example.com/items/{key}"
+    finally:
+        running.stop()
+
+
+def test_workspace_errors_reach_the_page_as_text(signed_in):
+    assert signed_in.api("/api/show/TM-99") == (404, {"error": "item not found: TM-99"})
+    status, answer = signed_in.api("/api/items", {"title": "", "type": "task", "project": "TM"})
+    assert status == 400 and answer["error"].startswith("Enter a title")
+
+
+def test_the_workspace_api_needs_a_session(server, browser):
+    assert browser.api("/api/show/TM-1")[0] == 401
+    status, answer = browser.api("/api/query", {})
+    assert status == 401 and "sign in again" in answer["error"]
+    # A token for the CLI is not a browser session.
+    status, _ = browser.api("/api/query", {}, headers={"Authorization": f"Bearer {server.token}"})
+    assert status == 401
+
+
+@pytest.mark.parametrize("headers, origin", [
+    ({"X-Taskman": ""}, "own"),
+    ({}, None),
+    ({}, "http://evil.example"),
+])
+def test_a_workspace_change_from_another_site_is_refused(server, signed_in, headers, origin):
+    status, answer = signed_in.api("/api/items", {"title": "Forged", "type": "task", "project": "TM"},
+                                   headers=headers, origin=origin)
+    assert status == 403 and "Taskman page" in answer["error"]
+    assert server.store.items() == []
+
+
+def test_a_revoked_session_token_ends_the_session(server, signed_in):
+    browser_token = next(row["id"] for row in list_tokens(server.store) if row["label"] == "browser")
+    revoke_token(server.store, browser_token)
+    assert signed_in.api("/api/query", {})[0] == 401
+    assert signed_in.get("/")[0] == 302
+
+
+def test_sign_out_revokes_the_session_token_and_keeps_the_pasted_one(server, signed_in):
+    status, headers, body = signed_in.form("/auth/logout", {})
+    assert status == 200 and "Signed out" in body and "Max-Age=0" in headers["Set-Cookie"]
+    revoked = {row["label"]: row["revoked_at"] for row in list_tokens(server.store)}
+    assert revoked["browser"] and not revoked[""]
+    assert signed_in.get("/")[0] == 302
+
+
+def test_sign_out_from_another_site_is_refused(server, signed_in):
+    status, _, _ = signed_in.form("/auth/logout", {}, origin="http://evil.example")
+    assert status == 403
+    assert all(not row["revoked_at"] for row in list_tokens(server.store))
+
+
+def test_the_api_for_the_cli_is_unchanged(server, browser):
+    status, _, body = browser.get("/api/v1/whoami", headers={"Authorization": f"Bearer {server.token}"})
+    assert status == 200 and json.loads(body) == {"person": "Vlad"}
+    status, _, body = browser.get("/healthz")
+    assert status == 200
+    status, _, body = browser.get("/nothing")
+    assert status == 404 and json.loads(body)["error"]["kind"] == "missing"
+
+
+# ---- sign-in with Google ----------------------------------------------------
+
+
+@pytest.fixture
+def google():
+    return FakeGoogle()
+
+
+@pytest.fixture
+def login_server(sqlite_env, google):
+    running = RunningServer(sqlite_env, login=settings("https://taskman.example.com"), post_form=google.post_form)
+    yield running
+    running.stop()
+
+
+def test_google_sign_in_returns_to_the_page_with_a_session(login_server, google):
+    browser = Browser(login_server, "https", "taskman.example.com")
+    status, headers, _ = browser.get("/items/TM-1")
+    status, headers, _ = browser.get(headers["Location"])
+    assert status == 302 and headers["Location"].startswith("https://accounts.example/auth?")
+    query = google.sign_in(headers["Location"])
+    status, headers, _ = browser.get("/auth/callback?" + urlencode(query))
+    assert (status, headers["Location"]) == (302, "/items/TM-1")
+    assert "; Secure" in headers["Set-Cookie"]  # the public address is https
+    assert [row["label"] for row in list_tokens(login_server.store, "ada@example.com")] == ["browser"]
+    status, _, body = browser.get("/items/TM-1")
+    assert status == 200 and "<body data-session>" in body
+    assert browser.api("/api/query", {})[1]["actor"] == "ada@example.com"
+
+
+def test_a_google_sign_in_ends_only_in_the_browser_that_started_it(login_server, google):
+    """A person who sends their unused callback address to another person cannot sign that person in as themselves."""
+    attacker = Browser(login_server, "https", "taskman.example.com")
+    victim = Browser(login_server, "https", "taskman.example.com")
+    _, headers, _ = attacker.get("/auth/web")
+    callback = "/auth/callback?" + urlencode(google.sign_in(headers["Location"]))
+    status, headers, body = victim.get(callback)
+    assert status == 400 and "another browser" in body and "Set-Cookie" not in headers
+    assert not victim.cookie
+    assert list_tokens(login_server.store, "ada@example.com") == []
+
+
+def test_a_google_sign_in_starts_at_the_public_address(login_server):
+    """The login cookie must be on the host that Google returns to."""
+    status, headers, _ = Browser(login_server, "https").get("/auth/web?next=/TM-2")
+    assert (status, headers["Location"]) == (302, "https://taskman.example.com/auth/web?next=%2FTM-2")
+    assert "Set-Cookie" not in headers
+
+
+def test_a_malformed_return_path_goes_to_the_start_page(browser):
+    status, _, body = browser.get("/auth/web?next=%2F%2F%5B")
+    assert status == 200 and 'name="next" value="/"' in body
+
+
+@pytest.mark.parametrize("public_url", ["https://Taskman.Example.com", "https://taskman.example.com:443/"])
+def test_a_public_address_with_capitals_or_the_default_port_starts_google_at_once(sqlite_env, google, public_url):
+    running = RunningServer(sqlite_env, login=settings(public_url), post_form=google.post_form)
+    try:
+        _, headers, _ = Browser(running, "https", "taskman.example.com").get("/auth/web")
+        assert headers["Location"].startswith("https://accounts.example/auth?")
+    finally:
+        running.stop()
+
+
+def test_a_google_sign_in_never_returns_to_another_site(login_server, google):
+    browser = Browser(login_server, "https", "taskman.example.com")
+    _, headers, _ = browser.get("/auth/web?next=" + "https://evil.example/")
+    _, headers, _ = browser.get("/auth/callback?" + urlencode(google.sign_in(headers["Location"])))
+    assert headers["Location"] == "/"
+
+
+def test_a_server_with_google_takes_no_token_form(login_server):
+    browser = Browser(login_server, "https", "taskman.example.com")
+    status, headers, _ = browser.sign_in(login_server.token)
+    assert status == 404 and "Set-Cookie" not in headers

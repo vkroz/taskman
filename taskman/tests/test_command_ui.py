@@ -69,7 +69,7 @@ def test_server_smoke_serves_html(store) -> None:
     handler = _make_handler(store)
     server = ThreadingHTTPServer(("localhost", 0), handler)
     port = server.server_port
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
         time.sleep(0.05)  # let the server be ready
@@ -90,7 +90,7 @@ def test_server_api_show_returns_json(store) -> None:
     handler = _make_handler(store)
     server = ThreadingHTTPServer(("localhost", 0), handler)
     port = server.server_port
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
         time.sleep(0.05)
@@ -109,7 +109,7 @@ def test_server_api_show_missing_returns_404(store) -> None:
     handler = _make_handler(store)
     server = ThreadingHTTPServer(("localhost", 0), handler)
     port = server.server_port
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
         time.sleep(0.05)
@@ -131,7 +131,7 @@ def test_server_api_reorder_persists_and_rejects_invalid_position(store) -> None
     ids = [_new(title) for title in ("A", "B", "C")]
     handler = _make_handler(store)
     server = ThreadingHTTPServer(("localhost", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
 
     def post(data):
         request = urllib.request.Request(

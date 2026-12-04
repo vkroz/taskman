@@ -195,7 +195,7 @@ def test_a_proxy_that_refuses_the_host_names_the_network_settings(sqlite_env, mo
             return
 
     proxy = HTTPServer(("127.0.0.1", 0), RefusingProxy)
-    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    threading.Thread(target=proxy.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     for name in ("https_proxy", "HTTPS_PROXY"):
         monkeypatch.setenv(name, f"http://127.0.0.1:{proxy.server_port}")
     for name in ("no_proxy", "NO_PROXY"):
@@ -240,7 +240,7 @@ def test_a_redirect_is_not_followed():
             return
 
     server = HTTPServer(("127.0.0.1", 0), Redirect)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     try:
         with pytest.raises(StorageConfigError, match="does not follow redirects"):
             RemoteStore(f"http://127.0.0.1:{server.server_port}", "tmn_secret").items()

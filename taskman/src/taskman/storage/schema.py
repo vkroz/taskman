@@ -100,6 +100,13 @@ def _allow_review_comments(conn: Any, dialect: Dialect) -> None:
     }, "add the review comment kind")
 
 
+def _allow_web_logins(conn: Any, dialect: Dialect) -> None:
+    """Let a login have the kind ``web``: a sign-in of the web UI that the server hosts."""
+    _widen_checks(conn, dialect, "logins", {
+        "logins_kind_check": ("CHECK (kind IN ('cli', 'token'))", "CHECK (kind IN ('cli', 'token', 'web'))"),
+    }, "add web logins")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(
         1,
@@ -250,6 +257,7 @@ MIGRATIONS: tuple[Migration, ...] = (
         ),
     ),
     Migration(7, "review comments", (), run=_allow_review_comments),
+    Migration(8, "web logins", (), run=_allow_web_logins),
 )
 
 CURRENT_VERSION = MIGRATIONS[-1].version

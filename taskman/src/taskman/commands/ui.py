@@ -26,7 +26,8 @@ VIEWS = ("attention", "active", "ready", "blocked", "drafts", "backlog", "done")
 # Sort names the UI offers, and the row field each one orders by.
 SORTS = {"manual": "priority", "key": "id", "title": "title", "state": "state", "type": "type",
          "assignee": "assignee", "created": "created_at", "updated": "updated_at"}
-_KEY_PATH = re.compile(r"^/[A-Z][A-Z0-9]*-\d+$")
+# The page of one item: /KEY, or /items/KEY as Copy link gives it.
+PAGE_PATH = re.compile(r"^/(items/)?[A-Z][A-Z0-9]*-\d+$")
 
 
 def _derive(items: dict[str, Item]) -> dict[str, dict[str, Any]]:
@@ -177,8 +178,8 @@ def _tagged(result: dict[str, Any], etag: Any) -> dict[str, Any]:
     return {"etag": current, **result}
 
 
-def show(store: Store, item_id: str, etag: str | None = None) -> dict[str, Any] | None:
-    """The ``/api/show`` result, or ``None`` when the item does not exist."""
+def show(store: Store, item_id: str, etag: str | None = None, server: str = "") -> dict[str, Any] | None:
+    """The ``/api/show`` result, or ``None`` when the item does not exist. ``server`` is the address for Copy link."""
     items, rows, derived = _snapshot(store)
     item = items.get(item_id)
     if item is None:
@@ -206,16 +207,16 @@ def show(store: Store, item_id: str, etag: str | None = None) -> dict[str, Any] 
                        if item_id in other.depends_on],
         "close_gates": None if item.status == "done" else lifecycle.close_gates(item, items),
         "ready_gates": lifecycle.ready_gates(item, items) if item.draft and item.status != "done" else None,
-        "link": item_link(store, item_id),
+        "link": item_link(store, item_id, server),
         "inherited_repositories": lifecycle.inherited_repositories(item, items),
         "can_discard": blocker is None,
         "discard_blocked_reason": blocker,
     }, etag)
 
 
-def item_link(store: Store, item_id: str) -> str:
+def item_link(store: Store, item_id: str, server: str = "") -> str:
     """The link to paste into a coding session: the server address and the key, or the key alone without a server."""
-    server = getattr(store, "url", "")
+    server = server or getattr(store, "url", "")
     return f"{server}/items/{item_id}" if server else item_id
 
 
@@ -254,6 +255,116 @@ def _unchanged_ok(change) -> dict:
     return {'ok': True}
 
 
+UI_POSTS = ('/api/items', '/api/query', '/api/edit', '/api/discard', '/api/reorder', '/api/comment', '/api/assign',
+            '/api/label', '/api/fields', '/api/move', '/api/repositories', '/api/finalize')
+# The errors that a UI request answers with 400 and the message.
+UI_ERRORS = (ValueError, StorageError, OSError, TypeError, KeyError)
+
+
+def ui_post(store: Store, path: str, data: dict) -> tuple[int, dict[str, Any]]:
+    """Run one workspace POST request of ``UI_POSTS``. The author is ``store.actor``.
+
+    Returns the status and the answer. Raises one of ``UI_ERRORS`` for a request that is not valid.
+    """
+    if path != '/api/items':
+        from taskman.model.ordering import reorder_item
+        status = 200
+        item_id = str(data.get('id', ''))
+        with store.lock():
+            if path == '/api/query':
+                result = workspace(store, data)
+            elif path == '/api/edit':
+                conflict = edit_conflict(store, data)
+                if conflict:
+                    status, result = 409, conflict
+                else:
+                    lifecycle.edit(store, item_id, data.get('title'), data.get('body'), data.get('reason'))
+                    result = {'ok': True}
+            elif path == '/api/comment':
+                kind, result_value = data.get('kind'), data.get('result') or None
+                author = store.actor
+                lifecycle.check_entry(kind, author, result_value)
+                text = data.get('text')
+                if not isinstance(text, str) or not text.strip():
+                    raise ValueError('Enter the comment text')
+                lifecycle.record(store, item_id, kind, author, text, result_value)
+                result = {'ok': True}
+            elif path == '/api/assign':
+                assignee = data.get('assignee') or None
+                if assignee is not None and not isinstance(assignee, str):
+                    raise ValueError('Enter an assignee name')
+                result = _unchanged_ok(lambda: lifecycle.assign(store, item_id, assignee))
+            elif path == '/api/label':
+                add, remove = data.get('add') or [], data.get('remove') or []
+                if not all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in (add, remove)):
+                    raise ValueError('Labels must be lists of text')
+                result = _unchanged_ok(lambda: lifecycle.label(store, item_id, add, remove))
+            elif path == '/api/finalize':
+                result = _unchanged_ok(lambda: lifecycle.finalize(store, item_id))
+            elif path == '/api/repositories':
+                addresses = data.get('repositories')
+                if not isinstance(addresses, list) or not all(isinstance(x, str) for x in addresses):
+                    raise ValueError('Repositories must be a list of text')
+                result = _unchanged_ok(lambda: lifecycle.set_repositories(store, item_id, addresses))
+            elif path == '/api/fields':
+                # One transaction: an error in either field rolls back both.
+                assignee, labels = data.get('assignee') or None, data.get('labels')
+                if assignee is not None and not isinstance(assignee, str):
+                    raise ValueError('Enter an assignee name')
+                if not isinstance(labels, list) or not all(isinstance(x, str) for x in labels):
+                    raise ValueError('Labels must be a list of text')
+                current = store.get(item_id)
+                if current is None:
+                    raise ValueError(f'item not found: {item_id}')
+                removed = [name for name in current.metadata.get('labels') or [] if name not in labels]
+                _unchanged_ok(lambda: lifecycle.label(store, item_id, labels, removed))
+                _unchanged_ok(lambda: lifecycle.assign(store, item_id, assignee))
+                result = {'ok': True}
+            elif path == '/api/move':
+                target = data.get('status')
+                if target not in ('backlog', 'active', 'done'):
+                    raise ValueError('Choose the status backlog, active or done')
+                result = _unchanged_ok(lambda: lifecycle.move(store, item_id, target))
+            elif path == '/api/discard':
+                lifecycle.discard(store, item_id)
+                result = {'ok': True}
+            else:
+                position = data.get('position')
+                if not isinstance(data.get('id'), str):
+                    raise ValueError('Select a valid task ID')
+                result = {'order': reorder_item(store, item_id, position)}
+            if status == 200 and path in ('/api/edit', '/api/comment', '/api/assign', '/api/label', '/api/fields',
+                                          '/api/move', '/api/repositories', '/api/finalize'):
+                result['row'] = _row(*_snapshot(store), item_id)
+        return status, result
+    title, kind = data.get('title', ''), data.get('type', 'task')
+    body, parent = data.get('body', ''), data.get('parent') or None
+    if not isinstance(title, str) or not title.strip() or len(title) > 200:
+        raise ValueError('Enter a title of 1–200 characters')
+    if kind not in lifecycle.ITEM_TYPES or not isinstance(body, str):
+        raise ValueError('Invalid task type or description')
+    project = data.get('project') or None
+    if parent is not None and not isinstance(parent, str):
+        raise ValueError('Invalid parent ID')
+    if project is not None and not isinstance(project, str):
+        raise ValueError('Invalid project key')
+    with store.lock():
+        item = lifecycle.create(store, title.strip(), kind, parent, body or None,
+                                project=project.strip() if project else None)
+        row = _row(*_snapshot(store), item.id)
+    return 201, {'id': item.id, 'path': item.location, 'row': row}
+
+
+def ui_show(store: Store, item_id: str, etag: str | None, server: str = "") -> tuple[int, dict[str, Any]]:
+    """The status and answer of ``GET /api/show/ITEM``. ``server`` is the address for Copy link."""
+    item = store.get(item_id)
+    if item is None:
+        return 404, {'error': f'item not found: {item_id}'}
+    if item.error:
+        return 500, {'error': item.error}
+    return 200, show(store, item_id, etag, server)
+
+
 def _make_handler(store: Store):
 
     class _Handler(BaseHTTPRequestHandler):
@@ -278,110 +389,12 @@ def _make_handler(store: Store):
             if not self._local_request() or self.headers.get('X-Taskman') != '1':
                 self._json(403, {'error': 'Only local Taskman UI requests are accepted.'})
                 return
-            if self.path not in ('/api/items', '/api/query', '/api/edit', '/api/discard', '/api/reorder',
-                                 '/api/comment', '/api/assign', '/api/label', '/api/fields', '/api/move',
-                                 '/api/repositories', '/api/finalize'):
+            if self.path not in UI_POSTS:
                 self._json(404, {'error': 'Unknown endpoint'})
                 return
             try:
-                length = int(self.headers.get('Content-Length', '0'))
-                if length <= 0 or length > 131072:
-                    raise ValueError('Invalid request size')
-                if self.headers.get('Content-Type') != 'application/json':
-                    raise ValueError('Expected JSON')
-                data = json.loads(self.rfile.read(length))
-                if not isinstance(data, dict):
-                    raise ValueError('Expected an object')
-                if self.path != '/api/items':
-                    from taskman.model.ordering import reorder_item
-                    status = 200
-                    item_id = str(data.get('id', ''))
-                    with store.lock():
-                        if self.path == '/api/query':
-                            result = workspace(store, data)
-                        elif self.path == '/api/edit':
-                            conflict = edit_conflict(store, data)
-                            if conflict:
-                                status, result = 409, conflict
-                            else:
-                                lifecycle.edit(store, item_id, data.get('title'), data.get('body'), data.get('reason'))
-                                result = {'ok': True}
-                        elif self.path == '/api/comment':
-                            kind, result_value = data.get('kind'), data.get('result') or None
-                            author = store.actor
-                            lifecycle.check_entry(kind, author, result_value)
-                            text = data.get('text')
-                            if not isinstance(text, str) or not text.strip():
-                                raise ValueError('Enter the comment text')
-                            lifecycle.record(store, item_id, kind, author, text, result_value)
-                            result = {'ok': True}
-                        elif self.path == '/api/assign':
-                            assignee = data.get('assignee') or None
-                            if assignee is not None and not isinstance(assignee, str):
-                                raise ValueError('Enter an assignee name')
-                            result = _unchanged_ok(lambda: lifecycle.assign(store, item_id, assignee))
-                        elif self.path == '/api/label':
-                            add, remove = data.get('add') or [], data.get('remove') or []
-                            if not all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in (add, remove)):
-                                raise ValueError('Labels must be lists of text')
-                            result = _unchanged_ok(lambda: lifecycle.label(store, item_id, add, remove))
-                        elif self.path == '/api/finalize':
-                            result = _unchanged_ok(lambda: lifecycle.finalize(store, item_id))
-                        elif self.path == '/api/repositories':
-                            addresses = data.get('repositories')
-                            if not isinstance(addresses, list) or not all(isinstance(x, str) for x in addresses):
-                                raise ValueError('Repositories must be a list of text')
-                            result = _unchanged_ok(lambda: lifecycle.set_repositories(store, item_id, addresses))
-                        elif self.path == '/api/fields':
-                            # One transaction: an error in either field rolls back both.
-                            assignee, labels = data.get('assignee') or None, data.get('labels')
-                            if assignee is not None and not isinstance(assignee, str):
-                                raise ValueError('Enter an assignee name')
-                            if not isinstance(labels, list) or not all(isinstance(x, str) for x in labels):
-                                raise ValueError('Labels must be a list of text')
-                            current = store.get(item_id)
-                            if current is None:
-                                raise ValueError(f'item not found: {item_id}')
-                            removed = [name for name in current.metadata.get('labels') or [] if name not in labels]
-                            _unchanged_ok(lambda: lifecycle.label(store, item_id, labels, removed))
-                            _unchanged_ok(lambda: lifecycle.assign(store, item_id, assignee))
-                            result = {'ok': True}
-                        elif self.path == '/api/move':
-                            target = data.get('status')
-                            if target not in ('backlog', 'active', 'done'):
-                                raise ValueError('Choose the status backlog, active or done')
-                            result = _unchanged_ok(lambda: lifecycle.move(store, item_id, target))
-                        elif self.path == '/api/discard':
-                            lifecycle.discard(store, item_id)
-                            result = {'ok': True}
-                        else:
-                            position = data.get('position')
-                            if not isinstance(data.get('id'), str):
-                                raise ValueError('Select a valid task ID')
-                            result = {'order': reorder_item(store, item_id, position)}
-                        if status == 200 and self.path in ('/api/edit', '/api/comment', '/api/assign',
-                                                           '/api/label', '/api/fields', '/api/move',
-                                                           '/api/repositories', '/api/finalize'):
-                            result['row'] = _row(*_snapshot(store), item_id)
-                    self._json(status, result)
-                    return
-                title, kind = data.get('title', ''), data.get('type', 'task')
-                body, parent = data.get('body', ''), data.get('parent') or None
-                if not isinstance(title, str) or not title.strip() or len(title) > 200:
-                    raise ValueError('Enter a title of 1–200 characters')
-                if kind not in lifecycle.ITEM_TYPES or not isinstance(body, str):
-                    raise ValueError('Invalid task type or description')
-                project = data.get('project') or None
-                if parent is not None and not isinstance(parent, str):
-                    raise ValueError('Invalid parent ID')
-                if project is not None and not isinstance(project, str):
-                    raise ValueError('Invalid project key')
-                with store.lock():
-                    item = lifecycle.create(store, title.strip(), kind, parent, body or None,
-                                            project=project.strip() if project else None)
-                    row = _row(*_snapshot(store), item.id)
-                self._json(201, {'id': item.id, 'path': item.location, 'row': row})
-            except (ValueError, StorageError, OSError, TypeError, KeyError) as exc:
+                self._json(*ui_post(store, self.path, read_json(self.headers, self.rfile)))
+            except UI_ERRORS as exc:
                 self._json(400, {'error': str(exc)})
 
         def do_GET(self) -> None:  # noqa: N802
@@ -398,11 +411,11 @@ def _make_handler(store: Store):
         def _get(self):
             url = urlsplit(self.path)
             path = url.path
-            if path == "/" or _KEY_PATH.match(path):
+            if path == "/" or PAGE_PATH.match(path):
                 self._send_html(render_page())
             elif path.startswith("/api/show/"):
                 etag = parse_qs(url.query).get("etag", [None])[0]
-                self._send_show(path[len("/api/show/") :], etag)
+                self._json(*ui_show(store, path[len("/api/show/"):], etag))
             else:
                 self._json(404, {'error': f'Not found: {path}'})
 
@@ -414,17 +427,20 @@ def _make_handler(store: Store):
             self.end_headers()
             self.wfile.write(body)
 
-        def _send_show(self, item_id: str, etag: str | None) -> None:
-            item = store.get(item_id)
-            if item is None:
-                self._json(404, {'error': f'item not found: {item_id}'})
-                return
-            if item.error:
-                self._json(500, {'error': item.error})
-                return
-            self._json(200, show(store, item_id, etag))
-
     return _Handler
+
+
+def read_json(headers, rfile) -> dict:
+    """The JSON object of a workspace POST request. Raises ``ValueError`` for a request that is not valid."""
+    length = int(headers.get('Content-Length', '0'))
+    if length <= 0 or length > 131072:
+        raise ValueError('Invalid request size')
+    if headers.get('Content-Type') != 'application/json':
+        raise ValueError('Expected JSON')
+    data = json.loads(rfile.read(length))
+    if not isinstance(data, dict):
+        raise ValueError('Expected an object')
+    return data
 
 
 def _start_server(host: str, port: int, store: Store, open_browser: bool = True) -> ThreadingHTTPServer:

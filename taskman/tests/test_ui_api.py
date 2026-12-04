@@ -25,7 +25,7 @@ class Api:
     def __init__(self, store):
         self.store = store
         self.server = ThreadingHTTPServer(("localhost", 0), _make_handler(store))
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.base = f"http://localhost:{self.server.server_port}"
 
     def raw(self, path, data=None):
@@ -272,7 +272,7 @@ def test_get_errors_are_json_and_item_paths_serve_the_page(seeded, monkeypatch):
     with pytest.raises(HTTPError) as error:
         urllib.request.urlopen(request)
     assert (error.value.code, json.load(error.value)["error"]) == (403, "Only local Taskman UI requests are accepted.")
-    monkeypatch.setattr(ui, "show", lambda store, item_id, etag: 1 / 0)
+    monkeypatch.setattr(ui, "show", lambda *args: 1 / 0)
     assert "division by zero" in seeded("/api/show/TM-7", status=500)["error"]
 
 
