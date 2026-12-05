@@ -315,6 +315,15 @@ class SqlStore:
                 self._activity(row_id, "repositories", old["repositories"], repositories, now)
                 changed = True
 
+            # Links keep the order in which they were added.
+            pull_requests = list(dict.fromkeys(new["pull_requests"] or []))
+            if pull_requests != old["pull_requests"]:
+                self._q("DELETE FROM pull_requests WHERE item_id = ?", (row_id,))
+                for url in pull_requests:
+                    self._q("INSERT INTO pull_requests (item_id, url) VALUES (?, ?)", (row_id, url))
+                self._activity(row_id, "pull_requests", old["pull_requests"], pull_requests, now)
+                changed = True
+
             deps = sorted(set(new["depends_on"] or []), key=self._key_order)
             if deps != old["depends_on"]:
                 targets = [self._require(dep) for dep in deps]
@@ -448,6 +457,9 @@ class SqlStore:
             repositories.setdefault(item, []).append(address)
         for addresses in repositories.values():
             addresses.sort()
+        pull_requests: dict[int, list[str]] = {}
+        for item, url in self._q(f"SELECT c.item_id, c.url FROM pull_requests c {child_filter} ORDER BY c.id", params):
+            pull_requests.setdefault(item, []).append(url)
         journal: dict[int, list[dict[str, Any]]] = {}
         for item, kind, result, author, text, revision, at in self._q(
             f"SELECT c.item_id, c.kind, c.result, c.author, c.text, c.revision, c.created_at FROM comments c "
@@ -458,9 +470,10 @@ class SqlStore:
             if result is not None:
                 entry["result"] = result
             journal.setdefault(item, []).append(entry)
-        return [self._item(row, deps, labels, repositories, journal) for row in rows]
+        return [self._item(row, deps, labels, repositories, pull_requests, journal) for row in rows]
 
-    def _item(self, row: tuple, deps: dict, labels: dict, repositories: dict, journal: dict) -> Item:
+    def _item(self, row: tuple, deps: dict, labels: dict, repositories: dict, pull_requests: dict,
+              journal: dict) -> Item:
         (row_id, project, number, item_type, title, description, status, draft, revision, assignee,
          created_at, created_by, changed_at, parent_project, parent_number) = row
         key = f"{project}-{number}"
@@ -476,6 +489,7 @@ class SqlStore:
             "assignee": assignee,
             "labels": labels.get(row_id, []),
             "repositories": repositories.get(row_id, []),
+            "pull_requests": pull_requests.get(row_id, []),
             "journal": journal.get(row_id, []),
             "created_at": created_at,
             "created_by": created_by,

@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import copy
 import re
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlsplit
 
 from taskman.model.graph import find_cycles, unknown_references
 from taskman.storage.store import Item, Store, key_order, served
@@ -598,3 +600,72 @@ def label(store: Store, item_id: str, add: list[str], remove: list[str]) -> Item
     metadata = copy.deepcopy(item.metadata)
     metadata["labels"] = labels
     return store.save(item_id, metadata, item.body)
+
+
+# The short form of a GitHub pull request link: OWNER/REPO#N.
+_GITHUB_PULL = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/([0-9]+)(?:[/?#].*)?$")
+
+
+def pull_request_url(text: str) -> str:
+    """A pull request link as Taskman stores it: an https URL with a host, without spaces or commas."""
+    url = text.strip() if isinstance(text, str) else ""
+    parts = urlsplit(url)
+    try:
+        host = parts.hostname
+    except ValueError:
+        host = None
+    # A comma separates the links of an activity entry; user and password do not belong in a shared link.
+    if (parts.scheme != "https" or not host or parts.username is not None or len(url) > 500
+            or any(char.isspace() or char == "," for char in url)):
+        raise LifecycleError(
+            f"a pull request link is an https URL, such as https://github.com/OWNER/REPO/pull/1: {text!r}", usage=True
+        )
+    return url
+
+
+def pull_request_label(url: str) -> str:
+    """``OWNER/REPO#N`` for a GitHub pull request link, otherwise the URL."""
+    match = _GITHUB_PULL.match(url)
+    return f"{match[1]}/{match[2]}#{match[3]}" if match else url
+
+
+@served
+def link_pull_requests(store: Store, item_id: str, add: list[str], remove: list[str]) -> Item:
+    """Add and remove pull request links of an open item. A link is evidence: the revision does not change."""
+    item = _require(store, item_id, usage=True)
+    _open(item)
+    added = [pull_request_url(url) for url in add]
+    removed = {url.strip() for url in remove if isinstance(url, str)}
+    current = list(item.metadata.get("pull_requests") or [])
+    links = [url for url in dict.fromkeys([*current, *added]) if url not in removed]
+    if links == current:
+        raise NoChange(f"No change: {item_id} pull requests are unchanged.")
+    metadata = copy.deepcopy(item.metadata)
+    metadata["pull_requests"] = links
+    return store.save(item_id, metadata, item.body)
+
+
+def pull_request_tree(item_id: str, items: dict[str, Item],
+                      order: Callable[[Item], Any] = lambda item: key_order(item.id)) -> list[dict[str, Any]]:
+    """The descendants that hold pull requests, with the descendants on the path to them, depth first.
+
+    Each entry gives the key, title, type, parent key, status, depth below the item (children are 1) and the
+    links of that descendant. ``order`` sorts siblings.
+    """
+    children: dict[str, list[Item]] = {}
+    for other in items.values():
+        if other.parent_id:
+            children.setdefault(other.parent_id, []).append(other)
+
+    def walk(parent_id: str, depth: int) -> list[dict[str, Any]]:
+        entries = []
+        for child in sorted(children.get(parent_id, []), key=order):
+            below = walk(child.id, depth + 1)
+            links = list(child.metadata.get("pull_requests") or [])
+            if links or below:
+                entries.append({"id": child.id, "title": child.title, "type": child.type, "parent_id": parent_id,
+                                "status": child.status, "depth": depth, "pull_requests": links})
+                entries.extend(below)
+        return entries
+
+    return walk(item_id, 1)

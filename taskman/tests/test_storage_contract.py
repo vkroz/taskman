@@ -589,6 +589,80 @@ def test_an_item_inherits_the_repositories_of_its_nearest_ancestor(store):
     assert lifecycle.inherited_repositories(items[task], items) is None
 
 
+PR1, PR2, PR3 = (f"https://github.com/o/r/pull/{n}" for n in (1, 2, 3))
+
+
+def test_pull_requests_are_added_and_removed_without_a_new_revision(store):
+    parent = _new(store, "Parent", "feat")
+    item = _new(store, "Item", parent=parent)
+    ready.make_ready(store, item)
+    revision, parent_revision = (store.get(key).metadata["revision"] for key in (item, parent))
+    saved = lifecycle.link_pull_requests(store, item, [PR2, " " + PR1], [])
+    # Links keep the order in which they were added.
+    assert saved.metadata["pull_requests"] == [PR2, PR1]
+    assert store.get(item).metadata["pull_requests"] == [PR2, PR1]
+    lifecycle.link_pull_requests(store, item, [PR3], [PR2])
+    assert store.get(item).metadata["pull_requests"] == [PR1, PR3]
+    # A link is evidence, not scope: no revision advances and the passing review stays current.
+    assert store.get(item).metadata["revision"] == revision
+    assert store.get(parent).metadata["revision"] == parent_revision
+    items = {other.id: other for other in store.items()}
+    assert all(gate["ok"] for gate in lifecycle.ready_gates(items[item], items))
+    entries = [(e["old"], e["new"]) for e in store.activity(item) if e["field"] == "pull_requests"]
+    assert entries == [("", f"{PR2}, {PR1}"), (f"{PR2}, {PR1}", f"{PR1}, {PR3}")]
+    for add, remove in (([PR1], []), ([], [PR2]), ([], [])):
+        with pytest.raises(NoChange):
+            lifecycle.link_pull_requests(store, item, add, remove)
+    assert lifecycle.link_pull_requests(store, item, [], [PR1, PR3]).metadata["pull_requests"] == []
+
+
+@pytest.mark.parametrize("text", ["http://github.com/o/r/pull/1", "github.com/o/r/pull/1", "https://", "https:///x",
+                                  "ftp://example.com/x", "https://github.com/o/r/pull/1 x", "https://a.com/x,y",
+                                  "https://user:secret@github.com/o/r/pull/1", "https://x.com/" + "x" * 500, ""])
+def test_a_pull_request_link_is_an_https_url(store, text):
+    item = _new(store, "Item")
+    with pytest.raises(LifecycleError, match="https URL"):
+        lifecycle.link_pull_requests(store, item, [PR1, text], [])
+    assert store.get(item).metadata["pull_requests"] == []
+
+
+def test_a_done_item_accepts_no_pull_request_change(store):
+    item = _new(store, "Item")
+    lifecycle.link_pull_requests(store, item, [PR1], [])
+    _closed(store, item)
+    for add, remove in (([PR2], []), ([], [PR1])):
+        with pytest.raises(LifecycleError, match="immutable"):
+            lifecycle.link_pull_requests(store, item, add, remove)
+    assert store.get(item).metadata["pull_requests"] == [PR1]
+
+
+def test_the_pull_request_tree_follows_the_item_hierarchy(store):
+    epic = _new(store, "Epic", "epic")
+    feat = _new(store, "Feat", "feat", parent=epic)
+    task = _new(store, "Task", parent=feat)
+    _new(store, "Task without links", parent=feat)
+    quiet = _new(store, "Feat without links", "feat", parent=epic)
+    deep = _new(store, "Deep task", parent=quiet)
+    lifecycle.link_pull_requests(store, epic, [PR1], [])
+    lifecycle.link_pull_requests(store, task, [PR2], [])
+    lifecycle.link_pull_requests(store, deep, [PR3], [])
+    for key in (epic, feat, quiet):
+        ready.finalize(store, key)
+    _closed(store, task)
+    items = {item.id: item for item in store.items()}
+    tree = lifecycle.pull_request_tree(epic, items)
+    # A descendant without links shows only when it leads to one with links; a done descendant is included.
+    assert [(e["id"], e["parent_id"], e["depth"], e["status"], e["pull_requests"]) for e in tree] == [
+        (feat, epic, 1, "backlog", []), (task, feat, 2, "done", [PR2]),
+        (quiet, epic, 1, "backlog", []), (deep, quiet, 2, "backlog", [PR3])]
+    assert (tree[1]["title"], tree[1]["type"]) == ("Task", "task")
+    assert lifecycle.pull_request_tree(task, items) == []
+    assert lifecycle.pull_request_label(PR2) == "o/r#2"
+    assert lifecycle.pull_request_label("https://github.com/o/r/pull/2/files") == "o/r#2"
+    assert lifecycle.pull_request_label("https://gitlab.com/o/r/-/merge_requests/2") == "https://gitlab.com/o/r/-/merge_requests/2"
+    assert lifecycle.pull_request_label("https://github.com/o/r/issues/2") == "https://github.com/o/r/issues/2"
+
+
 def test_closed_items_keep_their_repositories(store):
     item = _new(store, "Item")
     lifecycle.set_repositories(store, item, ["github.com/o/a"])
@@ -663,6 +737,7 @@ def test_discard_only_unreferenced_draft_leaves_and_keys_are_not_reused(store, s
     other = _new(store, "Other")
     lifecycle.set_dependencies(store, other, [child])
     lifecycle.label(store, child, ["db"], [])
+    lifecycle.link_pull_requests(store, child, ["https://github.com/o/r/pull/1"], [])
     lifecycle.record(store, child, "decision", "pytest", "kept?")
     with pytest.raises(LifecycleError, match="only draft leaves"):
         lifecycle.discard(store, feat)
@@ -671,7 +746,7 @@ def test_discard_only_unreferenced_draft_leaves_and_keys_are_not_reused(store, s
     lifecycle.set_dependencies(store, other, [])
     lifecycle.discard(store, child)
     assert store.get(child) is None
-    for table in ("comments", "labels", "activity", "dependencies"):
+    for table in ("comments", "labels", "pull_requests", "activity", "dependencies"):
         column = "depends_on" if table == "dependencies" else "item_id"
         assert store.conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {column} NOT IN (SELECT id FROM items)").fetchone()[0] == 0
     assert _new(store, "Next") == "TM-4"

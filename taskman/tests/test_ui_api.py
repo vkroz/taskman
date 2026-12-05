@@ -428,6 +428,39 @@ def test_show_gives_the_link(api):
     assert api(f"/api/show/{key}")["link"] == key
 
 
+# ---- /api/pull_requests ------------------------------------------------------
+
+
+def test_pull_requests_are_added_removed_and_shown_with_the_descendant_tree(api, store):
+    pr1, pr2 = "https://github.com/o/r/pull/1", "https://gitlab.com/o/r/-/merge_requests/2"
+    parent = _create(api, "Parent", project="TM")
+    lifecycle.convert(store, parent, "feat")
+    child = _create(api, "Child", parent=parent)
+    revision = store.get(child).metadata["revision"]
+    result = api("/api/pull_requests", {"id": child, "add": [pr1, pr2]})
+    assert result["ok"] and result["row"]["id"] == child
+    assert "unchanged" in api("/api/pull_requests", {"id": child, "add": [pr1]})["message"]
+    assert store.get(child).metadata["revision"] == revision
+    assert api(f"/api/show/{child}")["pull_requests"] == {
+        "own": [{"url": pr1, "label": "o/r#1"}, {"url": pr2, "label": pr2}], "descendants": []}
+    assert api(f"/api/show/{parent}")["pull_requests"] == {"own": [], "descendants": [
+        {"id": child, "title": "Child", "type": "task", "parent_id": parent, "status": "backlog", "depth": 1,
+         "pull_requests": [{"url": pr1, "label": "o/r#1"}, {"url": pr2, "label": pr2}]}]}
+    # A change through the store, as from the CLI, shows in the UI.
+    lifecycle.link_pull_requests(store, child, [], [pr2])
+    assert [link["url"] for link in api(f"/api/show/{child}")["pull_requests"]["own"]] == [pr1]
+    api("/api/pull_requests", {"id": child, "remove": [pr1]})
+    assert store.get(child).metadata["pull_requests"] == []
+
+
+def test_pull_requests_are_validated(api, store):
+    key = _create(api, "Item", project="TM")
+    assert "https URL" in api("/api/pull_requests", {"id": key, "add": ["http://x.com/1"]}, status=400)["error"]
+    assert "lists" in api("/api/pull_requests", {"id": key, "add": "https://x.com/1"}, status=400)["error"]
+    assert "not found" in api("/api/pull_requests", {"id": "TM-9", "add": ["https://x.com/1"]}, status=400)["error"]
+    assert store.get(key).metadata["pull_requests"] == []
+
+
 # ---- /api/repositories -------------------------------------------------------
 
 

@@ -104,6 +104,10 @@ LIFECYCLE
   repo      Show, replace or clear the repositories of an item: git remote
             addresses such as github.com/OWNER/NAME. Without own
             repositories, an item inherits those of its nearest ancestor.
+  pr        Add (--add URL) or remove (--remove URL) pull request links of
+            an open item; without options, list the links of the item and
+            its descendants as a tree. A link is an https URL. It does not
+            change the revision.
   activity  Show the field changes of an item.
   reorder   Move an open item to another position among its siblings.
   discard   Remove an unreferenced draft leaf.

@@ -172,11 +172,14 @@ taskman assign TM-42 claude-code
 taskman unassign TM-42
 taskman label TM-42 --add backend --remove ui
 taskman repo TM-42 git@github.com:vkroz/taskman.git
+taskman pr TM-42 --add https://github.com/vkroz/taskman/pull/50
 taskman list --assignee claude-code --label backend
 taskman activity TM-42
 ```
 
 `repo` names the repositories that the work of an item is about. Taskman stores each one as host and path, here `github.com/vkroz/taskman`, and refuses a local or relative path. Without arguments, `repo` shows the repositories of the item. `--clear` removes them. An item without own repositories inherits those of its nearest ancestor; `show`, `context` and `list --json` give them as `inherited_repositories`. A change of repositories makes the revision advance.
+
+`pr` adds (`--add URL`) and removes (`--remove URL`) the pull request links of an open item. Without options, it lists the links of the item, then those of its descendants as a tree indented by depth, with each descendant's key and title. A link is an https URL; Taskman shows a GitHub pull request as `OWNER/REPO#N` and makes no call to GitHub. A link does not make the revision advance. The item panel of the UI shows the same tree and adds and removes the item's own links.
 
 `context` includes the activity of the item. A done item keeps its position among its siblings.
 

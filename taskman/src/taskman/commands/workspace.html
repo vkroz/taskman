@@ -1262,6 +1262,75 @@
       .rel-item .title {
         flex: 1;
       }
+      /* A long title or link stays inside the panel. */
+      .prs {
+        min-width: 0;
+      }
+      .pr-tree,
+      .pr-tree ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+      }
+      /* Each level of the item hierarchy is indented under its item, with a guide line. */
+      .pr-tree ul {
+        margin-left: 7px;
+        padding-left: var(--s3);
+        border-left: 1px solid var(--border);
+      }
+      .pr,
+      .pr-head {
+        display: flex;
+        align-items: center;
+        gap: var(--s2);
+        min-height: 28px;
+        min-width: 0;
+      }
+      .pr .icon {
+        flex: none;
+        color: var(--text-2);
+      }
+      .pr a {
+        min-width: 0;
+        overflow-wrap: anywhere;
+        color: var(--accent);
+      }
+      .pr .btn {
+        margin-left: auto;
+      }
+      .pr-head {
+        color: var(--text);
+        text-decoration: none;
+        border-radius: var(--r2);
+      }
+      .pr-head:hover .title {
+        text-decoration: underline;
+      }
+      .pr-head .key {
+        min-width: 0;
+        padding: 0;
+      }
+      .pr-head .title {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-weight: 500;
+      }
+      .pr-done {
+        flex: none;
+        font-size: 12px;
+        color: var(--text-2);
+      }
+      .pr-add {
+        display: flex;
+        gap: var(--s2);
+      }
+      .pr-add input {
+        flex: 1;
+      }
       .tl-filters {
         display: flex;
         flex-wrap: wrap;
@@ -2049,6 +2118,8 @@
         agent: [["path", { d: "M8 2l1.5 4.5L14 8l-4.5 1.5L8 14l-1.5-4.5L2 8l4.5-1.5z" }]],
         filter: [["path", { d: "M2.5 3.5h11L9.3 8.5v4l-2.6 1.5V8.5z" }]],
         person: [["circle", { cx: 8, cy: 5.5, r: 2.5 }], ["path", { d: "M3 13.5a5 5 0 0 1 10 0" }]],
+        pr: [["circle", { cx: 4.5, cy: 3.5, r: 1.5 }], ["circle", { cx: 4.5, cy: 12.5, r: 1.5 }], ["circle", { cx: 11.5, cy: 12.5, r: 1.5 }],
+          ["path", { d: "M4.5 5v6M11.5 11V6.5a2 2 0 0 0-2-2H7M8.5 3 7 4.5 8.5 6" }]],
       };
       function icon(name, label) {
         const svg = document.createElementNS(SVG, "svg");
@@ -3390,6 +3461,8 @@
           if (description.length) out.push(h("section", { "aria-label": "Description" }, h("div", { class: "desc description" }, description)));
         }
         if (d.children.length || (open && !LEAF_TYPES.includes(fm.type) && !S.missing)) out.push(subItems(d));
+        const prs = d.pull_requests || { own: [], descendants: [] };
+        if (prs.own.length || prs.descendants.length || (open && !S.missing)) out.push(pullRequests(d, prs));
         if (d.depends_on.length) out.push(relations("Depends on", d.depends_on));
         if (d.dependents.length) out.push(relations("Blocks", d.dependents));
         out.push(timelineSection(d));
@@ -3883,6 +3956,77 @@
         }
         return section;
       }
+      /**
+       * The pull requests of the item, then those of its descendants as a tree that mirrors the item hierarchy:
+       * each descendant shows its key and title, with its links and its own descendants indented under it.
+       */
+      function pullRequests(d, prs) {
+        const fm = d.frontmatter;
+        const editable = fm.status !== "done" && !S.missing;
+        const total = prs.own.length + prs.descendants.reduce((sum, entry) => sum + entry.pull_requests.length, 0);
+        const error = h("span", { class: "field-error", role: "alert", hidden: true });
+        const report = (message) => {
+          error.textContent = message || "";
+          error.hidden = !message;
+        };
+        const change = async (body) => {
+          fieldSaves += 1;
+          try {
+            await api("/api/pull_requests", { id: fm.id, ...body });
+          } finally {
+            fieldSaves -= 1;
+            detailFloor = detailTickets + 1;
+          }
+          await refresh({ force: true });
+          if (S.item === fm.id) await loadDetail(fm.id, { force: true }).catch(() => {});
+        };
+        const link = (pr, removable) => h("li", { class: "pr" }, icon("pr"),
+          h("a", { href: pr.url, target: "_blank", rel: "noopener noreferrer", title: pr.url, text: pr.label }),
+          removable ? Button("", { kind: "ghost", size: "sm", icon: "close", title: `Remove ${pr.label}`,
+            onclick: () => change({ remove: [pr.url] }).catch((failure) => report(failure.message)) }) : null);
+        const tree = h("ul", { class: "pr-tree" }, prs.own.map((pr) => link(pr, editable)));
+        const levels = [tree];
+        for (const entry of prs.descendants) {
+          const below = h("ul", {}, entry.pull_requests.map((pr) => link(pr, false)));
+          const head = h("a", { class: "pr-head", href: `/?item=${encodeURIComponent(entry.id)}`, "data-ref": entry.id, title: entry.title },
+            TypeIcon(entry.type), h("span", { class: "key", text: entry.id }), h("span", { class: "title", text: entry.title }),
+            entry.status === "done" ? h("span", { class: "pr-done", text: "Done" }) : null);
+          levels[entry.depth - 1].append(h("li", { class: "pr-node", "data-item": entry.id, "data-depth": entry.depth }, head, below));
+          levels.length = entry.depth;
+          levels.push(below);
+        }
+        const section = h("section", { class: "prs", "aria-label": "Pull requests" },
+          h("div", { class: "section-title" }, "Pull requests", total ? h("span", { class: "progress", text: String(total) }) : null));
+        if (total) section.append(tree);
+        if (editable) {
+          const field = h("input", { id: "pr-field", name: "pull_request", type: "url", autocomplete: "off",
+            placeholder: "https://github.com/owner/repo/pull/1", "aria-label": "Pull request link" });
+          const submit = async () => {
+            const url = field.value.trim();
+            if (!url) return;
+            try {
+              await change({ add: [url] });
+              field.value = "";
+              report(null);
+            } catch (failure) {
+              report(failure.message);
+            }
+          };
+          field.addEventListener("keydown", (event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              submit();
+            } else if (event.key === "Escape") {
+              field.value = "";
+              report(null);
+              leaveField();
+            }
+          });
+          section.append(h("div", { class: "pr-add" }, field,
+            Button("Add", { kind: "ghost", size: "sm", icon: "plus", onclick: submit, attrs: { id: "add-pr" } })), error);
+        }
+        return section;
+      }
       function relItem(item) {
         const state = { state: item.state, blockers: [], draft: item.state === "draft" };
         return h("button", { class: "rel-item", type: "button", "data-ref": item.id, onclick: () => openItem(item.id) },
@@ -3924,6 +4068,17 @@
           }
           case "repositories":
             return a.new ? `${who} set the repositories to ${a.new}` : `${who} removed the repositories`;
+          case "pull_requests": {
+            const short = (url) => url.replace(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)(?:[/?#].*)?$/, "$1/$2#$3");
+            const before = split(a.old);
+            const after = split(a.new);
+            const added = after.filter((x) => !before.includes(x)).map(short);
+            const removed = before.filter((x) => !after.includes(x)).map(short);
+            const parts = [];
+            if (added.length) parts.push(`added ${added.length === 1 ? "pull request" : "pull requests"} ${added.join(", ")}`);
+            if (removed.length) parts.push(`removed ${removed.length === 1 ? "pull request" : "pull requests"} ${removed.join(", ")}`);
+            return `${who} ${parts.join(" and ") || "changed pull requests"}`;
+          }
           case "title":
             return `${who} renamed it to “${a.new}”`;
           case "description":
