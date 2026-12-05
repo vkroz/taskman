@@ -209,9 +209,19 @@ def show(store: Store, item_id: str, etag: str | None = None, server: str = "") 
         "ready_gates": lifecycle.ready_gates(item, items) if item.draft and item.status != "done" else None,
         "link": item_link(store, item_id, server),
         "inherited_repositories": lifecycle.inherited_repositories(item, items),
+        "pull_requests": {
+            "own": _links(item.metadata.get("pull_requests") or []),
+            "descendants": [entry | {"pull_requests": _links(entry["pull_requests"])} for entry in
+                            lifecycle.pull_request_tree(item_id, items, lambda o: (order[o.id], key_order(o.id)))],
+        },
         "can_discard": blocker is None,
         "discard_blocked_reason": blocker,
     }, etag)
+
+
+def _links(urls: list[str]) -> list[dict[str, str]]:
+    """Pull request links with the text that the UI shows."""
+    return [{"url": url, "label": lifecycle.pull_request_label(url)} for url in urls]
 
 
 def item_link(store: Store, item_id: str, server: str = "") -> str:
@@ -256,7 +266,7 @@ def _unchanged_ok(change) -> dict:
 
 
 UI_POSTS = ('/api/items', '/api/query', '/api/edit', '/api/discard', '/api/reorder', '/api/comment', '/api/assign',
-            '/api/label', '/api/fields', '/api/move', '/api/repositories', '/api/finalize')
+            '/api/label', '/api/fields', '/api/move', '/api/repositories', '/api/pull_requests', '/api/finalize')
 # The errors that a UI request answers with 400 and the message.
 UI_ERRORS = (ValueError, StorageError, OSError, TypeError, KeyError)
 
@@ -306,6 +316,11 @@ def ui_post(store: Store, path: str, data: dict) -> tuple[int, dict[str, Any]]:
                 if not isinstance(addresses, list) or not all(isinstance(x, str) for x in addresses):
                     raise ValueError('Repositories must be a list of text')
                 result = _unchanged_ok(lambda: lifecycle.set_repositories(store, item_id, addresses))
+            elif path == '/api/pull_requests':
+                add, remove = data.get('add') or [], data.get('remove') or []
+                if not all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in (add, remove)):
+                    raise ValueError('Pull requests must be lists of text')
+                result = _unchanged_ok(lambda: lifecycle.link_pull_requests(store, item_id, add, remove))
             elif path == '/api/fields':
                 # One transaction: an error in either field rolls back both.
                 assignee, labels = data.get('assignee') or None, data.get('labels')
@@ -334,7 +349,7 @@ def ui_post(store: Store, path: str, data: dict) -> tuple[int, dict[str, Any]]:
                     raise ValueError('Select a valid task ID')
                 result = {'order': reorder_item(store, item_id, position)}
             if status == 200 and path in ('/api/edit', '/api/comment', '/api/assign', '/api/label', '/api/fields',
-                                          '/api/move', '/api/repositories', '/api/finalize'):
+                                          '/api/move', '/api/repositories', '/api/pull_requests', '/api/finalize'):
                 result['row'] = _row(*_snapshot(store), item_id)
         return status, result
     title, kind = data.get('title', ''), data.get('type', 'task')

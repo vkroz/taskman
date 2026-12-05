@@ -38,6 +38,7 @@ Work is centered on items, not on repositories (decision M5). A command that nam
 | assignee | A person or an agent name, for example `claude-code`. Optional. 1 to 100 characters. |
 | labels | A set of labels. Each label has 1 to 50 characters: lowercase letters, digits, `-` and `_`. |
 | repositories | A set of git remote addresses: the code that the work is about. Taskman stores each address as host and path, without scheme, user, port or `.git`, for example `github.com/vkroz/taskman`. Taskman refuses a local path, a relative path and `localhost`, because they name a different place on each machine. An item without own repositories inherits the repositories of its nearest ancestor that has them. |
+| pull requests | A list of https URLs of the pull requests that belong to the item, in the order they were added. Taskman makes no call to GitHub or another host and shows no pull request status. It shows a link of the form `https://github.com/OWNER/REPO/pull/N` as `OWNER/REPO#N`, and any other link in full. |
 | created | Time and author of the creation. |
 | changed | Time of the last change to any field, comment, link or label. |
 
@@ -67,7 +68,7 @@ Taskman writes one activity entry for each change to a work item.
 | Field | Rule |
 | --- | --- |
 | item | The work item. |
-| field | The changed field: `created`, `title`, `description`, `status`, `draft`, `type`, `rank`, `assignee`, `labels`, `repositories` or `dependencies`. |
+| field | The changed field: `created`, `title`, `description`, `status`, `draft`, `type`, `rank`, `assignee`, `labels`, `repositories`, `pull_requests` or `dependencies`. |
 | old value, new value | The values before and after the change. For `description`, Taskman stores the full old and new text. |
 | author | Who made the change: the `--actor` value. Without it, the person of the token on a server, or the git `user.name` with a local database (decision M1). |
 | time | The time of the change. |
@@ -96,10 +97,10 @@ Each rule of epic requirement R1 applies to the SQL model as follows.
 | Drafts | A new item has draft true. `finalize` sets it to false when the item meets the definition of ready: a title, a description beyond a first heading that repeats the title, at least one repository on the item or an ancestor, and a latest `review` comment with result `pass` at the current revision. Otherwise `finalize` names each check that fails. The review text gives the result of each check of the reviewer checklist: outcome, scope, observable acceptance criteria, local verification for each criterion, reproduction with expected and actual behavior for a bugfix, dependencies with their order, size, code context, and clarity. `taskman help` and plugins/tm/rules/task-composition.md describe each check. A draft can not become active or done. An item can not become active when an ancestor is a draft. `edit` accepts an empty description only while the item is a draft. Without a description, `edit` keeps the current one. |
 | Close gates | `close` needs: no open descendant, no unfinished dependency on the item or an ancestor, a `summary` comment at the current revision, and the latest `verification` comment at the current revision with result `pass`. |
 | Immutability | The change of status to `done` is the last change to an item. After it, the item accepts no change and no comment: no field, link, label, repository, assignee or rank changes (decision M2). |
-| Revision | The revision increases by 1 when the description, type, dependencies or repositories change, and when a `decision` or `progress` comment is added. When an item gets a new revision, a new child, a discarded child, or a status change, the revision of each ancestor increases by 1. Assignee, labels and rank do not change the revision. |
+| Revision | The revision increases by 1 when the description, type, dependencies or repositories change, and when a `decision` or `progress` comment is added. When an item gets a new revision, a new child, a discarded child, or a status change, the revision of each ancestor increases by 1. Assignee, labels, pull requests and rank do not change the revision: a pull request link is evidence, not scope, so it does not make a review stale. |
 | Cycles | `depend` refuses a link that makes a cycle, with parent completion included. |
 | Task is a leaf | A `task` or `bugfix` can not have children. `convert` to `task` or `bugfix` is refused when the item has children. |
-| Discard | Only a draft with no children and no item that depends on it can be discarded. Discard deletes the item with its comments, links, labels, repositories and activity. The key number is not used again. |
+| Discard | Only a draft with no children and no item that depends on it can be discarded. Discard deletes the item with its comments, links, labels, repositories, pull requests and activity. The key number is not used again. |
 | Rank | `reorder` moves an open item among its siblings. A top-level item moves only among the top-level items of its project. A done item keeps its rank. Moving one item does not change the rank of a done sibling. |
 | Readiness | An item is ready when it is not done, and the item and all its ancestors are finalized, not done, and have no unfinished dependency. |
 
@@ -115,12 +116,12 @@ Key numbers come from the project's next number in the same transaction. Two wri
 | --- | --- |
 | `new`, `finalize`, `update`, `edit`, `depend`, `move`, `convert`, `close`, `discard`, `reorder`, `list`, `show`, `context`, `ready`, `dependents`, `waiting-on`, `search`, `browse`, `ui` | Same commands. They accept and print keys such as `TM-42`. `new` without `--parent` needs `--project KEY`. Listing commands accept `--project KEY`. |
 | `record` | `comment` adds a comment with the same options (`--kind`, `--actor`, `--result`, and `--body` or `--body-file`). `record` remains an alias for older plugin installs; the plugin skills use `comment`. |
-| none | `assign KEY NAME`, `unassign KEY`, `label KEY --add L --remove L`, `repo KEY [ADDRESS...]`, `activity KEY`. `list`, `browse` and the UI filter by assignee and label. |
+| none | `assign KEY NAME`, `unassign KEY`, `label KEY --add L --remove L`, `repo KEY [ADDRESS...]`, `pr KEY --add URL --remove URL`, `activity KEY`. `list`, `browse` and the UI filter by assignee and label. |
 | `validate` | Checks dependency links for unknown keys and cycles. |
 | `consolidate`, `history` | Removed (D8, feature 261109005). |
 | `migrate`, `worktree-status` | Removed with the file backend (feature 261109005). |
 
-The UI shows comments, activity, assignee, labels and repositories in the item details. The UI can set the assignee, labels and repositories, change the title, the description and the status of open work, and add comments.
+The UI shows comments, activity, assignee, labels, repositories and pull requests in the item details. The pull requests of an item show first, then those of its descendants as a tree that mirrors the item hierarchy: each descendant on the path to a pull request shows its key and title, with its pull requests and its own descendants indented under it. Done descendants are included. `pr KEY` prints the same tree, and `show --json` and `context` give it as `descendant_pull_requests` (key, title, type, parent key, status, depth and links of each descendant). The UI can set the assignee, labels, repositories and pull requests, change the title, the description and the status of open work, and add comments.
 
 ### Output
 

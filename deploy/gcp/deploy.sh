@@ -4,10 +4,14 @@
 #   deploy/gcp/deploy.sh CONFIG          build the current commit, push it, deploy it
 #   deploy/gcp/deploy.sh CONFIG IMAGE    deploy a pushed image, for example to roll back
 #
-# CONFIG is your copy of deploy/gcp/example.env. Run the script with your own gcloud
-# sign-in. Without IMAGE, the script needs a clean checkout and Docker with buildx: it
-# builds taskman/Dockerfile for linux/amd64, pushes it to Artifact Registry with the
-# commit as its tag, and deploys it by digest. The steps:
+# CONFIG is your copy of deploy/gcp/example.env, or "-": the values are then
+# environment variables with the names of example.env, as in a development
+# environment that deploys. Run the script with your own gcloud sign-in. Without
+# IMAGE, the script needs a clean checkout: it builds taskman/Dockerfile for
+# linux/amd64, pushes it to Artifact Registry with the commit as its tag, and deploys
+# it by digest. BUILD_WITH selects the build: docker (the default) needs Docker with
+# buildx; cloud-build builds the committed files of taskman/ with Cloud Build. The
+# steps:
 #
 # 1. Update the schema job and run it: taskman db upgrade creates or upgrades the
 #    schema. When it fails, the deployment stops: the job has the new image, and the
@@ -28,8 +32,26 @@ fi
 config=$1
 image=${2:-}
 root=$(cd "$(dirname "$0")/../.." && pwd)
-# shellcheck source=deploy/gcp/example.env
-source "$config"
+if [[ $config == - ]]; then
+  config="the environment"
+else
+  # shellcheck source=deploy/gcp/example.env
+  source "$config"
+fi
+missing=()
+for name in PROJECT_ID REGION REPOSITORY IMAGE_NAME SQL_INSTANCE DB_NAME DB_USER \
+  SECRET_DB_PASSWORD SERVER_SA UPGRADE_JOB SERVICE; do
+  [[ -n ${!name:-} ]] || missing+=("$name")
+done
+if [[ ${#missing[@]} -gt 0 ]]; then
+  echo "Set ${missing[*]} in $config." >&2
+  exit 2
+fi
+build_with=${BUILD_WITH:-docker}
+if [[ $build_with != docker && $build_with != cloud-build ]]; then
+  echo "BUILD_WITH must be docker or cloud-build, not $build_with." >&2
+  exit 2
+fi
 
 connection="$PROJECT_ID:$REGION:$SQL_INSTANCE"
 account() { echo "$1@$PROJECT_ID.iam.gserviceaccount.com"; }
@@ -64,6 +86,10 @@ if [[ -n ${GOOGLE_CLIENT_ID:-} ]]; then
     echo "Browser login needs ALLOWED_DOMAINS or ALLOWED_EMAILS in $config." >&2
     exit 2
   fi
+  if [[ -z ${SECRET_GOOGLE_CLIENT:-} ]]; then
+    echo "Browser login needs SECRET_GOOGLE_CLIENT in $config." >&2
+    exit 2
+  fi
   if [[ -z ${PUBLIC_URL:-} ]]; then
     echo "Browser login needs PUBLIC_URL in $config: the service address that bootstrap.sh prints." >&2
     exit 2
@@ -86,15 +112,24 @@ if [[ -z $image ]]; then
   registry="$REGION-docker.pkg.dev"
   repository="$registry/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME"
   commit=$(git -C "$root" rev-parse HEAD)
-  metadata=$(mktemp)
-  trap 'rm -f "$metadata"' EXIT
-  echo "Building $repository:$commit"
-  gcloud auth configure-docker "$registry" --quiet
-  # linux/amd64: Cloud Run runs amd64 images, also when the build runs on an arm64 Mac.
-  docker buildx build --platform linux/amd64 --push --tag "$repository:$commit" \
-    --label "org.opencontainers.image.revision=$commit" \
-    --metadata-file "$metadata" "$root/taskman"
-  digest=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$metadata")
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  echo "Building $repository:$commit with $build_with"
+  if [[ $build_with == docker ]]; then
+    gcloud auth configure-docker "$registry" --quiet
+    # linux/amd64: Cloud Run runs amd64 images, also when the build runs on an arm64 Mac.
+    docker buildx build --platform linux/amd64 --push --tag "$repository:$commit" \
+      --label "org.opencontainers.image.revision=$commit" \
+      --metadata-file "$work/metadata.json" "$root/taskman"
+    digest=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$work/metadata.json")
+  else
+    # Cloud Build runs on linux/amd64. It gets the files of the commit only, so that
+    # no ignored or local file goes into the image.
+    git -C "$root" archive "$commit" taskman | tar -x -C "$work"
+    gcloud builds submit "$work/taskman" --project "$PROJECT_ID" --tag "$repository:$commit" --quiet
+    digest=$(gcloud artifacts docker images describe "$repository:$commit" --project "$PROJECT_ID" \
+      --format 'value(image_summary.digest)')
+  fi
   image="$repository@$digest"
 fi
 

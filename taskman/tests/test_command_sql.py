@@ -225,6 +225,56 @@ def test_repo_sets_shows_inherits_and_clears(cli):
     assert [e["field"] for e in _json("activity", "TM-1", "--json")].count("repositories") == 2
 
 
+def test_pr_adds_lists_and_removes_pull_request_links(cli):
+    pr1, pr2 = "https://github.com/vkroz/taskman/pull/1", "https://gitlab.com/o/r/-/merge_requests/2"
+    cli("new", "--type", "epic", "--title", "Epic", "--project", "TM")
+    cli("new", "--type", "feat", "--title", "Feat", "--parent", "TM-1")
+    cli("new", "--title", "Task", "--parent", "TM-2")
+    cli("new", "--title", "Quiet task", "--parent", "TM-2")
+    assert cli("pr", "TM-1").strip() == "Pull requests of TM-1: none"
+    revision = _json("show", "TM-3", "--json")["frontmatter"]["revision"]
+    assert cli("pr", "TM-3", "--add", pr1).strip() == f"Pull requests of TM-3: {pr1}"
+    assert cli("pr", "TM-1", "--add", pr2).strip() == f"Pull requests of TM-1: {pr2}"
+    assert "unchanged" in cli("pr", "TM-3", "--add", pr1)
+    assert "unchanged" in cli("pr", "TM-3", "--remove", pr2)
+    assert "https URL" in cli("pr", "TM-3", "--add", "http://github.com/o/r/pull/1", code=2)
+    assert "item not found" in cli("pr", "TM-9", code=1)
+
+    # The item's own links, then each descendant on the path to a link, indented by depth.
+    assert cli("pr", "TM-1") == (
+        f"TM-1 Epic\n  {pr2}\n  TM-2 Feat\n    TM-3 Task\n      vkroz/taskman#1  {pr1}\n"
+    )
+    assert _json("show", "TM-3", "--json")["frontmatter"]["revision"] == revision
+    assert [e["field"] for e in _json("activity", "TM-3", "--json")].count("pull_requests") == 1
+    assert "pull_requests: - -> " + pr1 in cli("activity", "TM-3")
+
+    tree = [{"id": "TM-2", "title": "Feat", "type": "feat", "parent_id": "TM-1", "status": "backlog", "depth": 1,
+             "pull_requests": []},
+            {"id": "TM-3", "title": "Task", "type": "task", "parent_id": "TM-2", "status": "backlog", "depth": 2,
+             "pull_requests": [pr1]}]
+    shown = _json("show", "TM-1", "--json")
+    assert set(shown) == {"frontmatter", "body", "path", "inherited_repositories", "descendant_pull_requests"}
+    assert (shown["frontmatter"]["pull_requests"], shown["descendant_pull_requests"]) == ([pr2], tree)
+    context = _json("context", "TM-1")
+    assert set(context) == {"item", "ancestors", "descendants", "dependencies", "activity", "cursor",
+                            "descendant_pull_requests"}
+    assert (context["item"]["frontmatter"]["pull_requests"], context["descendant_pull_requests"]) == ([pr2], tree)
+
+    assert cli("pr", "TM-3", "--remove", pr1).strip() == "Pull requests of TM-3: none"
+    assert _json("show", "TM-1", "--json")["descendant_pull_requests"] == []
+
+
+def test_pr_refuses_a_change_to_a_done_item(cli):
+    pr1 = "https://github.com/vkroz/taskman/pull/1"
+    cli("new", "--title", "Task", "--project", "TM")
+    cli("pr", "TM-1", "--add", pr1)
+    sql_helpers.prepare("TM-1")
+    cli("close", "TM-1")
+    assert "immutable" in cli("pr", "TM-1", "--add", "https://github.com/vkroz/taskman/pull/2", code=2)
+    assert "immutable" in cli("pr", "TM-1", "--remove", pr1, code=2)
+    assert cli("pr", "TM-1") == f"TM-1 Task\n  vkroz/taskman#1  {pr1}\n"
+
+
 # ---- activity and context --------------------------------------------------
 
 
