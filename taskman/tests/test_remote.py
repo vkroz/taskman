@@ -67,6 +67,19 @@ def test_errors_and_exit_codes_match_direct_use(remote_env):
     assert "Position must be between" in run("reorder", key, "--position", "9", code=None)
 
 
+def test_pull_request_links_are_stored_on_the_server(remote_env):
+    url = "https://github.com/vkroz/taskman/pull/7"
+    feat = new("Feature", "feat")
+    task = new("Task", parent=feat)
+    assert run("pr", task, "--add", url).strip() == f"Pull requests of {task}: {url}"
+    assert remote_env.store.get(task).metadata["pull_requests"] == [url]
+    assert "No change" in run("pr", task, "--add", url)
+    assert "https URL" in run("pr", task, "--add", "http://x.com/1", code=2)
+    assert run("pr", feat) == f"{feat} Feature\n  {task} Task\n    vkroz/taskman#7  {url}\n"
+    assert [e["field"] for e in remote_env.store.activity(task)].count("pull_requests") == 1
+    assert remote_env.store.activity(task)[-1]["author"] == "Vlad"
+
+
 def test_read_commands_work_through_the_server(remote_env):
     feat = new("Feature", "feat")
     task = new("Task", parent=feat)

@@ -258,6 +258,20 @@ MIGRATIONS: tuple[Migration, ...] = (
     ),
     Migration(7, "review comments", (), run=_allow_review_comments),
     Migration(8, "web logins", (), run=_allow_web_logins),
+    Migration(
+        9,
+        "pull requests of items",
+        (
+            """
+            CREATE TABLE pull_requests (
+                id {pk},
+                item_id {bigint} NOT NULL REFERENCES items (id) ON DELETE CASCADE,
+                url TEXT NOT NULL CHECK (length(url) BETWEEN 1 AND 500),
+                UNIQUE (item_id, url)
+            )
+            """,
+        ),
+    ),
 )
 
 CURRENT_VERSION = MIGRATIONS[-1].version

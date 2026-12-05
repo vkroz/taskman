@@ -13,7 +13,7 @@ from taskman.storage.sql import connect, transaction
 from taskman.storage.store import StorageConfigError
 
 runner = CliRunner()
-TABLES = {"projects", "items", "labels", "repositories", "dependencies", "comments", "activity", "persons", "tokens", "logins",
+TABLES = {"projects", "items", "labels", "repositories", "pull_requests", "dependencies", "comments", "activity", "persons", "tokens", "logins",
           "schema_versions"}
 
 
@@ -416,7 +416,7 @@ def test_upgrade_from_version_7_allows_web_logins_and_keeps_every_row(db):
         with transaction(conn, dialect):
             conn.execute(q(_LOGIN), ("too-early", "web", now))
 
-    assert upgrade(conn, dialect) == [8]
+    assert upgrade(conn, dialect, MIGRATIONS[:8]) == [8]
 
     assert _rows(conn) == rows
     with transaction(conn, dialect):
@@ -425,3 +425,21 @@ def test_upgrade_from_version_7_allows_web_logins_and_keeps_every_row(db):
     with pytest.raises(Exception):
         with transaction(conn, dialect):
             conn.execute(q(_LOGIN), ("other-state", "other", now))
+
+
+def test_upgrade_from_version_8_adds_pull_requests_and_keeps_every_row(db):
+    conn, dialect = db
+    q = dialect.sql
+    _version_3_database_with_items(conn, dialect)
+    upgrade(conn, dialect, MIGRATIONS[:8])
+    rows = _rows(conn)
+
+    assert upgrade(conn, dialect) == [9]
+
+    assert _rows(conn) == rows
+    with transaction(conn, dialect):
+        item = conn.execute("SELECT MIN(id) FROM items").fetchone()[0]
+        conn.execute(q("INSERT INTO pull_requests (item_id, url) VALUES (?, ?)"), (item, "https://github.com/o/r/pull/1"))
+    with pytest.raises(Exception):
+        with transaction(conn, dialect):
+            conn.execute(q("INSERT INTO pull_requests (item_id, url) VALUES (?, ?)"), (item, "https://github.com/o/r/pull/1"))

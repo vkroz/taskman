@@ -10,7 +10,7 @@ import typer
 
 from taskman import lifecycle
 from taskman.commands.outcome import reported
-from taskman.storage.store import open_store
+from taskman.storage.store import key_order, open_store
 
 
 def read_body(source: str) -> str:
@@ -105,6 +105,48 @@ def repo(
         typer.echo(f"Repositories of {item_id}, inherited from {inherited['from']}: {', '.join(inherited['addresses'])}")
     else:
         typer.echo(f"Repositories of {item_id}: none")
+
+
+def sibling_order_key(store):
+    """The sort key of siblings in the order set in the UI or with `reorder`, then by key."""
+    position = {key: index for keys in store.sibling_order().values() for index, key in enumerate(keys)}
+    return lambda item: (position.get(item.id, len(position)), key_order(item.id))
+
+
+def _link_line(url: str) -> str:
+    label = lifecycle.pull_request_label(url)
+    return url if label == url else f"{label}  {url}"
+
+
+def pr(
+    item_id: str = typer.Argument(...),
+    add: list[str] | None = typer.Option(None, "--add", help="Pull request URL to add; repeat for more."),
+    remove: list[str] | None = typer.Option(None, "--remove", help="Pull request URL to remove; repeat for more."),
+) -> None:
+    """Add or remove pull request links of an open item. Without options, list the links of the item and its descendants."""
+    store = open_store()
+    if add or remove:
+        with reported():
+            item = lifecycle.link_pull_requests(store, item_id, add or [], remove or [])
+        typer.echo(f"Pull requests of {item_id}: {', '.join(item.metadata.get('pull_requests') or []) or 'none'}")
+        return
+    items = {item.id: item for item in store.items()}
+    if item_id not in items:
+        typer.echo(f"Error: item not found: {item_id}", err=True)
+        raise typer.Exit(1)
+    own = items[item_id].metadata.get("pull_requests") or []
+    tree = lifecycle.pull_request_tree(item_id, items, sibling_order_key(store))
+    if not own and not tree:
+        typer.echo(f"Pull requests of {item_id}: none")
+        return
+    typer.echo(f"{item_id} {items[item_id].title}")
+    for url in own:
+        typer.echo(f"  {_link_line(url)}")
+    for entry in tree:
+        indent = "  " * entry["depth"]
+        typer.echo(f"{indent}{entry['id']} {entry['title']}")
+        for url in entry["pull_requests"]:
+            typer.echo(f"{indent}  {_link_line(url)}")
 
 
 def activity(
@@ -224,5 +266,6 @@ def context(
             dependencies.append({"id": dep, "missing": True})
     activity = store.activity(item_id)
     result = {"item": item, "ancestors": ancestors, "descendants": descendants, "dependencies": dependencies,
-              "activity": activity, "cursor": _cursor(items[item_id], activity)}
+              "activity": activity, "cursor": _cursor(items[item_id], activity),
+              "descendant_pull_requests": lifecycle.pull_request_tree(item_id, items, sibling_order_key(store))}
     typer.echo(json.dumps(result, indent=2, default=str))

@@ -813,6 +813,63 @@ def test_repositories_save_in_place_and_a_child_shows_the_inherited_ones(rw, des
     expect(desktop.locator("#repositories-field")).to_have_count(0)
 
 
+def test_pull_requests_show_as_a_tree_of_the_item_hierarchy(rw, desktop, tmp_path):
+    epic = rw.api("/api/items", {"title": "Ship billing", "type": "epic", "project": "TM"})["id"]
+    feat = rw.api("/api/items", {"title": "Invoice export", "type": "feat", "parent": epic})["id"]
+    task = rw.api("/api/items", {"title": "Write the CSV writer", "type": "task", "parent": feat})["id"]
+    quiet = rw.api("/api/items", {"title": "Task without pull requests", "type": "task", "parent": feat})["id"]
+    rw.api("/api/pull_requests", {"id": feat, "add": ["https://github.com/acme/web/pull/2"]})
+    # A done descendant still shows its pull requests. An agent adds the link before it closes the task.
+    agent = agent_store(tmp_path)
+    lifecycle.link_pull_requests(agent, task, ["https://gitlab.example.com/acme/web/-/merge_requests/3"], [])
+    for key in (epic, feat, task):
+        ready.finalize(agent, key)
+    lifecycle.record(agent, task, "summary", "Codex", "Done.")
+    lifecycle.record(agent, task, "verification", "Codex", "Passed.", "pass")
+    lifecycle.close(agent, task)
+    agent.close()
+
+    visit(desktop, rw, f"/?item={epic}")
+    expect(detail_key(desktop)).to_have_text(epic)
+    section = desktop.locator('#preview section[aria-label="Pull requests"]')
+    field = section.locator("#pr-field")
+    field.fill("http://github.com/acme/web/pull/1")
+    field.press("Enter")
+    expect(section.locator(".field-error:not([hidden])")).to_contain_text("https URL")
+    field.fill("https://github.com/acme/web/pull/1")
+    field.press("Enter")
+    eventually(lambda: rw.api(f"/api/show/{epic}")["frontmatter"]["pull_requests"] == ["https://github.com/acme/web/pull/1"])
+    expect(field).to_have_value("")
+
+    # The item's own link comes first, then each descendant with its key and title, indented by depth.
+    own = section.locator(".pr-tree > li.pr")
+    expect(own).to_have_text("acme/web#1")
+    expect(own.locator("a")).to_have_attribute("href", "https://github.com/acme/web/pull/1")
+    feat_node = section.locator(f'.pr-tree > li.pr-node[data-item="{feat}"][data-depth="1"]')
+    expect(feat_node.locator("> .pr-head")).to_have_text(f"{feat}Invoice export")
+    expect(feat_node.locator("> ul > li.pr")).to_have_text("acme/web#2")
+    task_node = feat_node.locator(f'> ul > li.pr-node[data-item="{task}"][data-depth="2"]')
+    expect(task_node.locator("> .pr-head")).to_have_text(f"{task}Write the CSV writer" + "Done")
+    expect(task_node.locator("> ul > li.pr")).to_have_text("https://gitlab.example.com/acme/web/-/merge_requests/3")
+    expect(section.locator(f'[data-item="{quiet}"]')).to_have_count(0)
+    left = lambda locator: locator.bounding_box()["x"]  # noqa: E731
+    assert left(own) == left(feat_node) < left(feat_node.locator("> ul > li.pr")) == left(task_node)
+    assert left(task_node) < left(task_node.locator("> ul > li.pr"))
+    expect(desktop.locator("#preview .timeline")).to_contain_text("added pull request acme/web#1")
+
+    # A descendant's links are read-only here; the item's own link can be removed.
+    expect(feat_node.get_by_role("button")).to_have_count(0)
+    section.get_by_role("button", name="Remove acme/web#1").click()
+    eventually(lambda: rw.api(f"/api/show/{epic}")["frontmatter"]["pull_requests"] == [])
+    expect(section.locator(".pr-tree > li.pr")).to_have_count(0)
+
+    # A closed item shows the tree and no field.
+    visit(desktop, rw, f"/?item={task}")
+    expect(detail_key(desktop)).to_have_text(task)
+    expect(desktop.locator("#pr-field")).to_have_count(0)
+    expect(desktop.locator('#preview section[aria-label="Pull requests"] .pr-tree > li.pr')).to_have_count(1)
+
+
 def _copied(page) -> list[str]:
     """Record what the page copies, without the system clipboard."""
     page.evaluate("""() => { window.copied = [];

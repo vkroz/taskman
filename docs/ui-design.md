@@ -32,8 +32,9 @@ From top to bottom, the panel shows:
 6. Close readiness for open items: finalized ("Not finalized (draft)" for a draft), dependencies, sub-items, summary and verification for the current revision. The verdict is "Ready to close" with the `taskman close` command, or "Not closable" with the number of open checks.
 7. The description as Markdown. The page builds every node with DOM text, so item text never becomes markup. A first heading equal to the title is not repeated. In open work, a click or Enter on the description changes it to a text field.
 8. Sub-items with a segmented progress bar, blocked items first. **Add sub-item** shows on open epics and features.
-9. Depends on and Blocks.
-10. One timeline of comments and field changes, newest first. Filters are All, Evidence, Decisions, Handoffs and Changes. Each comment shows its kind, actor, revision and time. A verification shows its result. A divider marks the start of each revision.
+9. Pull requests: the item's own pull requests first, then those of its descendants as a tree that mirrors the item hierarchy. Each descendant on the path to a pull request shows its type, key and title, with its pull requests and its own descendants indented under it and a guide line. A done descendant shows "Done". A GitHub link shows as `OWNER/REPO#N`; another link shows in full. Open work has a field that adds a link on Enter or **Add**, and a remove button on each own link. Descendants' links are read-only here.
+10. Depends on and Blocks.
+11. One timeline of comments and field changes, newest first. Filters are All, Evidence, Decisions, Handoffs and Changes. Each comment shows its kind, actor, revision and time. A verification shows its result. A divider marks the start of each revision.
 
 ## Edit in place
 
@@ -92,5 +93,6 @@ The Taskman server (`taskman serve`) serves the same page and API to a signed-in
 - `POST /api/fields` sets the assignee and the labels in one transaction.
 - `POST /api/finalize` finalizes a draft that meets the definition of ready; it answers 400 with the failed checks otherwise. `GET /api/show/KEY` gives `ready_gates` for a draft and `link` for every item.
 - `POST /api/repositories` replaces the repositories of an open item. `GET /api/show/KEY` gives `inherited_repositories`.
+- `POST /api/pull_requests` with `add` and `remove` lists of URLs changes the pull request links of an open item, as `taskman pr` does. `GET /api/show/KEY` gives `pull_requests`: `own` and `descendants`, each link with its `url` and the `label` that the page shows.
 - `POST /api/move` with `status` `backlog`, `active` or `done` moves the item, as `taskman move` does. A move to `done` closes the item through the close gates.
 - `POST /api/reorder` moves an item to a one-based `position` among its siblings, as `taskman reorder --position` does. The top-level items of each project have their own order.
