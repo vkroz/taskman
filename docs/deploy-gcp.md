@@ -70,7 +70,7 @@ Do these steps one time, as an Owner, with the values of your configuration file
      --project "$PROJECT_ID" --member "$deployer" --role roles/iam.serviceAccountUser
    ```
 
-2. For `BUILD_WITH=cloud-build`: turn on Cloud Build, and create the bucket to which `gcloud builds submit` uploads the files of the commit. Let the deployer use the bucket. Then let the Cloud Build service account read the uploaded files, push the image and write the log. The `get-default-service-account` command prints that service account.
+2. For `BUILD_WITH=cloud-build`: turn on Cloud Build, and create the bucket to which `gcloud builds submit` uploads the files of the commit. Let the deployer use the bucket. Then let the Cloud Build service account read the uploaded files, push the image and write the log. The `get-default-service-account` command prints that service account. When it is a service account of the project, such as the Compute Engine default service account of a new project, the deployer must also act as it: `gcloud builds submit` fails on `iam.serviceAccounts.actAs` without that binding. The last command gives it on that account only. A project on the legacy Cloud Build service account, `PROJECT_NUMBER@cloudbuild.gserviceaccount.com`, does not need it: skip the last command.
 
    ```bash
    gcloud services enable cloudbuild.googleapis.com --project "$PROJECT_ID"
@@ -82,6 +82,8 @@ Do these steps one time, as an Owner, with the values of your configuration file
    for role in roles/storage.objectViewer roles/artifactregistry.writer roles/logging.logWriter; do
      gcloud projects add-iam-policy-binding "$PROJECT_ID" --member "$builder" --role "$role" --condition None
    done
+   gcloud iam service-accounts add-iam-policy-binding "${builder#serviceAccount:}" \
+     --project "$PROJECT_ID" --member "$deployer" --role roles/iam.serviceAccountUser
    ```
 
 3. Create a key and save it as a secret of the environment, for example `TASKMAN_DEPLOYER_KEY`. Then delete the local file. An organization policy can forbid keys. If the command fails with such a policy, ask an organization administrator.
