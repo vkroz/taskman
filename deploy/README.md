@@ -8,6 +8,8 @@ This repository gives the deployment scripts and templates. You keep the values 
 | Google Cloud | [`gcp/bootstrap.sh`](gcp/bootstrap.sh), [`gcp/deploy.sh`](gcp/deploy.sh) and the template [`gcp/example.env`](gcp/example.env) | Your copy of the template | [Run the Taskman server on Google Cloud](../docs/deploy-gcp.md) |
 | AWS (Amazon Web Services) | No scripts yet | — | [Another project or cloud](../docs/deploy-gcp.md#another-project-or-cloud) lists the equivalent AWS services |
 
+A development environment, for example the cloud environment of an agent, can also deploy to Google Cloud. It gets the values as environment variables, as [Deploy from a development environment](../docs/deploy-gcp.md#deploy-from-a-development-environment) shows.
+
 Google Cloud, in short:
 
 ```bash

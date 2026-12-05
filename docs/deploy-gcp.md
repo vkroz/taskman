@@ -1,6 +1,6 @@
 # Run the Taskman server on Google Cloud
 
-An operator deploys the Taskman server to one Google Cloud project by hand, with [`deploy/gcp/deploy.sh`](../deploy/gcp/deploy.sh). [ADR (Architecture Decision Record) 0001](adrs/0001-deploy-the-server-to-google-cloud.md) gives the design. [ADR 0002](adrs/0002-keep-deployment-configuration-out-of-the-repository.md) keeps the names of your project, and the deployment output, out of this public repository. Agents and people use the `taskman` command-line interface (CLI) with a Taskman token. They need no Google Cloud credentials.
+An operator deploys the Taskman server to one Google Cloud project by hand, with [`deploy/gcp/deploy.sh`](../deploy/gcp/deploy.sh). [ADR (Architecture Decision Record) 0001](adrs/0001-deploy-the-server-to-google-cloud.md) gives the design. [ADR 0002](adrs/0002-keep-deployment-configuration-out-of-the-repository.md) keeps the names of your project, and the deployment output, out of this public repository. Agents and people use the `taskman` command-line interface (CLI) with a Taskman token. They need no Google Cloud credentials. Only an environment that deploys needs them, as [Deploy from a development environment](#deploy-from-a-development-environment) shows.
 
 ## The configuration file
 
@@ -22,7 +22,7 @@ A project owner sets up the project one time, before the first deployment. Two p
 
 ## How a deployment runs
 
-Run `deploy.sh` from the root of a clean checkout of the commit to deploy, usually `staging`. You need `gcloud`, signed in with the roles Cloud Run Developer, Cloud SQL Viewer, Artifact Registry Writer, and Service Account User on the server service account; the Owner role has them. You also need Docker with buildx, and `python3`.
+Run `deploy.sh` from the root of a clean checkout of the commit to deploy, usually `staging`. You need `gcloud`, signed in with the roles Cloud Run Developer, Cloud SQL Viewer, Artifact Registry Writer, and Service Account User on the server service account; the Owner role has them. You also need Docker with buildx, and `python3`. Without Docker, set `BUILD_WITH=cloud-build`: Cloud Build builds the image in the project.
 
 ```bash
 git switch staging && git pull
@@ -42,6 +42,63 @@ A failure at any step stops the deployment. A failed build changes nothing in Go
 Pull requests to this repository run the checks of [`ci.yml`](../.github/workflows/ci.yml). Deploy a commit only after its checks pass.
 
 The service runs `taskman serve` on port 8080, with 1 CPU (central processing unit), 512 MiB (mebibytes) of memory, 0 to 3 instances and a request timeout of 120 seconds. Each instance keeps one database connection. When the connection breaks, for example after a Cloud SQL restart, the next call opens a new connection. A connection that drops with no signal is found within 5 seconds. The first `/readyz` after such a drop can fail one probe. `/readyz` answers 503 only while the database is away. A liveness probe calls `/readyz` every 30 seconds, and after 3 failures Cloud Run replaces the instance.
+
+## Deploy from a development environment
+
+A development environment can deploy, for example the cloud environment of an agent that runs an integration test. A project owner sets it up one time. Nobody has run these steps against a real project yet.
+
+The environment needs:
+
+1. **The configuration.** Set the values of your configuration file as environment variables with the same names, in the settings of the environment. Set `BUILD_WITH=cloud-build` when the environment has no Docker. Give `-` in place of the file: `deploy/gcp/deploy.sh -`. The values are names and addresses, not passwords. Keep the master copy where your team keeps such values, for example a password manager.
+2. **A Google Cloud sign-in for `gcloud`.** Use the key of a deployer service account, as below. The key is a secret: keep it only in the secret store of the platform, never in the repository or in a conversation.
+3. **Network access.** Allow `*.googleapis.com`. With `BUILD_WITH=docker`, also allow `REGION-docker.pkg.dev`.
+4. **Tools.** `gcloud` and `git`. With `BUILD_WITH=docker`, also Docker with buildx, and `python3`.
+
+### Create the deployer service account
+
+Do these steps one time, as an Owner, with the values of your configuration file as shell variables.
+
+1. Create the service account and give it the roles of a deployment. Cloud Build Editor and Viewer are for `BUILD_WITH=cloud-build`: they let the deployer start a build and follow its log.
+
+   ```bash
+   gcloud iam service-accounts create taskman-deployer --project "$PROJECT_ID" --display-name "Taskman deployer"
+   deployer="serviceAccount:taskman-deployer@$PROJECT_ID.iam.gserviceaccount.com"
+   for role in roles/run.developer roles/cloudsql.viewer roles/artifactregistry.writer roles/cloudbuild.builds.editor roles/viewer; do
+     gcloud projects add-iam-policy-binding "$PROJECT_ID" --member "$deployer" --role "$role" --condition None
+   done
+   gcloud iam service-accounts add-iam-policy-binding "$SERVER_SA@$PROJECT_ID.iam.gserviceaccount.com" \
+     --project "$PROJECT_ID" --member "$deployer" --role roles/iam.serviceAccountUser
+   ```
+
+2. For `BUILD_WITH=cloud-build`: turn on Cloud Build, and create the bucket to which `gcloud builds submit` uploads the files of the commit. Let the deployer use the bucket. Then let the Cloud Build service account read the uploaded files, push the image and write the log. The `get-default-service-account` command prints that service account.
+
+   ```bash
+   gcloud services enable cloudbuild.googleapis.com --project "$PROJECT_ID"
+   gcloud storage buckets create "gs://${PROJECT_ID}_cloudbuild" --project "$PROJECT_ID" --location US
+   gcloud storage buckets add-iam-policy-binding "gs://${PROJECT_ID}_cloudbuild" --member "$deployer" --role roles/storage.admin
+   gcloud projects add-iam-policy-binding "$PROJECT_ID" --member "$deployer" --role roles/serviceusage.serviceUsageConsumer --condition None
+   gcloud builds get-default-service-account --project "$PROJECT_ID"
+   builder="serviceAccount:<the account that the last command printed>"
+   for role in roles/storage.objectViewer roles/artifactregistry.writer roles/logging.logWriter; do
+     gcloud projects add-iam-policy-binding "$PROJECT_ID" --member "$builder" --role "$role" --condition None
+   done
+   ```
+
+3. Create a key and save it as a secret of the environment, for example `TASKMAN_DEPLOYER_KEY`. Then delete the local file. An organization policy can forbid keys. If the command fails with such a policy, ask an organization administrator.
+
+   ```bash
+   gcloud iam service-accounts keys create taskman-deployer.json \
+     --iam-account "taskman-deployer@$PROJECT_ID.iam.gserviceaccount.com"
+   ```
+
+4. In the setup script of the environment, sign in with the key:
+
+   ```bash
+   printf '%s' "$TASKMAN_DEPLOYER_KEY" > "$HOME/taskman-deployer.json"
+   gcloud auth activate-service-account --key-file "$HOME/taskman-deployer.json"
+   ```
+
+To stop an environment from deploying, delete its key: `gcloud iam service-accounts keys list` shows the keys of the account, and `gcloud iam service-accounts keys delete` deletes one.
 
 ## Set up the environment once
 
