@@ -6,6 +6,8 @@
 #   mkdir -p .secrets && python3 -c "import secrets; print(secrets.token_urlsafe(24))" > .secrets/db_password
 #   docker compose up -d --build
 #   docker compose run --rm server token create --person "you@example.com"
+#
+# The server listens on 127.0.0.1:8080. Set TASKMAN_PORT to use another host port.
 
 x-taskman: &taskman
   build: .
@@ -59,7 +61,7 @@ services:
       upgrade:
         condition: service_completed_successfully
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${TASKMAN_PORT:-8080}:8080"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=3)"]
       interval: 10s
