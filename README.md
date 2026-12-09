@@ -340,9 +340,46 @@ claude plugin uninstall tm@taskman      # in a project with a project-scope plug
 claude plugin marketplace remove taskman
 codex plugin remove tm@taskman          # remove the plugin before its marketplace
 codex plugin marketplace remove taskman
+taskman auth logout                     # while the server still runs, so that it revokes the token
 (cd ~/.local/share/taskman/server && docker compose down)   # add -v to delete all work items
 uv tool uninstall taskman
 ```
+
+## Q&A
+
+**Which name does `taskman init` give me? I did not enter one.** `taskman init` uses the first value that it finds: `git config user.email`, then `git config user.name`, then your login name on the computer. That name is the person of your token and the author of your changes. To use another name, set it before the first `init`: `git config --global user.email you@example.com`. `init` has no `--person` option, and it does not change the name of an existing token.
+
+**`taskman init` printed no token. How do I sign in to the browser?** `init` prints a token only when it creates one. A second run finds the saved login, keeps it and prints no token. To get a new token, delete the local server and run `init` again, as the next answer shows. If the CLI is logged in to a server that supports browser login, open that address in the browser instead.
+
+**How do I delete the local server and its data, and start clean?** Run the commands in this order:
+
+```sh
+taskman auth logout                                      # revokes the token while the server still runs
+cd ~/.local/share/taskman/server && docker compose down -v   # deletes the containers and all work items
+rm -rf ~/.local/share/taskman                            # deletes the Compose file, the password and the settings
+taskman init
+```
+
+Then paste the new token into the browser. If you ran `docker compose down -v` first, `taskman auth logout` prints `the server did not revoke the token ... Connection refused`. The warning is harmless: the token went with the server, and the login is removed from your computer.
+
+**How do I find old Taskman data on my computer?**
+
+| What | Command | Delete with |
+| --- | --- | --- |
+| The local server, its password and its settings | `ls ~/.local/share/taskman` | `rm -rf ~/.local/share/taskman` after `docker compose down -v` |
+| Docker volumes of the work items | `docker volume ls \| grep taskman` | `docker volume rm NAME` |
+| The server image | `docker images \| grep taskman` | `docker rmi taskman:local` |
+| An old SQLite database | `ls ~/.local/share/taskman/taskman.db` | `rm` of that file |
+| A password file of an earlier `docker compose` setup | `ls taskman/.secrets` in the checkout | `rm -rf taskman/.secrets` |
+| The saved logins of the CLI | `taskman auth status` shows the active server. The file `~/.config/taskman/credentials.json` holds the tokens: do not print it. | `taskman auth logout` for the active server |
+| The plugin and its marketplace | `claude plugin list`, `codex plugin list` | [Remove Taskman](#troubleshooting) |
+| Copies of the skills | `ls .agents/skills` | `rm -rf` of the copies, after you compare them |
+
+**The CLI was logged in to another server before I ran `taskman init`. What happened to that login?** `init` stops with `taskman init --switch`. With `--switch`, the CLI uses the local server. The other login stays saved. `taskman auth logout` removes only the login to the active server, and the CLI then has no active server. `taskman auth login --server URL` makes a saved or new server active again.
+
+**Why does `taskman init` run again without error after a successful run?** `init` is safe to repeat. It rebuilds the image, keeps the database password, the port and the login, and upgrades the schema. It does not delete data.
+
+**Where does `taskman init` keep its files?** In `~/.local/share/taskman/server/`: `compose.yaml`, `.env` (the build source and the port) and `secrets/db_password`. The data is in the Docker volume `taskman_db-data`. [The local server of `taskman init`](#the-local-server-of-taskman-init) lists the commands to manage it.
 
 ## Develop Taskman
 
