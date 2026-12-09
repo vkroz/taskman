@@ -37,6 +37,7 @@ from taskman.storage.store import StorageConfigError, StorageError, begin_comman
 from taskman.commands.channel import channel as _channel
 from taskman.commands.locate import locate as _locate
 from taskman.commands.install import install
+from taskman.commands.init import init as _init
 from taskman.commands.db import db_app
 from taskman.commands.collection import browse, edit, reorder
 
@@ -119,6 +120,7 @@ app.command("activity")(_storage_errors(activity))
 app.command("depend")(_storage_errors(mutating(depend)))
 app.command("discard")(_storage_errors(mutating(discard)))
 app.command("install")(install)
+app.command("init")(_init)
 app.command("browse")(_storage_errors(browse))
 app.command("edit")(_storage_errors(mutating(edit)))
 app.command("reorder")(_storage_errors(mutating(reorder)))
