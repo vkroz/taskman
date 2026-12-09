@@ -19,10 +19,10 @@ class StorageConfigError(ValueError):
     """The configured storage backend is not supported."""
 
 
-# The two ways to start: connect to a server, or create a local database.
+# The two ways to start: connect to a server, or start a local one.
 SETUP_HINT = (
     "To use a Taskman server, run `taskman auth login --server URL`, or set TASKMAN_SERVER_URL and TASKMAN_TOKEN. "
-    "To create a local database, run `taskman db upgrade`."
+    "To start a local Taskman server in Docker, run `taskman init`."
 )
 
 

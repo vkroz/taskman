@@ -53,7 +53,7 @@ def _comment(item, kind, text="text", result=None, actor="pytest"):
 
 def test_commands_need_the_schema(tmp_path, monkeypatch):
     _env(monkeypatch, tmp_path)
-    assert "taskman db upgrade" in run("list", code=2)
+    assert "taskman init" in run("list", code=2)
     run("db", "upgrade")
     assert run("list").strip() == "(no items)"
 
@@ -326,7 +326,7 @@ def test_a_missing_database_is_reported_and_not_created(tmp_path, monkeypatch):
         output = run(*args, code=2)
         assert f"No Taskman server is set, and there is no local database at {tmp_path / 'taskman.db'}." in output, args
         assert "run `taskman auth login --server URL`, or set TASKMAN_SERVER_URL and TASKMAN_TOKEN" in output, args
-        assert "To create a local database, run `taskman db upgrade`." in output, args
+        assert "To start a local Taskman server in Docker, run `taskman init`." in output, args
     assert not (tmp_path / "taskman.db").exists()
     # The server's own commands cannot use a server, so they name only the database.
     output = run("token", "list", code=2)

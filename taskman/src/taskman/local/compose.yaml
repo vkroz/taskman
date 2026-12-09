@@ -1,16 +1,15 @@
 # Local Taskman stack: Postgres, a one-time schema upgrade, and the server.
+# `taskman init` copies this file to ~/.local/share/taskman/server/ and runs it.
+# It writes .env beside it with TASKMAN_BUILD_CONTEXT (the source of the
+# installed CLI) and TASKMAN_PORT, and the database password in secrets/.
+#
 # The taskman containers reach Postgres only through its unix socket, which a
 # named volume shares at /cloudsql/local. Cloud Run uses /cloudsql/<connection name>.
-#
-# Run from this directory:
-#   mkdir -p .secrets && python3 -c "import secrets; print(secrets.token_urlsafe(24))" > .secrets/db_password
-#   docker compose up -d --build
-#   docker compose run --rm server token create --person "you@example.com"
-#
-# The server listens on 127.0.0.1:8080. Set TASKMAN_PORT to use another host port.
+
+name: taskman
 
 x-taskman: &taskman
-  build: .
+  build: ${TASKMAN_BUILD_CONTEXT:?run taskman init}
   image: taskman:local
   environment:
     TASKMAN_BACKEND: postgres
@@ -72,7 +71,7 @@ services:
 
 secrets:
   db_password:
-    file: .secrets/db_password
+    file: secrets/db_password
 
 volumes:
   db-data:
