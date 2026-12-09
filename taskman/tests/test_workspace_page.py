@@ -1,23 +1,15 @@
-"""Tests for the ui command — data prep + server smoke."""
+"""Tests of the workspace page: rendering, and a smoke test of the server that hosts it."""
 from __future__ import annotations
 
 import json
-import threading
-import time
 import urllib.request
-from http.server import ThreadingHTTPServer
-from pathlib import Path
 
 import pytest
 
-from typer.testing import CliRunner
-
-from taskman.cli import app
 from tests import sql_helpers as sql
-from taskman.commands.ui import _make_handler, render_page
+from taskman.commands.ui import render_page
 from taskman.storage.sql_store import open_sql_store
-
-runner = CliRunner()
+from tests.workspace_server import WorkspaceServer
 
 
 @pytest.fixture
@@ -66,78 +58,60 @@ def test_render_page_holds_no_item_data(store) -> None:
 def test_server_smoke_serves_html(store) -> None:
     """Start the server on an ephemeral port, fetch /, assert 200 + section markers."""
     _new("Smoke Test Item")
-    handler = _make_handler(store)
-    server = ThreadingHTTPServer(("localhost", 0), handler)
-    port = server.server_port
-    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
-    thread.start()
+    server = WorkspaceServer(store)
     try:
-        time.sleep(0.05)  # let the server be ready
-        with urllib.request.urlopen(f"http://localhost:{port}/", timeout=3) as r:
+        request = urllib.request.Request(f"{server.base}/", headers=server.headers)
+        with urllib.request.urlopen(request, timeout=3) as r:
             assert r.status == 200
             body = r.read().decode("utf-8")
         assert 'id="tree"' in body
         assert 'aria-label="Work views"' in body
         assert 'id="preview"' in body
     finally:
-        server.shutdown()
-        server.server_close()
+        server.close()
 
 
 def test_server_api_show_returns_json(store) -> None:
     """The /api/show/<id> endpoint returns JSON with frontmatter + body."""
     item_id = _new("Api Test")
-    handler = _make_handler(store)
-    server = ThreadingHTTPServer(("localhost", 0), handler)
-    port = server.server_port
-    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
-    thread.start()
+    server = WorkspaceServer(store)
     try:
-        time.sleep(0.05)
-        with urllib.request.urlopen(f"http://localhost:{port}/api/show/{item_id}", timeout=3) as r:
+        request = urllib.request.Request(f"{server.base}/api/show/{item_id}", headers=server.headers)
+        with urllib.request.urlopen(request, timeout=3) as r:
             assert r.status == 200
             data = json.loads(r.read())
         assert "frontmatter" in data
         assert "body" in data
         assert data["frontmatter"]["title"] == "Api Test"
     finally:
-        server.shutdown()
-        server.server_close()
+        server.close()
 
 
 def test_server_api_show_missing_returns_404(store) -> None:
-    handler = _make_handler(store)
-    server = ThreadingHTTPServer(("localhost", 0), handler)
-    port = server.server_port
-    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
-    thread.start()
+    server = WorkspaceServer(store)
     try:
-        time.sleep(0.05)
         try:
-            urllib.request.urlopen(f"http://localhost:{port}/api/show/TM-99", timeout=3)
+            urllib.request.urlopen(urllib.request.Request(f"{server.base}/api/show/TM-99", headers=server.headers), timeout=3)
             raised = False
         except urllib.error.HTTPError as e:
             assert e.code == 404
             raised = True
         assert raised
     finally:
-        server.shutdown()
-        server.server_close()
+        server.close()
 
 
 def test_server_api_reorder_persists_and_rejects_invalid_position(store) -> None:
     from urllib.error import HTTPError
 
     ids = [_new(title) for title in ("A", "B", "C")]
-    handler = _make_handler(store)
-    server = ThreadingHTTPServer(("localhost", 0), handler)
-    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    server = WorkspaceServer(store)
 
     def post(data):
         request = urllib.request.Request(
-            f"http://localhost:{server.server_port}/api/reorder",
+            f"{server.base}/api/reorder",
             data=json.dumps(data).encode(),
-            headers={"Content-Type": "application/json", "X-Taskman": "1"},
+            headers=server.headers,
         )
         with urllib.request.urlopen(request) as response:
             return json.load(response)
@@ -151,15 +125,4 @@ def test_server_api_reorder_persists_and_rejects_invalid_position(store) -> None
         assert error.value.code == 400
         assert store.sibling_order() == before
     finally:
-        server.shutdown()
-        server.server_close()
-
-
-# ---- --stop ----
-
-
-def test_ui_stop_when_no_server_running(sqlite_env, tmp_path: Path, monkeypatch) -> None:
-    """--stop with no running server reports cleanly, exits 0."""
-    monkeypatch.setattr("taskman.commands.ui._pid_file", lambda: tmp_path / "ui.pid")
-    r = runner.invoke(app, ["ui", "--stop"])
-    assert r.exit_code == 0
+        server.close()

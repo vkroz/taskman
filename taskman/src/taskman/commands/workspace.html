@@ -4667,7 +4667,7 @@
         for (const slot of $$("[data-icon]")) slot.append(icon(slot.dataset.icon));
         buildToolbar();
         loadCollapsed();
-        // The server marks a page of a browser session; `taskman ui` has no session to end.
+        // The server marks the page of a browser session, which Sign out ends.
         for (const form of $$("[data-sign-out]")) form.hidden = !document.body.hasAttribute("data-session");
         readURL();
         if (location.pathname !== "/") history.replaceState({ panel: false }, "", buildURL());

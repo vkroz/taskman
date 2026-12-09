@@ -5,9 +5,9 @@ token (``Authorization: Bearer ...``); the person of the token is the author
 of every change. Changes arrive as whole operations and run here, under the
 store lock, so the lifecycle rules are checked next to the data.
 
-The server also hosts the workspace page of ``taskman ui`` at ``/`` and
-``/items/KEY``. A browser signs in at ``/auth/web``, with Google or with a
-token, and keeps a session cookie that holds a token of its own.
+The server also hosts the workspace UI at ``/`` and ``/items/KEY``. A
+browser signs in at ``/auth/web``, with Google or with a token, and keeps a
+session cookie that holds a token of its own.
 """
 from __future__ import annotations
 
