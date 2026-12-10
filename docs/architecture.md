@@ -91,9 +91,7 @@ The web UI signs a browser in at `/auth/web`. With Google sign-in on, the steps 
 
 ## Workspace UI
 
-`taskman ui` serves the page at `127.0.0.1`. The server accepts only requests with a local `Host` header. Requests that change data must also send the `X-Taskman` header. The page polls the server every 5 seconds. All server threads share one store, and the store serializes access to its connection.
-
-The Taskman server serves the same page at `/` and `/items/KEY`, the address that Copy link gives, and runs the same workspace API. A request needs the session cookie of a signed-in browser; a page request without it goes to `/auth/web` and comes back after the sign-in. The person of the session is the author of each change. A request that changes data must send the `X-Taskman` header and an `Origin` with the same scheme, host and port as the server, so another site cannot make a signed-in browser change data. The page has a Content Security Policy that allows only its own inline script and styles and calls to the same server.
+Only the Taskman server serves the page: at `/` and at `/items/KEY`, the address that Copy link gives. It also runs the workspace API. `taskman url` prints the address of the server that the CLI uses. The page polls the server every 5 seconds. All server threads share one store, and the store serializes access to its connection. A request needs the session cookie of a signed-in browser; a page request without it goes to `/auth/web` and comes back after the sign-in. The person of the session is the author of each change. A request that changes data must send the `X-Taskman` header and an `Origin` with the same scheme, host and port as the server, so another site cannot make a signed-in browser change data. The page has a Content Security Policy that allows only its own inline script and styles and calls to the same server.
 
 ## Limits
 
