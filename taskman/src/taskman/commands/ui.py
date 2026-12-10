@@ -1,23 +1,15 @@
-"""Local task creation and live visibility into the shared work-item tree."""
+"""The workspace page and the answers of its API, which the Taskman server hosts (``taskman.server``)."""
 from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
-import signal
-import tempfile
-import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
-
-import typer
 
 from taskman import lifecycle
 from taskman.model.collection import collection, in_project_order, query
-from taskman.storage.store import Item, Store, StorageError, open_store, key_order
+from taskman.storage.store import Item, Store, StorageError, key_order
 
 
 # ---- data preparation ----
@@ -249,11 +241,7 @@ def render_page() -> str:
     return Path(__file__).with_name("workspace.html").read_text(encoding="utf-8")
 
 
-# ---- server ----
-
-
-def _pid_file() -> Path:
-    return Path(tempfile.gettempdir()) / "taskman_ui.pid"
+# ---- workspace API ----
 
 
 def _unchanged_ok(change) -> dict:
@@ -380,71 +368,6 @@ def ui_show(store: Store, item_id: str, etag: str | None, server: str = "") -> t
     return 200, show(store, item_id, etag, server)
 
 
-def _make_handler(store: Store):
-
-    class _Handler(BaseHTTPRequestHandler):
-        def log_message(self, format: str, *args) -> None:  # noqa: A002
-            # Silence default access log; uncomment for debugging.
-            return
-
-        def _local_request(self):
-            authority = self.headers.get('Host', '')
-            return authority in {f'localhost:{self.server.server_port}', f'127.0.0.1:{self.server.server_port}'}
-
-        def _json(self, status, data):
-            body = json.dumps(data, default=str, separators=(',', ':')).encode('utf-8')
-            self.send_response(status)
-            self.send_header('Content-Type', 'application/json')
-            self.send_header('Content-Length', str(len(body)))
-            self.send_header('Cache-Control', 'no-store')
-            self.end_headers()
-            self.wfile.write(body)
-
-        def do_POST(self):
-            if not self._local_request() or self.headers.get('X-Taskman') != '1':
-                self._json(403, {'error': 'Only local Taskman UI requests are accepted.'})
-                return
-            if self.path not in UI_POSTS:
-                self._json(404, {'error': 'Unknown endpoint'})
-                return
-            try:
-                self._json(*ui_post(store, self.path, read_json(self.headers, self.rfile)))
-            except UI_ERRORS as exc:
-                self._json(400, {'error': str(exc)})
-
-        def do_GET(self) -> None:  # noqa: N802
-            if not self._local_request():
-                self._json(403, {'error': 'Only local Taskman UI requests are accepted.'})
-                return
-            try:
-                # Readers share the write lock so a page never mixes two states.
-                with store.lock():
-                    self._get()
-            except Exception as exc:  # noqa: BLE001 - the client always gets JSON
-                self._json(500, {'error': str(exc)})
-
-        def _get(self):
-            url = urlsplit(self.path)
-            path = url.path
-            if path == "/" or PAGE_PATH.match(path):
-                self._send_html(render_page())
-            elif path.startswith("/api/show/"):
-                etag = parse_qs(url.query).get("etag", [None])[0]
-                self._json(*ui_show(store, path[len("/api/show/"):], etag))
-            else:
-                self._json(404, {'error': f'Not found: {path}'})
-
-        def _send_html(self, html_str: str) -> None:
-            body = html_str.encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-    return _Handler
-
-
 def read_json(headers, rfile) -> dict:
     """The JSON object of a workspace POST request. Raises ``ValueError`` for a request that is not valid."""
     length = int(headers.get('Content-Length', '0'))
@@ -456,50 +379,3 @@ def read_json(headers, rfile) -> dict:
     if not isinstance(data, dict):
         raise ValueError('Expected an object')
     return data
-
-
-def _start_server(host: str, port: int, store: Store, open_browser: bool = True) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer((host, port), _make_handler(store))
-    _pid_file().write_text(str(os.getpid()), encoding="utf-8")
-    if open_browser:
-        webbrowser.open(f"http://{host}:{port}/")
-    return server
-
-
-def _stop_server() -> bool:
-    """Return True if a server was running and stopped, False otherwise."""
-    pf = _pid_file()
-    if not pf.exists():
-        return False
-    try:
-        pid = int(pf.read_text())
-        os.kill(pid, signal.SIGTERM)
-    except (ValueError, ProcessLookupError, PermissionError):
-        pass
-    pf.unlink(missing_ok=True)
-    return True
-
-
-def ui(
-    port: int = typer.Option(8080, "--port", help="Port to bind on localhost."),
-    stop: bool = typer.Option(False, "--stop", help="Stop a running UI server."),
-    no_browser: bool = typer.Option(False, "--no-browser", help="Serve without opening a browser."),
-) -> None:
-    """Create tasks and browse live agent progress in a local web UI."""
-    if stop:
-        if _stop_server():
-            typer.echo("Stopped UI server.")
-        else:
-            typer.echo("No running UI server.")
-        return
-
-    typer.echo(f"Serving taskman UI at http://localhost:{port}/  (Ctrl+C to stop)")
-    server = _start_server("127.0.0.1", port, open_store(), open_browser=not no_browser)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        typer.echo("\nShutting down.")
-    finally:
-        server.shutdown()
-        server.server_close()
-        _pid_file().unlink(missing_ok=True)

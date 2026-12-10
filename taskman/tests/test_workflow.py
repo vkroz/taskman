@@ -3,10 +3,8 @@ import json
 import os
 import subprocess
 import sys
-import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -14,9 +12,9 @@ import pytest
 from typer.testing import CliRunner
 
 from taskman.cli import app
-from taskman.commands.ui import _make_handler
 from taskman.storage.sql_store import open_sql_store
 from tests import sql_helpers
+from tests.workspace_server import WorkspaceServer
 
 
 def cli(*args, text=None, ok=True):
@@ -50,33 +48,30 @@ def complete(item):
 @contextmanager
 def server(settings):
     store = open_sql_store(settings, actor="UI")
-    http = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(store))
-    thread = threading.Thread(target=http.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
-    thread.start()
+    http = WorkspaceServer(store)
     try:
-        yield f"http://127.0.0.1:{http.server_port}"
+        yield http
     finally:
-        http.shutdown()
-        http.server_close()
-        thread.join()
+        http.close()
         store.close()
 
 
-def get(url):
-    with urlopen(url, timeout=3) as response:
+def get(http, path):
+    with urlopen(Request(http.base + path, headers=http.headers), timeout=3) as response:
         return json.load(response)
 
 
-def post(url, data, header=True):
-    request = Request(url, json.dumps(data).encode(), headers={"Content-Type": "application/json", **({"X-Taskman": "1"} if header else {})})
+def post(http, path, data, header=True):
+    headers = {k: v for k, v in http.headers.items() if header or k != "X-Taskman"}
+    request = Request(http.base + path, json.dumps(data).encode(), headers=headers)
     with urlopen(request, timeout=3) as response:
         assert response.status == 201
         return json.load(response)
 
 
 def test_ui_create_to_nested_plan_execution_and_fresh_agent_context(sqlite_env):
-    with server(sqlite_env) as url:
-        epic = post(url + "/api/items", {"title": "Local delivery", "type": "epic", "project": "TM", "body": "## Acceptance criteria\nA complete local workflow."})["id"]
+    with server(sqlite_env) as http:
+        epic = post(http, "/api/items", {"title": "Local delivery", "type": "epic", "project": "TM", "body": "## Acceptance criteria\nA complete local workflow."})["id"]
         story = new("Story", "feat", epic)
         first = new("Implement", parent=story)
         second = new("Review", parent=story)
@@ -99,12 +94,11 @@ def test_ui_create_to_nested_plan_execution_and_fresh_agent_context(sqlite_env):
         complete(story)
         complete(epic)
         cli("validate")
-        request = Request(url + "/api/query", json.dumps({"view": "done"}).encode(),
-                          headers={"Content-Type": "application/json", "X-Taskman": "1"})
+        request = Request(http.base + "/api/query", json.dumps({"view": "done"}).encode(), headers=http.headers)
         with urlopen(request, timeout=3) as response:
             rows = json.load(response)["rows"]
         assert [(row["id"], row["depth"]) for row in rows] == [(epic, 0), (story, 1), (first, 2), (second, 2)]
-        shown = get(url + "/api/show/" + second)["frontmatter"]
+        shown = get(http, "/api/show/" + second)["frontmatter"]
         assert shown["status"] == "done"
         assert shown["draft"] is False
         assert shown["depends_on"] == [first]
@@ -182,16 +176,16 @@ def test_discard_only_unreferenced_draft_leaves(sqlite_env):
 
 
 def test_concurrent_ui_creation_unique_ids_and_invalid_requests(sqlite_env):
-    with server(sqlite_env) as url:
+    with server(sqlite_env) as http:
         with ThreadPoolExecutor(max_workers=5) as pool:
-            items = list(pool.map(lambda n: post(url + "/api/items", {"title": f"Task {n}", "project": "TM"}), range(8)))
+            items = list(pool.map(lambda n: post(http, "/api/items", {"title": f"Task {n}", "project": "TM"}), range(8)))
         assert len({i["id"] for i in items}) == 8
         for data in ({"title": ""}, {"title": "Bad type", "type": "anything"}, {"title": "Missing parent", "parent": "TM-99"}):
             with pytest.raises(HTTPError) as err:
-                post(url + "/api/items", data)
+                post(http, "/api/items", data)
             assert err.value.code == 400
         with pytest.raises(HTTPError) as err:
-            post(url + "/api/items", {"title": "Cross-origin write"}, header=False)
+            post(http, "/api/items", {"title": "Cross-origin write"}, header=False)
         assert err.value.code == 403
     cli("validate")
 

@@ -26,7 +26,7 @@ from taskman.commands.serve import serve as _serve
 from taskman.commands.serve import token_app
 from taskman.commands.auth import auth_app
 from taskman.commands.show import show as _show
-from taskman.commands.ui import ui as _ui
+from taskman.commands.url import url as _url
 from taskman.commands.validate import validate as _validate
 from taskman.commands.context import activity, assign, comment, context, update, depend, discard, label, pr, repo, unassign
 from taskman.model.locking import mutating
@@ -37,6 +37,7 @@ from taskman.storage.store import StorageConfigError, StorageError, begin_comman
 from taskman.commands.channel import channel as _channel
 from taskman.commands.locate import locate as _locate
 from taskman.commands.install import install
+from taskman.commands.init import init as _init
 from taskman.commands.db import db_app
 from taskman.commands.collection import browse, edit, reorder
 
@@ -49,7 +50,8 @@ app = typer.Typer(
 
 # Commands that work without storage settings, so a wrong setting can be fixed.
 # `serve` and `token` open the server's database themselves and report their own errors.
-_NO_STORAGE = {"help", "version", "install", "db", "serve", "token", "auth"}
+# `url` prints the server address and needs no token.
+_NO_STORAGE = {"help", "version", "install", "db", "serve", "token", "auth", "url"}
 
 
 @app.callback()
@@ -119,6 +121,7 @@ app.command("activity")(_storage_errors(activity))
 app.command("depend")(_storage_errors(mutating(depend)))
 app.command("discard")(_storage_errors(mutating(discard)))
 app.command("install")(install)
+app.command("init")(_init)
 app.command("browse")(_storage_errors(browse))
 app.command("edit")(_storage_errors(mutating(edit)))
 app.command("reorder")(_storage_errors(mutating(reorder)))
@@ -126,7 +129,7 @@ app.command("validate")(_storage_errors(_validate))
 app.command("ready")(_storage_errors(_ready))
 app.command("waiting-on")(_storage_errors(_waiting_on))
 app.command("search")(_storage_errors(_search))
-app.command("ui")(_storage_errors(_ui))
+app.command("url")(_url)
 app.command("help")(_help)
 app.command("channel")(_channel)
 app.command("locate")(_storage_errors(_locate))

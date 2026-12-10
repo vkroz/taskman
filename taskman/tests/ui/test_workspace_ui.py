@@ -1,4 +1,4 @@
-"""Browser smoke tests of the workspace page against a seeded ``taskman ui`` server.
+"""Browser smoke tests of the workspace page against a seeded ``taskman serve`` server.
 
 Each test drives Chromium through Playwright. A session server serves read-only
 checks; tests that change data get their own server on a copy of the seed. The
@@ -23,6 +23,8 @@ from typing import NoReturn
 import pytest
 
 from taskman import lifecycle
+from taskman.server import SESSION_COOKIE
+from taskman.storage.accounts import create_token
 from taskman.storage.schema import upgrade
 from taskman.storage.settings import StorageSettings
 from taskman.storage.sql import connect
@@ -49,7 +51,6 @@ expect = sync_api.expect
 
 pytestmark = pytest.mark.ui
 
-HEADERS = {"Content-Type": "application/json", "X-Taskman": "1"}
 DESKTOP = {"viewport": {"width": 1440, "height": 900}}
 MOBILE = {"viewport": {"width": 390, "height": 844}, "has_touch": True}
 KEY = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
@@ -65,31 +66,37 @@ def _free_port() -> int:
 
 
 class Server:
-    """``taskman ui`` on a SQLite database file, in its own process."""
+    """``taskman serve`` on a SQLite database file, in its own process. ``token`` signs a browser in."""
 
-    def __init__(self, db: Path, home: Path, extra: dict[str, str] | None = None) -> None:
+    def __init__(self, db: Path, home: Path, token: str) -> None:
         self.port = _free_port()
         self.base = f"http://127.0.0.1:{self.port}"
+        self.token = token
+        # A request from the page of this server, in the browser session of the token.
+        self.headers = {"Content-Type": "application/json", "X-Taskman": "1", "Origin": self.base,
+                        "Cookie": f"{SESSION_COOKIE}={token}"}
         env = {k: v for k, v in os.environ.items() if not k.startswith("TASKMAN_")}
-        # TMPDIR keeps the server's pid file away from a real `taskman ui`.
-        env.update(HOME=str(home), TMPDIR=str(home), TASKMAN_BACKEND="sqlite", TASKMAN_DATABASE_URL=f"sqlite://{db}")
-        env.update(extra or {})
-        command = [str(Path(sys.executable).with_name("taskman")), "ui", "--port", str(self.port), "--no-browser"]
+        env.update(HOME=str(home), TASKMAN_BACKEND="sqlite", TASKMAN_DATABASE_URL=f"sqlite://{db}")
+        command = [str(Path(sys.executable).with_name("taskman")), "serve", "--port", str(self.port)]
         self.process = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.monotonic() + 20
         while True:
             try:
-                with urllib.request.urlopen(self.base + "/", timeout=1):
+                with urllib.request.urlopen(self.base + "/readyz", timeout=1):
                     break
             except OSError:
                 if time.monotonic() > deadline or self.process.poll() is not None:
                     self.stop()
-                    raise RuntimeError("taskman ui did not start")
+                    raise RuntimeError("taskman serve did not start")
                 time.sleep(0.1)
+
+    def sign_in(self, page) -> None:
+        """Give the browser of ``page`` the session cookie, as the sign-in page does."""
+        page.context.add_cookies([{"name": SESSION_COOKIE, "value": self.token, "url": self.base}])
 
     def api(self, path: str, data: dict | None = None):
         body = None if data is None else json.dumps(data).encode()
-        request = urllib.request.Request(self.base + path, data=body, headers=HEADERS)
+        request = urllib.request.Request(self.base + path, data=body, headers=self.headers)
         with urllib.request.urlopen(request) as response:
             return json.load(response)
 
@@ -116,6 +123,16 @@ def seed_db(tmp_path_factory) -> Path:
     return path
 
 
+@pytest.fixture(scope="session")
+def token(seed_db) -> str:
+    """A token of Vlad in the seed, so in each copy: the browser session of the tests."""
+    store = open_sql_store(StorageSettings("sqlite", sqlite_path=seed_db))
+    try:
+        return create_token(store, "Vlad", "browser", 1)[1]
+    finally:
+        store.close()
+
+
 def _copy(seed_db: Path, folder: Path) -> Path:
     for suffix in ("", "-wal", "-shm"):
         source = Path(str(seed_db) + suffix)
@@ -125,18 +142,18 @@ def _copy(seed_db: Path, folder: Path) -> Path:
 
 
 @pytest.fixture(scope="session")
-def ro(seed_db, tmp_path_factory):
+def ro(seed_db, token, tmp_path_factory):
     """A server for checks that change nothing."""
     folder = tmp_path_factory.mktemp("ro")
-    server = Server(_copy(seed_db, folder), folder)
+    server = Server(_copy(seed_db, folder), folder, token)
     yield server
     server.stop()
 
 
 @pytest.fixture
-def rw(seed_db, tmp_path):
+def rw(seed_db, token, tmp_path):
     """A server on a fresh copy of the seed, for checks that change data."""
-    server = Server(_copy(seed_db, tmp_path), tmp_path)
+    server = Server(_copy(seed_db, tmp_path), tmp_path, token)
     yield server
     server.stop()
 
@@ -187,6 +204,7 @@ def mobile(chromium):
 
 
 def visit(page, server, path="/"):
+    server.sign_in(page)
     page.goto(server.base + path)
     page.wait_for_selector("#rows .row, #empty:not([hidden])")
 
@@ -616,9 +634,10 @@ def test_slow_server_keeps_one_query_in_flight(ro, desktop):
             finally { window.__inflight--; }
         };
     })()""")
+    ro.sign_in(desktop)
     desktop.goto(ro.base + "/")
     expect(row(desktop, "RES-4")).to_be_visible(timeout=8000)
-    desktop.wait_for_function("window.__queries >= 2", timeout=10000)
+    desktop.wait_for_function("() => window.__queries >= 2", timeout=10000)
     assert desktop.evaluate("window.__max") == 1
 
 
@@ -651,7 +670,7 @@ def test_integrity(rw, desktop):
     desktop.press("#label-field", "Escape")
 
     desktop.click("#preview .description")
-    desktop.request.post(rw.base + "/api/edit", headers=HEADERS, data=json.dumps(
+    desktop.request.post(rw.base + "/api/edit", headers=rw.headers, data=json.dumps(
         {"id": "RES-5", "title": "Show onboarding wizard validation errors", "body": "Other body\n", "reason": "Other edit"}))
     actor = rw.api("/api/query", {"view": "attention"})["actor"]
     desktop.fill("#description-field", "My body\n")
@@ -953,58 +972,15 @@ def test_a_long_repository_address_stays_inside_the_card_on_a_phone(chromium, rw
     assert card.evaluate("c => c.scrollWidth <= c.clientWidth && c.getBoundingClientRect().right <= innerWidth")
 
 
-@pytest.fixture
-def remote_ui(seed_db, tmp_path):
-    """`taskman ui` that reaches a local `taskman serve` on a copy of the seed, as with a shared server."""
-    db = _copy(seed_db, tmp_path)
-    env = {k: v for k, v in os.environ.items() if not k.startswith("TASKMAN_")}
-    env.update(HOME=str(tmp_path), TMPDIR=str(tmp_path), TASKMAN_BACKEND="sqlite", TASKMAN_DATABASE_URL=f"sqlite://{db}")
-    taskman = str(Path(sys.executable).with_name("taskman"))
-    token = subprocess.run([taskman, "token", "create", "--person", "Vlad"], env=env, capture_output=True,
-                           text=True, check=True).stdout.strip().splitlines()[-1]
-    port = _free_port()
-    serve = subprocess.Popen([taskman, "serve", "--port", str(port)], env=env,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    url = f"http://127.0.0.1:{port}"
-    try:
-        eventually(lambda: _answers(url + "/readyz"), timeout=20)
-        ui = Server(tmp_path / "unused.db", tmp_path, {"TASKMAN_SERVER_URL": url, "TASKMAN_TOKEN": token})
-        ui.server_url = url
-        yield ui
-        ui.stop()
-    finally:
-        serve.terminate()
-        serve.wait(timeout=5)
-
-
-def _answers(url: str) -> bool:
-    try:
-        with urllib.request.urlopen(url, timeout=1):
-            return True
-    except OSError:
-        return False
-
-
 @pytest.mark.parametrize("viewport", ["desktop", "mobile"])
-def test_copy_link_with_a_server_copies_the_server_address_and_the_key(chromium, remote_ui, request, viewport):
-    page = request.getfixturevalue(viewport)
-    visit(page, remote_ui, "/?item=RES-5")
-    expect(detail_key(page)).to_have_text("RES-5")
-    _copied(page)
-    page.get_by_role("button", name="Copy link").click()
-    expect(page.locator("#toasts")).to_contain_text("Copied link")
-    assert page.evaluate("window.copied") == [f"{remote_ui.server_url}/items/RES-5"]
-
-
-@pytest.mark.parametrize("viewport", ["desktop", "mobile"])
-def test_copy_link_without_a_server_copies_the_key(chromium, rw, request, viewport):
+def test_copy_link_copies_the_server_address_and_the_key(chromium, rw, request, viewport):
     page = request.getfixturevalue(viewport)
     visit(page, rw, "/?item=RES-5")
     expect(detail_key(page)).to_have_text("RES-5")
     _copied(page)
     page.get_by_role("button", name="Copy link").click()
     expect(page.locator("#toasts")).to_contain_text("Copied link")
-    assert page.evaluate("window.copied") == ["RES-5"]
+    assert page.evaluate("window.copied") == [f"{rw.base}/items/RES-5"]
 
 
 def test_text_typed_while_a_save_reloads_the_item_is_kept(rw, desktop):
@@ -1218,7 +1194,7 @@ def test_reload_theirs_in_the_description_also_shows_their_title(rw, desktop):
     visit(desktop, rw, "/?item=RES-5")
     expect(detail_key(desktop)).to_have_text("RES-5")
     desktop.click("#preview .description")
-    desktop.request.post(rw.base + "/api/edit", headers=HEADERS, data=json.dumps(
+    desktop.request.post(rw.base + "/api/edit", headers=rw.headers, data=json.dumps(
         {"id": "RES-5", "title": "Their title", "body": "Their body\n", "reason": "Other edit"}))
     desktop.fill("#description-field", "My body\n")
     desktop.locator("#description-field").blur()
@@ -1454,6 +1430,7 @@ def test_a_review_comment_takes_pass_or_fail(rw, desktop):
 
 def test_errors_and_recovery(rw, desktop):
     desktop.route("**/api/query", lambda route: route.abort())
+    rw.sign_in(desktop)
     desktop.goto(rw.base + "/")
     retry = desktop.locator("#empty button", has_text="Retry")
     expect(retry).to_be_visible()
@@ -1467,7 +1444,7 @@ def test_errors_and_recovery(rw, desktop):
     visit(desktop, rw, "/?view=drafts&item=TM-13")
     expect(detail_key(desktop)).to_have_text("TM-13")
     expect(desktop.locator("#title-field")).to_have_attribute("contenteditable", "plaintext-only")
-    desktop.request.post(rw.base + "/api/discard", headers=HEADERS, data=json.dumps({"id": "TM-13"}))
+    desktop.request.post(rw.base + "/api/discard", headers=rw.headers, data=json.dumps({"id": "TM-13"}))
     expect(desktop.locator("#preview .notice")).to_have_text("TM-13 was deleted or discarded", timeout=7000)
     expect(desktop.locator("#title-field")).not_to_have_attribute("contenteditable", re.compile(".*"))
     expect(desktop.locator("#status-field")).to_be_disabled()

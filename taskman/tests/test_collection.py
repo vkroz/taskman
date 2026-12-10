@@ -74,24 +74,21 @@ def test_edit_and_delete_preserve_closed_and_referenced_work(store):
 
 
 def test_http_query_edit_and_discard(store):
-    import threading
-    from http.server import ThreadingHTTPServer
     from urllib.request import Request, urlopen
     from urllib.error import HTTPError
-    from taskman.commands.ui import _make_handler
+    from tests.workspace_server import WorkspaceServer
 
     id = sql.new("Draft")
     done = sql.new("Done")
     sql.prepare(done)
     sql.run("close", done)
-    server = ThreadingHTTPServer(("localhost", 0), _make_handler(store))
-    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    server = WorkspaceServer(store)
 
     def post(endpoint, data, headers=None):
         req = Request(
-            f"http://localhost:{server.server_port}/api/" + endpoint,
+            f"{server.base}/api/" + endpoint,
             data=json.dumps(data).encode(),
-            headers=headers or {"Content-Type": "application/json", "X-Taskman": "1"},
+            headers=headers or server.headers,
         )
         with urlopen(req) as response:
             return json.load(response)
@@ -110,14 +107,13 @@ def test_http_query_edit_and_discard(store):
             post("edit", {"id": done, "title": "No", "body": "No", "reason": "No"})
         assert error.value.code == 400
         with pytest.raises(HTTPError) as error:
-            post("query", {}, headers={"Content-Type": "application/json"})
+            post("query", {}, headers={k: v for k, v in server.headers.items() if k != "X-Taskman"})
         assert error.value.code == 403
         post("discard", {"id": id})
         assert store.get(id) is None
         assert [r["id"] for r in post("query", {})["rows"]] == [done]
     finally:
-        server.shutdown()
-        server.server_close()
+        server.close()
 
 
 def test_cli_missing_and_exists_treat_null_assignee_as_present(store):

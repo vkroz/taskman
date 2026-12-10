@@ -2,36 +2,30 @@
 from __future__ import annotations
 
 import json
-import threading
 import urllib.request
-from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
 
 import pytest
 
 from taskman import lifecycle
 from taskman.commands import ui
-from taskman.commands.ui import _make_handler
 from taskman.storage.schema import upgrade
 from taskman.storage.sql import connect
 from taskman.storage.sql_store import open_sql_store
 from tests.ui_seed import seed
 from tests import ready
-
-HEADERS = {"Content-Type": "application/json", "X-Taskman": "1"}
-
+from tests.workspace_server import WorkspaceServer
 
 class Api:
     def __init__(self, store):
         self.store = store
-        self.server = ThreadingHTTPServer(("localhost", 0), _make_handler(store))
-        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
-        self.base = f"http://localhost:{self.server.server_port}"
+        self.server = WorkspaceServer(store)
+        self.base = self.server.base
 
     def raw(self, path, data=None):
         """Status, content type and body text of a request; POST when ``data`` is given."""
         body = None if data is None else json.dumps(data).encode()
-        request = urllib.request.Request(self.base + path, data=body, headers=HEADERS)
+        request = urllib.request.Request(self.base + path, data=body, headers=self.server.headers)
         try:
             with urllib.request.urlopen(request) as response:
                 return response.status, response.headers["Content-Type"], response.read().decode()
@@ -69,8 +63,7 @@ def store(sql_settings):
 def api(store):
     api = Api(store)
     yield api
-    api.server.shutdown()
-    api.server.server_close()
+    api.server.close()
 
 
 @pytest.fixture
@@ -262,18 +255,14 @@ def test_show_names_why_a_draft_cannot_be_discarded(api):
 
 def test_get_errors_are_json_and_item_paths_serve_the_page(seeded, monkeypatch):
     assert seeded("/api/show/RES-99", status=404) == {"error": "item not found: RES-99"}
-    assert "Not found" in seeded("/api/nothing", status=404)["error"]
-    assert "Not found" in seeded("/tm-7", status=404)["error"]
+    assert "Not found" in seeded("/api/nothing", status=404)["error"]["message"]
+    assert "Not found" in seeded("/tm-7", status=404)["error"]["message"]
     for path in ("/", "/TM-7", "/RES-99", "/?item=TM-7&view=done"):
         status, content_type, text = seeded.raw(path)
         assert (status, content_type) == (200, "text/html; charset=utf-8")
         assert 'id="preview"' in text
-    request = urllib.request.Request(seeded.base + "/api/show/TM-7", headers={"Host": "example.com"})
-    with pytest.raises(HTTPError) as error:
-        urllib.request.urlopen(request)
-    assert (error.value.code, json.load(error.value)["error"]) == (403, "Only local Taskman UI requests are accepted.")
     monkeypatch.setattr(ui, "show", lambda *args: 1 / 0)
-    assert "division by zero" in seeded("/api/show/TM-7", status=500)["error"]
+    assert seeded("/api/show/TM-7", status=500) == {"error": "The Taskman server failed."}
 
 
 # ---- /api/edit -----------------------------------------------------------------
@@ -425,7 +414,7 @@ def test_the_link_holds_the_server_address_and_the_key():
 
 def test_show_gives_the_link(api):
     key = _create(api, "Item", project="TM")
-    assert api(f"/api/show/{key}")["link"] == key
+    assert api(f"/api/show/{key}")["link"] == f"{api.base}/items/{key}"
 
 
 # ---- /api/pull_requests ------------------------------------------------------

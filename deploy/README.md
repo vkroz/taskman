@@ -4,7 +4,7 @@ This repository gives the deployment scripts and templates. You keep the values 
 
 | Target | What this repository gives | What you keep private | Guide |
 | --- | --- | --- | --- |
-| Localhost | [`taskman/compose.yaml`](../taskman/compose.yaml): Postgres 16, the schema upgrade and the server on `127.0.0.1:8080` | A generated database password in `taskman/.secrets/` | [Run the server in a container](../README.md#run-the-server-in-a-container) |
+| Localhost | `taskman init` and its Compose file [`taskman/src/taskman/local/compose.yaml`](../taskman/src/taskman/local/compose.yaml): Postgres 16, the schema upgrade and the server on `127.0.0.1:8080` | A generated database password in `~/.local/share/taskman/server/secrets/` | [Install and start](../README.md#install-and-start) |
 | Google Cloud | [`gcp/bootstrap.sh`](gcp/bootstrap.sh), [`gcp/deploy.sh`](gcp/deploy.sh) and the template [`gcp/example.env`](gcp/example.env) | Your copy of the template | [Run the Taskman server on Google Cloud](../docs/deploy-gcp.md) |
 | AWS (Amazon Web Services) | No scripts yet | — | [Another project or cloud](../docs/deploy-gcp.md#another-project-or-cloud) lists the equivalent AWS services |
 
