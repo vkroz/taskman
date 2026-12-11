@@ -764,6 +764,10 @@ def test_wide_content_stays_inside_the_content_column(rw, chromium, width):
         expect(page.locator("#preview .desc table")).to_be_visible()
         expect(page.locator("#preview .desc pre")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth") == width
+        # The topbar keeps New inside its padding; wider fonts on Linux pushed it off the page at 800px.
+        if width >= 720:
+            new = box(page, "#new")
+            assert new["x"] + new["width"] <= width - 16
         if width >= 1150:
             side = box(page, "#preview .d-side")
             rights = page.eval_on_selector_all("#preview .d-rest > *, #preview .d-lead > *",
