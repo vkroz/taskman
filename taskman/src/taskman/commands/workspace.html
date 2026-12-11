@@ -319,9 +319,6 @@
         grid-template-columns: 224px minmax(0, 1fr);
         min-height: 100vh;
       }
-      .app.has-detail {
-        grid-template-columns: 224px minmax(0, 1fr) 420px;
-      }
       .sidebar {
         position: sticky;
         top: 0;
@@ -426,9 +423,13 @@
         color: var(--text-2);
         white-space: nowrap;
         font-variant-numeric: tabular-nums;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       .search {
         margin-left: auto;
+        min-width: 0;
         display: flex;
         align-items: center;
         gap: var(--s2);
@@ -446,6 +447,7 @@
       }
       .search input {
         flex: 1;
+        min-width: 0;
         border: 0;
         padding: 0;
         outline: none;
@@ -945,19 +947,19 @@
         }
       }
 
-      /* ===== detail ===== */
+      /* ===== item view: in place of the list, a centered content column ===== */
+      .app.has-detail #list,
+      .app.has-detail .toolbar,
+      .app.has-detail .mbar,
+      .app.has-detail #applied {
+        display: none !important;
+      }
       .detail {
-        position: sticky;
-        top: 0;
-        height: 100vh;
-        overflow: auto;
-        border-left: 1px solid var(--border);
         background: var(--surface);
-        overscroll-behavior: contain;
       }
       .d-head {
         position: sticky;
-        top: 0;
+        top: var(--head-h);
         z-index: 2;
         display: flex;
         align-items: center;
@@ -983,17 +985,55 @@
       .d-key:hover {
         background: var(--surface-2);
       }
-      .d-back {
-        display: none;
-      }
       .d-body {
         display: grid;
+        grid-template-columns: minmax(0, 800px);
+        justify-content: center;
         gap: var(--s4);
-        padding: var(--s4);
+        padding: var(--s5) var(--s4);
       }
-      .d-body > section {
+      .d-lead,
+      .d-side,
+      .d-rest {
         display: grid;
+        /* One column no wider than the group, so wide content scrolls inside its own block. */
+        grid-template-columns: minmax(0, 1fr);
+        align-content: start;
+        gap: var(--s4);
+        min-width: 0;
+      }
+      .d-rest > section {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
         gap: var(--s2);
+      }
+      /* Wide screens: the properties stand beside the content column, which stays centered. */
+      @media (min-width: 1150px) {
+        .d-body {
+          grid-template-columns: minmax(192px, 1fr) minmax(0, 800px) minmax(192px, 1fr);
+          grid-template-rows: auto 1fr;
+          grid-template-areas: ". lead side" ". rest side";
+          column-gap: var(--s5);
+        }
+        .d-lead {
+          grid-area: lead;
+        }
+        .d-side {
+          grid-area: side;
+        }
+        .d-rest {
+          grid-area: rest;
+        }
+        .d-side .fields {
+          grid-template-columns: minmax(0, 1fr);
+          gap: var(--s1);
+        }
+        .d-side .fields > .field-label {
+          padding-top: 0;
+        }
+        .d-side .fields > .field-label:not(:first-child) {
+          margin-top: var(--s2);
+        }
       }
       .crumbs {
         display: flex;
@@ -1040,7 +1080,8 @@
         border-radius: var(--r1);
         cursor: text;
       }
-      .editable .placeholder {
+      .editable .placeholder,
+      .md-preview .placeholder {
         color: var(--text-2);
       }
       .edit-extras {
@@ -1211,6 +1252,48 @@
         border-left: 2px solid var(--border);
         padding-left: var(--s3);
         color: var(--text-2);
+      }
+      .desc ul > li.task {
+        list-style: none;
+      }
+      .desc li.task input {
+        margin: 0 var(--s1) 0 0;
+        vertical-align: -2px;
+      }
+      .desc ul > li.task input {
+        margin-left: calc(-1 * var(--s4));
+      }
+      .desc hr {
+        border: 0;
+        border-top: 1px solid var(--border);
+      }
+      .desc table {
+        display: block;
+        max-width: 100%;
+        overflow: auto;
+        border-collapse: collapse;
+      }
+      .desc th,
+      .desc td {
+        border: 1px solid var(--border);
+        padding: var(--s1) var(--s2);
+        text-align: left;
+        vertical-align: top;
+      }
+      .desc th {
+        background: var(--surface-2);
+        font-weight: 600;
+      }
+      .md-tabs {
+        display: flex;
+        gap: var(--s1);
+      }
+      .md-preview {
+        min-height: 120px;
+        padding: var(--s2) var(--s3);
+        border: 1px solid var(--border);
+        border-radius: var(--r2);
+        outline: none;
       }
       .segbar {
         display: flex;
@@ -1437,12 +1520,6 @@
         margin: 0 var(--s4);
         border-radius: var(--r2);
       }
-      #scrim {
-        position: fixed;
-        inset: 0;
-        z-index: 19;
-        background: var(--backdrop);
-      }
 
       /* ===== popovers, menus, dialogs, toasts ===== */
       .popover {
@@ -1561,6 +1638,7 @@
       }
       .dlg-foot {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         justify-content: flex-end;
         gap: var(--s2);
@@ -1628,6 +1706,92 @@
         grid-template-columns: 1fr 1fr;
         gap: var(--s3);
       }
+      /* Create: a large dialog. Expanded, it fills the item view area below the top bar, with a centered content column. */
+      dialog.create {
+        width: min(720px, 100vw);
+        max-width: none;
+      }
+      /* The form fits inside the dialog's 1px borders, so only the body scrolls, never the dialog. */
+      dialog.create form {
+        display: flex;
+        flex-direction: column;
+        max-height: calc(100vh - 34px);
+      }
+      /* One column no wider than the body (also in each field), so wide Preview content scrolls inside its own block.
+         Relative: the hidden Type legend stays inside the scroller. */
+      dialog.create .dlg-body {
+        position: relative;
+        grid-template-columns: minmax(0, 1fr);
+        min-height: 0;
+        overflow: auto;
+      }
+      dialog.create .field {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      dialog.create .title-input {
+        font-size: 20px;
+        line-height: 28px;
+        font-weight: 600;
+      }
+      dialog.create textarea[name="body"] {
+        resize: none;
+        overflow: hidden;
+      }
+      .create-props {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--s2);
+      }
+      /* The parent select shrinks before the row wraps: its options can be long. */
+      .create-props select[name="parent"] {
+        flex: 1 1 0;
+        min-width: 120px;
+        max-width: 240px;
+      }
+      .create-props select[name="project"] {
+        max-width: 160px;
+      }
+      .draft-offer {
+        border-radius: var(--r2);
+        background: var(--accent-soft);
+      }
+      .draft-offer span {
+        margin-right: auto;
+      }
+      .create-more {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--s1);
+        margin-right: auto;
+        cursor: pointer;
+      }
+      /* The discard question takes the place of the switch. */
+      .dlg-foot:has(.confirm-text:not([hidden])) .create-more {
+        display: none;
+      }
+      /* The script sets the variables to the place of the main area, which moves when the page scrolls sideways. */
+      dialog.create.expanded {
+        inset: var(--main-top, 48px) 0 0 var(--main-left, 224px);
+        width: auto;
+        height: calc(100vh - var(--main-top, 48px));
+        max-height: none;
+        margin: 0;
+      }
+      dialog.create.expanded form {
+        height: 100%;
+        max-height: none;
+      }
+      dialog.create.expanded .dlg-body {
+        flex: 1;
+        align-content: start;
+      }
+      dialog.create.expanded :is(.dlg-head, .dlg-body, .dlg-foot) {
+        padding-inline: max(var(--s4), calc((100% - 800px) / 2));
+      }
+      dialog.create.expanded .dlg-error {
+        margin-inline: max(0px, calc((100% - 800px) / 2));
+      }
       .tokens {
         display: flex;
         flex-wrap: wrap;
@@ -1675,7 +1839,8 @@
       .shortcuts dd {
         margin: 0;
       }
-      #toasts {
+      #toasts,
+      .toasts {
         position: fixed;
         left: 50%;
         bottom: var(--s4);
@@ -1685,6 +1850,11 @@
         gap: var(--s2);
         width: max-content;
         max-width: calc(100vw - 32px);
+      }
+      /* In a dialog, toasts show at the top, so they do not cover the footer buttons on a full-height form. */
+      .toasts {
+        top: var(--s4);
+        bottom: auto;
       }
       .toast {
         display: flex;
@@ -1712,40 +1882,9 @@
         display: none !important;
       }
 
-      @media (min-width: 1600px) {
-        .app.has-detail {
-          grid-template-columns: 224px minmax(0, 1fr) 480px;
-        }
-      }
-      /* Narrow screens: the detail is a full-height sheet over the list. */
-      @media (max-width: 1149px) {
-        .app.has-detail {
-          grid-template-columns: 224px minmax(0, 1fr);
-        }
-        .detail {
-          position: fixed;
-          top: 0;
-          right: 0;
-          bottom: 0;
-          z-index: 20;
-          width: min(560px, 100vw);
-          height: auto;
-          box-shadow: 0 0 32px var(--shadow);
-        }
-        .d-back {
-          display: inline-flex;
-        }
-        .d-close {
-          display: none;
-        }
-        html.sheet-open {
-          overflow: hidden;
-        }
-      }
       /* Phones: app bar, 2-line rows, filters in one sheet. */
       @media (max-width: 719px) {
-        .app,
-        .app.has-detail {
+        .app {
           grid-template-columns: minmax(0, 1fr);
         }
         .sidebar,
@@ -1759,10 +1898,6 @@
         }
         .mbar.m-only {
           display: flex !important;
-        }
-        .detail {
-          inset: 0;
-          width: 100vw;
         }
         .topbar {
           gap: var(--s2);
@@ -1867,6 +2002,10 @@
         .row2 {
           grid-template-columns: 1fr;
         }
+        dialog.create.expanded {
+          inset: 48px 0 0 0;
+          height: calc(100vh - 48px);
+        }
         #toasts {
           bottom: var(--s3);
         }
@@ -1950,10 +2089,9 @@
           </div>
           <div id="empty" hidden></div>
         </div>
+        <section class="detail" id="preview" aria-label="Item details" hidden></section>
       </main>
-      <aside class="detail" id="preview" aria-label="Item details" hidden></aside>
     </div>
-    <div id="scrim" hidden></div>
     <div id="toasts" role="status" aria-live="polite"></div>
     <script>
       "use strict";
@@ -2089,6 +2227,8 @@
         chevron: [["path", { d: "M6 4l4 4-4 4" }]],
         grip: [6, 10].flatMap((x) => [4, 8, 12].map((y) => ["circle", { cx: x, cy: y, r: 1, class: "fill" }])),
         close: [["path", { d: "M4 4l8 8M12 4l-8 8" }]],
+        expand: [["path", { d: "M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" }]],
+        collapse: [["path", { d: "M13.5 6.5h-4v-4M9.5 6.5 14 2M2.5 9.5h4v4M6.5 9.5 2 14" }]],
         link: [["path", { d: "M7 9a3 3 0 0 0 4.2 0l2-2a3 3 0 0 0-4.2-4.2l-.8.8M9 7a3 3 0 0 0-4.2 0l-2 2a3 3 0 0 0 4.2 4.2l.8-.8" }]],
         up: [["path", { d: "M4 10l4-4 4 4" }]],
         down: [["path", { d: "M4 6l4 4 4-4" }]],
@@ -2200,7 +2340,6 @@
         timeline: "all", listScroll: 0,
       };
       const isFlat = () => FLAT_VIEWS.has(S.view);
-      const isSheet = () => matchMedia("(max-width: 1149px)").matches;
       const viewName = () => (VIEWS.find((v) => v.key === S.view) || VIEWS[0]).name;
 
       function loadCollapsed() {
@@ -2505,7 +2644,10 @@
       function toast(text, action) {
         const node = h("div", { class: "toast" }, h("span", {}, text));
         if (action) node.append(h("button", { type: "button", onclick: action.run }, action.label));
-        $("#toasts").append(node);
+        // The backdrop of a modal dialog covers #toasts, so a toast shows in the open dialog, in the top layer.
+        const modal = $$("dialog[open]").pop();
+        const host = modal ? $(":scope > .toasts", modal) || modal.appendChild(h("div", { class: "toasts", role: "status", "aria-live": "polite" })) : $("#toasts");
+        host.append(node);
         setTimeout(() => node.remove(), 4000);
       }
 
@@ -2586,7 +2728,7 @@
       // ---- dialogs ----
       let dialogSeq = 0;
       /** One dialog component: header with title and close, body, error, footer, dirty-check on dismiss. */
-      function Dialog({ title, body, submit, danger = false, onSubmit, initialFocus, cancellable = true }) {
+      function Dialog({ title, body, submit, danger = false, onSubmit, onDiscard, initialFocus, cancellable = true }) {
         const id = `dlg-title-${++dialogSeq}`;
         const heading = h("h2", { id, text: title });
         const error = h("div", { class: "message error dlg-error", role: "alert", hidden: true });
@@ -2630,7 +2772,10 @@
           else self.close();
         }
         keep.onclick = () => showConfirm(false);
-        discard.onclick = () => self.close();
+        discard.onclick = () => {
+          onDiscard?.();
+          self.close();
+        };
         cancel.onclick = attemptClose;
         dialog.addEventListener("cancel", (event) => {
           event.preventDefault();
@@ -2680,7 +2825,7 @@
       // ---- Markdown: a small sanitized subset, built with DOM nodes ----
       function inline(text) {
         const nodes = [];
-        const pattern = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*|_[^_\s][^_]*_)|(\[[^\]]+\]\([^)\s]+\))/g;
+        const pattern = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*|_[^_\s][^_]*_)|(~~[^~]+~~)|(\[[^\]]+\]\([^)\s]+\))/g;
         let last = 0;
         let match;
         while ((match = pattern.exec(text))) {
@@ -2689,6 +2834,7 @@
           if (match[1]) nodes.push(h("code", { text: token.slice(1, -1) }));
           else if (match[2]) nodes.push(h("strong", { text: token.slice(2, -2) }));
           else if (match[3]) nodes.push(h("em", { text: token.slice(1, -1) }));
+          else if (match[4]) nodes.push(h("del", { text: token.slice(2, -2) }));
           else {
             const [, label, href] = token.match(/^\[([^\]]+)\]\(([^)\s]+)\)$/);
             const safe = /^(https?:|mailto:|\/|#)/i.test(href);
@@ -2699,6 +2845,10 @@
         if (last < text.length) nodes.push(text.slice(last));
         return nodes;
       }
+      /** The cells of a table row: outer pipes dropped, `\|` kept as a pipe. */
+      function tableCells(line) {
+        return line.trim().replace(/^\|/, "").replace(/(^|[^\\])\|$/, "$1").split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
+      }
       function markdown(source, title) {
         const lines = String(source || "").replace(/\r\n?/g, "\n").split("\n");
         let i = 0;
@@ -2707,12 +2857,14 @@
         if (lead && lead[1].trim() === String(title).trim()) i++;
         const out = [];
         let paragraph = [];
-        let list = null;
+        let lists = []; // the open lists, outermost first: { indent, ordered, el }
+        const MAX_LIST_DEPTH = 10; // deeper items stay in the deepest list, so a description cannot nest without limit
         const flush = () => {
           if (paragraph.length) out.push(h("p", {}, inline(paragraph.join(" "))));
           paragraph = [];
-          list = null;
+          lists = [];
         };
+        const separator = (row) => tableCells(row).every((cell) => /^:?-+:?$/.test(cell)); // each cell like ---, :-- or :-:
         for (; i < lines.length; i++) {
           const line = lines[i];
           if (/^```/.test(line)) {
@@ -2722,33 +2874,109 @@
             out.push(h("pre", {}, h("code", { text: code.join("\n") })));
             continue;
           }
+          const next = lines[i + 1] || "";
+          const head = line.includes("|") && next.includes("|") && separator(next) ? tableCells(line) : null;
+          if (head && tableCells(next).length === head.length) {
+            flush();
+            const rows = [];
+            for (i += 2; i < lines.length && lines[i].trim() && lines[i].includes("|"); i++) rows.push(tableCells(lines[i]));
+            i--; // the loop moves to the line after the table
+            out.push(h("table", {},
+              h("thead", {}, h("tr", {}, head.map((cell) => h("th", {}, inline(cell))))),
+              rows.length ? h("tbody", {}, rows.map((cells) => h("tr", {}, head.map((_, n) => h("td", {}, inline(cells[n] || "")))))) : null));
+            continue;
+          }
           const heading = line.match(/^(#{1,6})\s+(.*)$/);
-          const item = line.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
+          const rule = /^\s*([-*_])(\s*\1){2,}\s*$/.test(line);
+          const item = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
           const quote = line.match(/^>\s?(.*)$/);
-          if (!line.trim()) flush();
-          else if (heading) {
+          if (!line.trim()) {
+            let j = i + 1;
+            while (j < lines.length && !lines[j].trim()) j++;
+            i = j - 1; // the blank lines are one break
+            if (!(lists.length && /^\s/.test(lines[j] || ""))) flush(); // an indented line continues the open list
+          } else if (heading) {
             flush();
             out.push(h(heading[1].length <= 2 ? "h3" : "h4", {}, inline(heading[2])));
+          } else if (rule) {
+            flush();
+            out.push(h("hr"));
           } else if (item) {
-            const ordered = /\d/.test(item[1]);
+            const indent = item[1].replace(/\t/g, "    ").length;
+            const ordered = /\d/.test(item[2]);
             if (paragraph.length) flush();
-            if (!list || list.ordered !== ordered) {
-              list = { ordered, el: h(ordered ? "ol" : "ul") };
-              out.push(list.el);
+            while (lists.length > 1 && lists[lists.length - 2].indent >= indent) lists.pop();
+            let list = lists[lists.length - 1];
+            if (list && indent < list.indent) list.indent = indent; // a list that starts indented
+            if (list && indent > list.indent && lists.length < MAX_LIST_DEPTH) {
+              list = { indent, ordered, el: h(ordered ? "ol" : "ul") };
+              lists[lists.length - 1].el.lastChild.append(list.el);
+              lists.push(list);
+            } else if (!list || list.ordered !== ordered) {
+              list = { indent, ordered, el: h(ordered ? "ol" : "ul") };
+              if (lists.length > 1) lists[lists.length - 2].el.lastChild.append(list.el);
+              else out.push(list.el);
+              lists[Math.max(lists.length - 1, 0)] = list;
             }
-            list.el.append(h("li", {}, inline(item[2])));
+            const task = item[3].match(/^\[([ xX])\](?:\s+(.*))?$/);
+            list.el.append(task
+              ? h("li", { class: "task" }, h("input", { type: "checkbox", checked: task[1] !== " ", disabled: true }), " ", inline(task[2] || ""))
+              : h("li", {}, inline(item[3])));
           } else if (quote) {
             flush();
             out.push(h("blockquote", {}, inline(quote[1])));
-          } else if (list && /^\s+/.test(line)) {
-            list.el.lastChild.append(" ", ...inline(line.trim()));
+          } else if (lists.length && /^\s+/.test(line)) {
+            lists[lists.length - 1].el.lastChild.append(" ", ...inline(line.trim()));
           } else {
-            list = null;
+            lists = [];
             paragraph.push(line.trim());
           }
         }
         flush();
         return out;
+      }
+      /** Write and Preview modes of a description field. Preview uses the renderer of the saved view. */
+      function writePreview(field, title) {
+        const pane = h("div", { class: "desc md-preview", tabindex: "-1", "aria-label": "Preview", hidden: true });
+        // A press keeps the focus in the field: Safari and Firefox on macOS do not focus a clicked button,
+        // so the focus would leave the field and an in-place field would save.
+        const keep = (event) => event.preventDefault();
+        const write = h("button", { class: "btn sm", type: "button", "aria-pressed": "true", onmousedown: keep }, "Write");
+        const show = h("button", { class: "btn sm", type: "button", "aria-pressed": "false", onmousedown: keep }, "Preview");
+        const mode = (preview) => {
+          setAttr(write, "aria-pressed", String(!preview));
+          setAttr(show, "aria-pressed", String(preview));
+          if (preview) {
+            const nodes = markdown(field.value, title());
+            pane.replaceChildren(...(nodes.length ? nodes : [h("span", { class: "placeholder", text: "Nothing to preview" })]));
+          }
+          const [from, to] = preview ? [field, pane] : [pane, field];
+          to.hidden = false;
+          if (from.contains(document.activeElement)) to.focus(); // the focus moves before its part hides, so an in-place field does not save
+          from.hidden = true;
+        };
+        write.onclick = () => {
+          mode(false);
+          field.focus();
+        };
+        show.onclick = () => mode(true);
+        const tabs = h("div", { class: "md-tabs", role: "group", "aria-label": "Description mode" }, write, show);
+        field.addEventListener("paste", pasteLink);
+        return { tabs, pane, write: () => mode(false) };
+      }
+      /** A paste of one http or https URL over selected text makes a Markdown link. Other pastes stay the browser's. */
+      function pasteLink(event) {
+        const field = event.target;
+        const url = event.clipboardData.getData("text/plain").trim();
+        const { selectionStart: from, selectionEnd: to } = field;
+        if (from === to || !/^https?:\/\/\S+$/i.test(url)) return;
+        event.preventDefault();
+        const link = `[${field.value.slice(from, to)}](${url})`;
+        // insertText keeps the browser's undo and fires input, so the dirty checks and the field height follow.
+        if (!document.execCommand("insertText", false, link)) {
+          field.setRangeText(link, from, to, "end");
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        }
       }
 
       // =====================================================================
@@ -2879,7 +3107,20 @@
         for (const facet of FACETS) S.facets[facet.key] = [];
         filtersChanged();
       }
-      function filtersChanged() {
+      /** A list change while an item is open shows the changed list; keepItem keeps the item view open. */
+      function filtersChanged({ keepItem = false } = {}) {
+        if (S.item && !keepItem) {
+          leaveItem(applyFilters, () => { // the person keeps the item: undo the change, which the URL does not hold yet
+            readURL();
+            $("#search").value = S.q;
+            syncControls();
+            render();
+          });
+          return;
+        }
+        applyFilters();
+      }
+      function applyFilters() {
         writeURL("replace");
         syncControls();
         renderTop();
@@ -3255,21 +3496,17 @@
       });
 
       // =====================================================================
-      // Detail panel
+      // Item view: the open item shows in place of the list
       // =====================================================================
       const preview = $("#preview");
+      /** Show the item view. Hiding the list resets the page scroll, so keep the list's scroll for the return. */
       function showPanel() {
-        const opening = preview.hidden;
-        if (opening && isSheet()) {
-          S.listScroll = scrollY;
-          document.documentElement.classList.add("sheet-open");
-          $("#scrim").hidden = false;
-        }
+        if (preview.hidden) S.listScroll = scrollY;
         preview.hidden = false;
         $("#app").classList.add("has-detail");
       }
-      /** Open an item: push a history entry when the panel was closed, so Back closes it. */
-      async function openItem(id, { focus = false, discard = false } = {}) {
+      /** Open an item: push a history entry when the item view was closed, so Back closes it. */
+      async function openItem(id, { discard = false } = {}) {
         const unsaved = !discard && id !== S.item && preview.querySelector("[data-unsaved]");
         if (unsaved) {
           const field = unsaved.getAttribute("aria-label") || "A field";
@@ -3280,7 +3517,7 @@
             body: [h("p", { text: `${field} of ${S.item} was not saved. Opening ${id} discards your text.` })],
             onSubmit: async () => {
               dlg.close();
-              await openItem(id, { focus, discard: true });
+              await openItem(id, { discard: true });
             },
           });
           return;
@@ -3288,9 +3525,10 @@
         const wasOpen = !!S.item;
         S.item = id;
         writeURL(wasOpen ? "replace" : "push");
-        await showItem(id, { focus: focus || isSheet() });
+        await showItem(id);
       }
-      async function showItem(id, { focus = false } = {}) {
+      /** Show the item and move focus to its title: the list rows are hidden and cannot keep it. */
+      async function showItem(id) {
         showPanel();
         if (S.visible.includes(id)) S.focusId = id;
         renderList();
@@ -3300,6 +3538,7 @@
           S.missing = false;
           S.detailSig = "";
           S.timeline = "all";
+          scrollTo(0, 0);
           preview.replaceChildren(detailHeader(id, null), h("div", { class: "d-body" }, h("p", { class: "muted", text: "Loading…" })));
         }
         try {
@@ -3308,34 +3547,60 @@
           if (error.name !== "AbortError") showError(error.message);
           return;
         }
-        if (focus && S.item === id) $("#detail-title", preview)?.focus();
+        if (S.item === id) $("#detail-title", preview)?.focus();
       }
+      /** Show the list again at its scroll position, with focus on the row of the last item shown. */
       function hideItem() {
         S.item = null;
         S.detailId = null;
         S.detail = null;
+        const focusLost = preview.contains(document.activeElement) || document.activeElement === document.body;
         preview.hidden = true;
         preview.replaceChildren();
         $("#app").classList.remove("has-detail");
-        $("#scrim").hidden = true;
-        if (document.documentElement.classList.contains("sheet-open")) {
-          document.documentElement.classList.remove("sheet-open");
-          scrollTo(0, S.listScroll);
-        }
         renderList();
+        scrollTo(0, S.listScroll);
+        // j and k in the item view can move the focus to a row outside the saved scroll: bring it into view.
+        // A control outside the item view, such as the search field, keeps its focus.
+        if (focusLost) focusRow(S.focusId);
       }
-      /** Close the panel and return focus to the item's row. */
+      /**
+       * Show the list in place of the item view, then run onLeave, which writes the URL.
+       * When a field of the item has unsaved text, ask first; onStay runs when the person keeps the text.
+       */
+      function leaveItem(onLeave, onStay = () => {}) {
+        const leave = () => {
+          hideItem();
+          onLeave();
+        };
+        const unsaved = preview.querySelector("[data-unsaved]");
+        if (!unsaved) return leave();
+        const field = unsaved.getAttribute("aria-label") || "A field";
+        let left = false;
+        const dlg = Dialog({
+          title: "Discard the unsaved change?",
+          submit: "Discard and show the list",
+          danger: true,
+          body: [h("p", { text: `${field} of ${S.item} was not saved. Showing the list discards your text.` })],
+          onSubmit: async () => {
+            left = true;
+            dlg.close();
+            leave();
+          },
+        });
+        dlg.dialog.addEventListener("close", () => {
+          if (!left) onStay();
+        });
+      }
+      /** Close the item view and return to the list. */
       function closeItem() {
-        const id = S.item;
-        if (!id) return;
+        if (!S.item) return;
         const pushed = !!(history.state && history.state.panel);
         S.item = null;
         if (pushed) history.back(); // popstate finds no item and changes nothing more
         else writeURL("replace");
         hideItem();
-        if (rowNode(id)) focusRow(id);
       }
-      $("#scrim").addEventListener("click", closeItem);
       const panelBusy = () => {
         const selection = getSelection();
         const selected = selection && !selection.isCollapsed && preview.contains(selection.anchorNode);
@@ -3390,7 +3655,7 @@
         const id = S.detailId;
         const focusInside = preview.contains(document.activeElement);
         const focusedId = focusInside ? document.activeElement.id : "";
-        const scroll = preview.scrollTop;
+        const scroll = scrollY;
         const d = S.detail;
         if (!d) {
           preview.replaceChildren(detailHeader(id, null), h("div", { class: "d-body" },
@@ -3401,7 +3666,7 @@
         if (S.missing) nodes.push(h("div", { class: "message error notice", role: "alert" }, `${id} was deleted or discarded`));
         nodes.push(h("div", { class: "d-body" }, detailBody(d)));
         preview.replaceChildren(...nodes);
-        preview.scrollTop = scroll;
+        scrollTo(0, scroll);
         if (focusInside && force) {
           const again = (focusedId && preview.querySelector(`[id="${CSS.escape(focusedId)}"]`)) || $("#detail-title", preview);
           if (again) again.focus({ preventScroll: true });
@@ -3410,29 +3675,31 @@
       function detailHeader(id, d) {
         const type = d ? d.frontmatter.type : null;
         return h("div", { class: "d-head" },
-          Button("", { kind: "ghost d-back", size: "sm", icon: "back", title: "Back to list", onclick: closeItem }),
+          Button("", { kind: "ghost", size: "sm", icon: "back", title: "Back to list (Esc)", onclick: closeItem }),
           type ? TypeIcon(type) : null,
           h("button", { class: "d-key", type: "button", title: "Copy key", onclick: () => copyText(id, id) }, id),
           Button("", { kind: "ghost", size: "sm", icon: "link", title: "Copy link", onclick: () => copyText(d && d.link ? d.link : id, "link") }),
           h("span", { class: "spacer" }),
           Button("", { kind: "ghost", size: "sm", icon: "up", title: "Previous item (k)", onclick: () => step(-1, true) }),
-          Button("", { kind: "ghost", size: "sm", icon: "down", title: "Next item (j)", onclick: () => step(1, true) }),
-          Button("", { kind: "ghost d-close", size: "sm", icon: "close", title: "Close details (Esc)", onclick: closeItem }));
+          Button("", { kind: "ghost", size: "sm", icon: "down", title: "Next item (j)", onclick: () => step(1, true) }));
       }
       function detailBody(d) {
         const fm = d.frontmatter;
         const row = d.row;
         const open = fm.status !== "done";
+        // Three groups: the lead (breadcrumb and title), the properties, and the rest of the content.
+        const lead = h("div", { class: "d-lead" });
+        const side = h("div", { class: "d-side", role: "group", "aria-label": "Properties" });
         const out = [];
         // Breadcrumb: project › ancestors.
         const crumbs = h("nav", { class: "crumbs", "aria-label": "Breadcrumb" },
           h("button", { class: "linklike", type: "button", onclick: () => setProject(fm.project) }, fm.project));
         for (const ancestor of d.ancestors) crumbs.append(h("span", { "aria-hidden": "true" }, "›"), RefLink(ancestor.id, ancestor.title));
-        out.push(crumbs);
+        lead.append(crumbs);
         // Open work edits in place; the title and the description share the text that was saved last.
         const live = { title: fm.title, body: d.body };
-        if (open) out.push(...titleEditor(d, live));
-        else out.push(h("h2", { class: "d-title", id: "detail-title", tabindex: "-1", text: fm.title }));
+        if (open) lead.append(...titleEditor(d, live));
+        else lead.append(h("h2", { class: "d-title", id: "detail-title", tabindex: "-1", text: fm.title }));
         // Property strip: only values that exist.
         const props = h("div", { class: "props" }, StateChip(row));
         if (row.draft && open) props.append(DraftChip());
@@ -3445,14 +3712,15 @@
           props.append(h("span", { class: "prop", "data-repositories": "",
             text: `Repositories: ${inherited.addresses.join(", ")} (from ${inherited.from})` }));
         }
-        out.push(props);
-        if (open) out.push(propertyEditors(d));
+        side.append(props);
+        if (open) side.append(propertyEditors(d));
         const meta = h("p", { class: "meta" }, "Created ", timeEl(fm.created_at));
         if (fm.created_by) meta.append(` by ${fm.created_by}`);
         if (row.updated_at && row.updated_at !== fm.created_at) meta.append(" · updated ", timeEl(row.updated_at));
-        out.push(meta);
+        side.append(meta);
+        const groups = () => [lead, side, h("div", { class: "d-rest" }, out)];
         out.push(detailActions(d));
-        if (S.missing) return out;
+        if (S.missing) return groups();
         if (d.ready_gates) out.push(readyCard(d));
         if (d.close_gates) out.push(readinessCard(d));
         if (open) out.push(descriptionEditor(d, live));
@@ -3466,7 +3734,7 @@
         if (d.depends_on.length) out.push(relations("Depends on", d.depends_on));
         if (d.dependents.length) out.push(relations("Blocks", d.dependents));
         out.push(timelineSection(d));
-        return out;
+        return groups();
       }
       function detailActions(d) {
         const fm = d.frontmatter;
@@ -3666,9 +3934,11 @@
           placeholder: "Outcome, scope and acceptance criteria" });
         editor.value = d.body;
         const { extras, reason, error } = reasonRow("description-reason");
+        const modes = writePreview(editor, () => live.title);
+        modes.tabs.hidden = true;
         let base = { title: live.title, body: d.body };
         const field = inPlace({
-          parts: [editor, extras], error,
+          parts: [editor, modes.tabs, modes.pane, extras], error,
           read: () => editor.value,
           write: (value) => { editor.value = value; },
           save: async (value) => {
@@ -3684,19 +3954,23 @@
           onDone: () => {
             reason.value = "";
             drawView();
-            editor.hidden = extras.hidden = true;
+            modes.write();
+            editor.hidden = extras.hidden = modes.tabs.hidden = true;
             view.hidden = false;
           },
-          onError: (failure, self) => conflictChoices(failure, self, (current) => current.body, (current) => {
-            live.title = current.title;
-            live.showTitle?.(current.title);
-            base = { title: current.title, body: current.body };
-          }),
+          onError: (failure, self) => {
+            modes.write(); // the kept text shows in the text field, with the error
+            return conflictChoices(failure, self, (current) => current.body, (current) => {
+              live.title = current.title;
+              live.showTitle?.(current.title);
+              base = { title: current.title, body: current.body };
+            });
+          },
         });
         const edit = () => {
           if (S.missing) return;
           view.hidden = true;
-          editor.hidden = extras.hidden = false;
+          editor.hidden = extras.hidden = modes.tabs.hidden = false;
           editor.rows = Math.min(24, Math.max(6, editor.value.split("\n").length + 1));
           editor.focus();
         };
@@ -3711,14 +3985,14 @@
           event.preventDefault();
           edit();
         });
-        editor.addEventListener("keydown", (event) => {
+        for (const part of [editor, modes.tabs, modes.pane]) part.addEventListener("keydown", (event) => {
           if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
           event.preventDefault();
           view.hidden = false;
           view.focus({ preventScroll: true });
         });
         drawView();
-        return h("section", { "aria-label": "Description" }, view, editor, extras);
+        return h("section", { "aria-label": "Description" }, view, modes.tabs, editor, modes.pane, extras);
       }
       /** Status choices: only moves the lifecycle allows now; the others say why not. */
       function statusOptions(d) {
@@ -4154,13 +4428,30 @@
           { field: "type", op: "eq", value: "epic,feat" }, { field: "status", op: "neq", value: "done" }] });
         return result.rows.filter((r) => !r.context);
       }
+      /** The text of a discarded create form, kept for this browser tab only. Storage may be unavailable. */
+      const createDraft = {
+        key: "taskman.createDraft",
+        get() {
+          try {
+            return JSON.parse(sessionStorage.getItem(this.key));
+          } catch (error) {
+            return null;
+          }
+        },
+        set(value) {
+          try {
+            if (value) sessionStorage.setItem(this.key, JSON.stringify(value));
+            else sessionStorage.removeItem(this.key);
+          } catch (error) {}
+        },
+      };
       function openCreate({ parent = null, type = null } = {}) {
         const projects = (S.data && S.data.projects) || [];
         const known = parent ? S.byId.get(parent) || (S.detail && S.detail.row.id === parent ? S.detail.row : null) : null;
         const defaultType = type || (known && known.type === "epic" ? "feat" : "task");
         const title = h("input", { name: "title", class: "title-input", placeholder: "Title", "aria-label": "Title", maxlength: 200, autocomplete: "off" });
         const titleError = h("span", { class: "field-error", hidden: true });
-        const types = h("fieldset", { class: "pills" }, h("legend", { class: "field-label", text: "Type" }),
+        const types = h("fieldset", { class: "pills" }, h("legend", { class: "sr-only", text: "Type" }),
           ["task", "bugfix", "feat", "epic"].map((t) => h("label", { class: "pill" },
             h("input", { type: "radio", name: "type", value: t, checked: t === defaultType }), TypeIcon(t), TYPE_NAME[t])));
         const parentSelect = h("select", { name: "parent", "aria-label": "Parent" }, h("option", { value: "" }, "No parent"));
@@ -4174,7 +4465,61 @@
         const newProjectField = h("label", { class: "field", hidden: true }, h("span", { text: "New project key" }), newProject,
           h("span", { class: "hint", text: "2–10 capital letters or digits, starting with a letter." }));
         const projectError = h("span", { class: "field-error", hidden: true });
-        const body = h("textarea", { name: "body", rows: 6, placeholder: "Outcome, scope and acceptance criteria" });
+        const body = h("textarea", { name: "body", rows: 12, placeholder: "Outcome, scope and acceptance criteria", "aria-labelledby": "create-description-label" });
+        const modes = writePreview(body, () => title.value);
+        /** The description grows with its text from 12 rows. The scroll of the form stays where it was. */
+        const fit = () => {
+          if (body.hidden) return; // a hidden field has no height to measure
+          const scroller = body.closest(".dlg-body");
+          const top = scroller.scrollTop;
+          body.style.height = "auto";
+          body.style.height = `${body.scrollHeight + body.offsetHeight - body.clientHeight}px`;
+          scroller.scrollTop = top;
+        };
+        const grow = () => {
+          fit();
+          if (body.hidden) return;
+          // Typing at the end keeps the last line in view.
+          const scroller = body.closest(".dlg-body");
+          const below = body.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom;
+          if (below > 0 && body.selectionEnd === body.value.length) scroller.scrollTop += below;
+        };
+        body.addEventListener("input", grow);
+        // A new width (window resize, rotation, zoom) wraps the text again. Only a width change refits,
+        // because the refit itself changes the height. The next frame refits, outside the observer callback.
+        let fitWidth = 0;
+        const resized = new ResizeObserver(([entry]) => {
+          if (entry.contentRect.width === fitWidth) return;
+          fitWidth = entry.contentRect.width;
+          requestAnimationFrame(fit);
+        });
+        resized.observe(body);
+        modes.tabs.addEventListener("click", grow); // after Write shows the field again
+        // A draft discarded earlier in this tab: restore it only on the person's choice.
+        const draft = createDraft.get();
+        const offer = h("div", { class: "message draft-offer", role: "status", hidden: !draft },
+          h("span", { text: draft && draft.title ? `Restore the unsaved draft “${clip(draft.title, 48)}”?` : "Restore the unsaved draft?" }),
+          Button("Restore", { size: "sm", onclick: () => {
+            title.value = draft.title || "";
+            body.value = draft.body || "";
+            createDraft.set(null);
+            offer.hidden = true;
+            modes.write();
+            grow();
+            title.focus();
+          } }),
+          Button("Dismiss", { size: "sm", onclick: () => {
+            createDraft.set(null);
+            offer.hidden = true;
+            title.focus();
+          } }));
+        // Typing starts a new item: the offer hides so that Restore cannot replace the typed text. The draft stays kept.
+        const hideOffer = () => {
+          offer.hidden = true;
+        };
+        title.addEventListener("input", hideOffer);
+        body.addEventListener("input", hideOffer);
+        const more = h("input", { type: "checkbox", role: "switch" }); // no name: the switch is not a change to discard
         let confirmedProject = null;
         const sync = () => {
           const kind = $("input[name=type]:checked", dlg.form).value;
@@ -4190,13 +4535,15 @@
           title: "Create task",
           submit: "Create task",
           body: [
+            offer,
             h("div", { class: "field" }, title, titleError),
-            types,
-            h("div", { class: "row2" },
-              h("label", { class: "field" }, h("span", { text: "Parent" }), parentSelect),
-              h("label", { class: "field" }, h("span", { text: "Project" }), projectSelect, projectError)),
+            h("div", { class: "field" }, h("span", { id: "create-description-label", text: "Description (optional)", onclick: () => {
+              modes.write();
+              grow();
+              body.focus();
+            } }), modes.tabs, body, modes.pane),
+            h("div", { class: "create-props" }, types, parentSelect, projectSelect, projectError),
             newProjectField,
-            h("label", { class: "field" }, h("span", { text: "Description (optional)" }), body),
           ],
           onSubmit: async () => {
             titleError.hidden = projectError.hidden = true;
@@ -4230,14 +4577,68 @@
               projectSelect.focus();
               return;
             }
-            const result = await api("/api/items", { title: title.value.trim(), type: kind, parent: parentKey,
-              project: parentKey ? null : project, body: body.value });
+            // The fields take no text until the create and the list refresh end: the dialog ignores a submit until then.
+            title.readOnly = body.readOnly = true;
+            try {
+              const result = await api("/api/items", { title: title.value.trim(), type: kind, parent: parentKey,
+                project: parentKey ? null : project, body: body.value });
+              if (!more.checked) {
+                dlg.resetDirty();
+                dlg.close();
+                await created(result.id, parentKey);
+                return;
+              }
+              // Create more: the form stays open for the next item with the same type, parent and project.
+              if (projectSelect.value === "__new" && !parentKey) {
+                // The new project exists now: select it, so the next create is a plain create in it.
+                $('option[value="__new"]', projectSelect).before(h("option", { value: project }, project));
+                projectSelect.value = project;
+                newProject.value = "";
+                confirmedProject = null;
+                sync();
+                dlg.submitButton.textContent = dlg.heading.textContent; // sync() leaves the busy button to the dialog
+              }
+              await created(result.id, parentKey);
+            } finally {
+              title.readOnly = body.readOnly = false;
+            }
+            title.value = body.value = "";
+            modes.write();
+            fit();
             dlg.resetDirty();
-            dlg.close();
-            await created(result.id, parentKey);
+            if (dlg.dialog.isConnected) title.focus();
+          },
+          onDiscard: () => {
+            if (title.value.trim() || body.value.trim()) createDraft.set({ title: title.value, body: body.value });
           },
         });
+        // Expand fills the item view area below the top bar and keeps the same form, so the typed values stay.
+        // The item view under it does not change: collapse or close shows it again.
+        dlg.dialog.classList.add("create");
+        const place = () => {
+          dlg.dialog.style.setProperty("--main-left", `${$("#main").getBoundingClientRect().left}px`);
+          dlg.dialog.style.setProperty("--main-top", `${$("#topbar").getBoundingClientRect().bottom}px`);
+        };
+        window.addEventListener("scroll", place);
+        window.addEventListener("resize", place);
+        const expand = Button("", { kind: "ghost", size: "sm", icon: "expand", title: "Expand", onclick: () => {
+          place();
+          const expanded = dlg.dialog.classList.toggle("expanded");
+          const label = expanded ? "Collapse" : "Expand";
+          setAttr(expand, "title", label);
+          setAttr(expand, "aria-label", label);
+          expand.replaceChildren(icon(expanded ? "collapse" : "expand"));
+          grow(); // the new width wraps the text again
+        } });
+        dlg.heading.after(expand);
+        $(".dlg-foot", dlg.form).prepend(h("label", { class: "create-more" }, more, "Create more"));
+        dlg.dialog.addEventListener("close", () => {
+          resized.disconnect();
+          window.removeEventListener("scroll", place);
+          window.removeEventListener("resize", place);
+        });
         dlg.form.addEventListener("change", (event) => {
+          if (event.target === more) return;
           if (event.target === projectSelect && projectSelect.value === "__new") newProject.focus();
           confirmedProject = null;
           sync();
@@ -4272,18 +4673,29 @@
         }
         toast(`${id} created as draft`, { label: `Copy /tm:plan ${id}`, run: () => copyText(`/tm:plan ${id}`, "command") });
         await afterChange();
-        if (!S.byId.has(id) && S.view !== "drafts") {
-          S.view = "drafts";
-          writeURL("replace");
-          renderTop();
-          await refresh({ force: true });
-        }
-        const node = rowNode(id);
-        if (node) {
-          node.scrollIntoView({ block: "center" });
-          node.classList.add("flash");
-          setTimeout(() => node.classList.remove("flash"), 2000);
-        }
+        // The open parent shows the new item in its sub-items; the hidden list keeps its view for the return.
+        if (S.item && S.item === parent) return;
+        const showRow = async () => {
+          if (!S.byId.has(id) && S.view !== "drafts") {
+            S.view = "drafts";
+            writeURL("replace");
+            renderTop();
+            await refresh({ force: true });
+          }
+          const node = rowNode(id);
+          if (node) {
+            node.scrollIntoView({ block: "center" });
+            node.classList.add("flash");
+            setTimeout(() => node.classList.remove("flash"), 2000);
+          }
+        };
+        // Another open item does not show the new item: show it in the list.
+        if (S.item) {
+          leaveItem(() => {
+            writeURL("replace");
+            showRow();
+          });
+        } else await showRow();
       }
       function openComment(d) {
         const id = d.frontmatter.id;
@@ -4558,24 +4970,20 @@
         moveTo(next, open);
       }
       function moveTo(id, open) {
-        const inPanel = preview.contains(document.activeElement);
-        if (inPanel) {
+        if (S.item) { // the rows are hidden: move the list's focus without focusing a row; hideItem scrolls to it
           const before = rowNode(S.focusId);
           S.focusId = id;
           if (before) setAttr(before, "tabindex", "-1");
           const node = rowNode(id);
-          if (node) {
-            setAttr(node, "tabindex", "0");
-            node.scrollIntoView({ block: "nearest" });
-          }
+          if (node) setAttr(node, "tabindex", "0");
         } else focusRow(id);
-        if (open && S.item !== id) openItem(id, { focus: inPanel });
+        if (open && S.item !== id) openItem(id);
       }
       document.addEventListener("keydown", (event) => {
         if (event.defaultPrevented) return;
         if (document.querySelector("dialog[open]")) return; // dialogs handle their own keys
         const target = event.target;
-        const typing = target.closest && target.closest("input,textarea,select,[contenteditable]");
+        const typing = target.closest && target.closest("input,textarea,select,[contenteditable],.md-tabs,.md-preview");
         if (event.key === "Escape") {
           if (openPop) {
             closePopover(true);
@@ -4646,7 +5054,7 @@
           case "Enter":
           case "o":
             event.preventDefault();
-            openItem(id, { focus: true });
+            openItem(id);
             break;
         }
       });
@@ -4668,7 +5076,11 @@
         buildToolbar();
         loadCollapsed();
         // The server marks the page of a browser session, which Sign out ends.
-        for (const form of $$("[data-sign-out]")) form.hidden = !document.body.hasAttribute("data-session");
+        for (const form of $$("[data-sign-out]")) {
+          form.hidden = !document.body.hasAttribute("data-session");
+          // The next person to sign in on this tab must not get the kept create draft.
+          form.addEventListener("submit", () => createDraft.set(null));
+        }
         readURL();
         if (location.pathname !== "/") history.replaceState({ panel: false }, "", buildURL());
         syncControls();
@@ -4690,7 +5102,13 @@
             const key = search.value.trim().toUpperCase();
             if (KEY_RE.test(key)) {
               event.preventDefault();
-              openItem(key, { focus: true });
+              // Apply the typed search now, without closing the item view: a later search would close it.
+              clearTimeout(searchTimer);
+              if (S.q !== search.value.trim()) {
+                S.q = search.value.trim();
+                filtersChanged({ keepItem: true });
+              }
+              openItem(key);
             }
           } else if ((event.key === "Tab" && !event.shiftKey) || event.key === "ArrowDown") {
             // One Tab from search lands on the list.
@@ -4718,7 +5136,8 @@
           }
         });
         new ResizeObserver(syncHeadHeight).observe($("#head"));
-        if (S.item) showItem(S.item, { focus: isSheet() });
+        history.scrollRestoration = "manual"; // hideItem restores the list's scroll
+        if (S.item) showItem(S.item);
         refresh({ force: true });
       }
       boot();
