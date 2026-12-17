@@ -63,16 +63,16 @@ ITEMS AND KEYS
 
   A new top-level item needs --project KEY; Taskman creates the project on
   first use. A child gets the project of its parent. Dependencies stay inside
-  one project.
+  one project. A command finds the item and its project from the key. For
+  an unknown key, every command prints `Error: item not found: KEY` and
+  exits with code 1.
 
   `taskman project create KEY --name NAME` creates a project without items.
   Without --name, the name is the key. The key keeps its case: `a1` is not a
   key. An existing key exits with code 1. `taskman project list` prints each
   project as `KEY · NAME`, in the order of the UI sidebar, also projects
   without items; --json prints a list of key and name. In the UI, the "+"
-  at the Projects heading of the sidebar adds a project. A command finds the item and its project from the key. For
-  an unknown key, every command prints `Error: item not found: KEY` and
-  exits with code 1.
+  at the Projects heading of the sidebar adds a project.
 
   A comment has a kind: decision, progress, handoff, summary, verification
   or review. A verification comment has a result: pass, fail or blocked. A

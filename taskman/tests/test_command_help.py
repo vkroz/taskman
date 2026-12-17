@@ -108,6 +108,20 @@ def test_help_documents_the_project_commands() -> None:
     assert 'the "+" at the Projects heading of the sidebar adds a project' in text
 
 
+def test_help_lines_fit_80_columns() -> None:
+    assert [line for line in _help().splitlines() if len(line) > 80] == []
+
+
+def test_help_keeps_the_unknown_key_error_with_the_project_rules() -> None:
+    paragraphs = [" ".join(p.split()) for p in _help().split("\n\n")]
+    rules = next(p for p in paragraphs if p.startswith("A new top-level item needs --project KEY"))
+    assert rules.endswith("Dependencies stay inside one project. A command finds the item and its project "
+                          "from the key. For an unknown key, every command prints `Error: item not found: KEY` "
+                          "and exits with code 1.")
+    create = next(p for p in paragraphs if p.startswith("`taskman project create KEY"))
+    assert "item not found" not in create
+
+
 def test_help_describes_the_bugfix_type() -> None:
     text = _help()
     assert "epic | feat | task | bugfix" in text

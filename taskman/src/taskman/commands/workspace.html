@@ -5015,7 +5015,11 @@
         key.addEventListener("input", () => {
           keyTyped = true;
           const value = key.value.toUpperCase().replace(/\s+/g, "").slice(0, 10);
-          if (value !== key.value) key.value = value;
+          if (value === key.value) return;
+          // Keep the caret where the person typed: count the kept characters before it.
+          const caret = Math.min(key.value.slice(0, key.selectionStart).replace(/\s+/g, "").length, value.length);
+          key.value = value;
+          key.setSelectionRange(caret, caret);
         });
         /** Show each error under its field; the first field with an error gets the focus. */
         const showErrors = (errors) => {

@@ -3550,6 +3550,16 @@ def test_the_name_suggests_a_key_until_the_person_types_one(chromium, ro, reques
     key.press_sequentially("ABCDEFGHIJK")
     expect(key).to_have_value("ABCDEFGHIJ")
 
+    # A lowercase letter or a space typed in the middle keeps the caret after it.
+    key.fill("AC")
+    key.press("ArrowLeft")
+    key.press_sequentially("b")
+    expect(key).to_have_value("ABC")
+    assert key.evaluate("(el) => [el.selectionStart, el.selectionEnd]") == [2, 2]
+    key.press_sequentially(" d")
+    expect(key).to_have_value("ABDC")
+    assert key.evaluate("(el) => [el.selectionStart, el.selectionEnd]") == [3, 3]
+
 
 @pytest.mark.parametrize("viewport", ["desktop", "mobile"])
 def test_a_refused_project_shows_the_error_under_its_field(chromium, rw, request, viewport):
