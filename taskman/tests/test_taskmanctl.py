@@ -1,5 +1,6 @@
 """`taskmanctl` controls the local Docker stack of `taskmanctl init`; `taskman` has no server-control commands."""
 import json
+import socket
 
 import pytest
 from typer.main import get_command
@@ -193,6 +194,21 @@ def test_logs_prints_the_server_log(docker, stack_folder):
     assert run("logs", "--follow", "--tail", "50").exit_code == 0
     assert docker.compose() == [["compose", "logs", "--tail", "all", "server"],
                                 ["compose", "logs", "--tail", "50", "--follow", "server"]]
+
+
+def test_a_port_is_free_after_its_server_stops_but_not_while_one_listens():
+    with socket.socket() as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        listener.listen()
+        assert setup.port_free(port) is False
+        # A closed connection leaves TIME_WAIT on the port, as after `taskmanctl stop`.
+        client = socket.create_connection(("127.0.0.1", port))
+        accepted, _ = listener.accept()
+        accepted.close()
+        client.close()
+    assert setup.port_free(port) is True
 
 
 def test_answers_is_false_without_a_server():

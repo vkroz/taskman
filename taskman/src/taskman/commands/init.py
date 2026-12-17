@@ -73,7 +73,10 @@ def docker(args: list[str], cwd: Path, capture: bool = False) -> str:
 
 
 def port_free(port: int) -> bool:
+    """True when no program listens on the port of 127.0.0.1."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        # Closed connections of a stopped server wait in TIME_WAIT; they do not hold the port.
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             probe.bind(("127.0.0.1", port))
         except OSError:
