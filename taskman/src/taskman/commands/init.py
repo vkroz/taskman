@@ -21,7 +21,7 @@ from urllib.parse import unquote, urlsplit
 
 import typer
 
-from taskman.storage.config import Context, load_config, save_config
+from taskman.storage.config import Context, load_config, name_for_address, save_config
 from taskman.storage.credentials import save_token, saved_token
 from taskman.storage.remote import RemoteStore
 from taskman.storage.store import StorageConfigError, StorageError
@@ -158,7 +158,13 @@ def init(
         config = load_config()
         current = config.current_server()
         # The context `local` names the one local server, also when its port changes.
-        if current and current != url and config.current != "local" and not switch:
+        local_moves = config.current == "local" and name_for_address(current or "") == "local"
+        if current and current != url and not local_moves and not switch:
+            if config.current == "local":
+                raise InitError(
+                    f"The current context local names {current}. To change it to the local server, run: "
+                    f"taskmanctl init --switch. The login of {current} stays saved."
+                )
             raise InitError(
                 f"The current context {config.current} names {current}. To make the context local current, run: "
                 f"taskmanctl init --switch. The context {config.current} and its login stay saved."

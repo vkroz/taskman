@@ -320,7 +320,7 @@ Browser login signs people in to the CLI, to the `/auth/token` page and to the w
 
 **`taskmanctl init` says that Docker does not answer.** Start Docker, then run `taskmanctl init` again.
 
-**`taskmanctl init` says that the current context names another server.** Run `taskmanctl init --switch` to make the context `local` current. The other context and its login stay saved: `taskman config use-context NAME` switches back.
+**`taskmanctl init` says that the current context names another server.** Run `taskmanctl init --switch` to make the context `local` current. The other context and its login stay saved: `taskman config use-context NAME` switches back. When the context `local` itself names a server on another computer, `--switch` changes it to the local server; first save that address under another name with `taskman config set-context NAME --server URL`.
 
 **`taskmanctl init` says that a Docker volume holds a database from an earlier setup.** Earlier instructions ran `docker compose up` in the `taskman/` folder of a checkout. To keep that data, copy its password file, then run `taskmanctl init` again:
 

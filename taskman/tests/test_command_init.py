@@ -201,3 +201,19 @@ def test_init_on_another_port_moves_the_current_context_local_without_switch(doc
     config = load_config()
     assert config.current == "local" and config.contexts["local"].server == "http://127.0.0.1:8095"
     assert load_credentials()["server"] == "http://127.0.0.1:8095"
+
+
+def test_init_refuses_to_replace_a_current_context_local_of_a_remote_server(docker):
+    from taskman.cli import app as taskman_app
+    result = CliRunner().invoke(taskman_app, ["config", "set-context", "local", "--server", "https://taskman.example.com"])
+    assert result.exit_code == 0, result.output
+    result = run()
+    assert result.exit_code == 1
+    assert ("The current context local names https://taskman.example.com. To change it to the local server, run: "
+            "taskmanctl init --switch.") in result.output
+    assert docker.calls == []
+    assert load_config().contexts["local"].server == "https://taskman.example.com"
+    result = run("--switch")
+    assert result.exit_code == 0, result.output
+    config = load_config()
+    assert config.current == "local" and config.contexts["local"].server == "http://127.0.0.1:8080"
