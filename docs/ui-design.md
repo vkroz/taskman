@@ -37,7 +37,7 @@ From top to bottom, the item view shows:
 9. Sub-items with a segmented progress bar, blocked items first. **Add sub-item** shows on open epics and features.
 10. Pull requests: the item's own pull requests first, then those of its descendants as a tree that mirrors the item hierarchy. Each descendant on the path to a pull request shows its type, key and title, with its pull requests and its own descendants indented under it and a guide line. A done descendant shows "Done". A GitHub link shows as `OWNER/REPO#N`; another link shows in full. Open work has a field that adds a link on Enter or **Add**, and a remove button on each own link. Descendants' links are read-only here.
 11. Depends on and Blocks.
-12. One timeline of comments and field changes, newest first. Filters are All, Evidence, Decisions, Handoffs and Changes. Each comment shows its kind, actor, revision and time. A verification shows its result. A divider marks the start of each revision.
+12. One timeline, newest first. Filters are Comments (the default), Evidence, Decisions, Handoffs and History. Comments shows every comment of every kind. History shows only the field changes and a divider at the start of each revision. Each comment shows its kind, actor and time, and its text as Markdown; HTML in the text stays text. A verification or a review shows its result. A review, summary or verification recorded at an earlier revision shows "Out of date"; its tooltip names that revision. A comment taller than 4 lines shows its first 4 lines and "Show more"; "Show less" collapses it again.
 
 ## Edit in place
 

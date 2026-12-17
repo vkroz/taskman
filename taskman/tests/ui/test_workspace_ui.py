@@ -256,6 +256,10 @@ def detail_key(page):
     return page.locator("#preview .d-key")
 
 
+def timeline_filter(page, label):
+    return page.locator("#preview .tl-filters button", has_text=re.compile(f"^{label}$"))
+
+
 def eventually(check, timeout=5.0):
     """Wait until ``check()`` is true; the in-place fields save in the background."""
     deadline = time.monotonic() + timeout
@@ -1044,6 +1048,7 @@ def test_repositories_save_in_place_and_a_child_shows_the_inherited_ones(rw, des
     eventually(lambda: rw.api("/api/show/RES-1")["frontmatter"]["repositories"]
                == ["github.com/acme/billing", "github.com/acme/usage"])
     expect(field).to_have_value("github.com/acme/billing, github.com/acme/usage")
+    timeline_filter(desktop, "History").click()
     expect(desktop.locator("#preview .timeline")).to_contain_text("set the repositories to github.com/acme/billing")
 
     visit(desktop, rw, f"/?item={child}")
@@ -1107,6 +1112,7 @@ def test_pull_requests_show_as_a_tree_of_the_item_hierarchy(rw, desktop, tmp_pat
     left = lambda locator: locator.bounding_box()["x"]  # noqa: E731
     assert left(own) == left(feat_node) < left(feat_node.locator("> ul > li.pr")) == left(task_node)
     assert left(task_node) < left(task_node.locator("> ul > li.pr"))
+    timeline_filter(desktop, "History").click()
     expect(desktop.locator("#preview .timeline")).to_contain_text("added pull request acme/web#1")
 
     # A descendant's links are read-only here; the item's own link can be removed.
@@ -3126,3 +3132,115 @@ def test_a_person_who_is_no_administrator_sees_no_admin_link_and_no_data(chromiu
         assert not page.errors
     finally:
         context.close()
+
+
+# ---- timeline: comments, not audit detail (TM-7) ----
+
+
+def test_the_timeline_opens_on_comments_and_history_holds_the_field_changes(rw, desktop, tmp_path):
+    key = rw.api("/api/items", {"title": "Timeline of comments", "type": "task", "project": "TM"})["id"]
+    agent = agent_store(tmp_path)
+    ready.finalize(agent, key)  # a review at revision 1, then field changes
+    lifecycle.assign(agent, key, "Codex")
+    lifecycle.record(agent, key, "verification", "Codex", "Old check.", "pass")
+    lifecycle.record(agent, key, "summary", "Codex", "Old summary.")
+    lifecycle.record(agent, key, "decision", "Codex", "Split the parser.")  # starts the next revision
+    lifecycle.record(agent, key, "summary", "Codex", "Current summary.")
+    lifecycle.record(agent, key, "handoff", "Codex", "Next: the writer.")
+    agent.close()
+    shown = rw.api(f"/api/show/{key}")
+    journal, current = shown["frontmatter"]["journal"], shown["frontmatter"]["revision"]
+    assert current > 1 and len(shown["activity"]) >= 2
+
+    visit(desktop, rw, f"/?item={key}")
+    expect(detail_key(desktop)).to_have_text(key)
+    timeline = desktop.locator("#preview .timeline")
+    # The filters, and Comments by default: every comment and no field change.
+    chips = desktop.locator("#preview .tl-filters button")
+    expect(chips).to_have_text(["Comments", "Evidence", "Decisions", "Handoffs", "History"])
+    expect(timeline_filter(desktop, "Comments")).to_have_attribute("aria-pressed", "true")
+    expect(timeline.locator("article.entry")).to_have_count(len(journal))
+    expect(timeline.locator(".entry.change")).to_have_count(0)
+
+    # Outside History: no revision tag, no "Earlier rev" and no divider.
+    counts = {"Comments": len(journal), "Evidence": 4, "Decisions": 1, "Handoffs": 1}
+    for label, count in counts.items():
+        timeline_filter(desktop, label).click()
+        expect(timeline.locator("article.entry")).to_have_count(count)
+        expect(timeline.locator(".divider, .entry.change")).to_have_count(0)
+        heads = timeline.locator(".entry-head").all_inner_texts()
+        assert not any(re.search(r"rev \d+|Earlier rev", head) for head in heads), (label, heads)
+
+    # Out of date: a review, summary or verification of an earlier revision, with that revision in its tooltip.
+    timeline_filter(desktop, "Comments").click()
+    for entry in journal:
+        article = timeline.locator(f'article.entry[data-kind="{entry["kind"]}"]', has_text=entry["text"].splitlines()[0])
+        stale = article.locator(".stale")
+        if entry["kind"] in ("review", "summary", "verification") and entry["revision"] < current:
+            expect(stale).to_have_text("Out of date")
+            expect(stale).to_have_attribute("title", re.compile(f"revision {entry['revision']}\\b"))
+        else:
+            expect(stale).to_have_count(0)
+
+    # History: each field change and each revision divider, newest first, and no comment.
+    timeline_filter(desktop, "History").click()
+    revisions = [e["revision"] for e in sorted(journal, key=lambda e: e["at"])]
+    starts = sum(1 for a, b in zip(revisions, revisions[1:]) if b > a)
+    assert starts >= 1
+    expect(timeline.locator(".entry.change")).to_have_count(len(shown["activity"]))
+    expect(timeline.locator(".divider")).to_have_count(starts)
+    expect(timeline.locator("article.entry")).to_have_count(0)
+    times = timeline.locator(".entry.change time").evaluate_all("ts => ts.map(t => t.getAttribute('datetime'))")
+    assert times == sorted(times, reverse=True)
+
+
+def test_a_long_comment_collapses_to_four_lines_and_comment_text_renders_as_markdown(rw, desktop, tmp_path):
+    key = rw.api("/api/items", {"title": "Long comments", "type": "task", "project": "TM"})["id"]
+    agent = agent_store(tmp_path)
+    ready.finalize(agent, key)
+    texts = {
+        "list": "\n".join(f"- List entry {n}" for n in range(1, 11)),
+        "paragraph": "Wrapped paragraph " + "of many words " * 120,
+        "short": "Short note.",
+        "markdown": "Steps:\n\n- **bold step**\n- read [the docs](https://example.com/docs)",
+        "html": "Raw <script>window.pwned = 1</script> and <img src=x onerror=\"window.pwned = 2\">",
+    }
+    for text in texts.values():
+        lifecycle.record(agent, key, "handoff", "Codex", text)
+    agent.close()
+
+    visit(desktop, rw, f"/?item={key}")
+    expect(detail_key(desktop)).to_have_text(key)
+    shown = {"list": "List entry 10", "paragraph": "Wrapped paragraph", "short": "Short note.", "markdown": "Steps:", "html": "Raw <script>"}
+    entry = lambda name: desktop.locator("#preview .timeline article.entry", has_text=shown[name])  # noqa: E731
+    size = lambda body: body.evaluate("b => [b.clientHeight, b.scrollHeight, parseFloat(getComputedStyle(b).lineHeight)]")  # noqa: E731
+
+    for name in ("list", "paragraph"):
+        body, more = entry(name).locator(".entry-text"), entry(name).locator("button.more")
+        expect(more).to_have_text("Show more")
+        expect(more).to_have_attribute("aria-expanded", "false")
+        height, full, line = size(body)
+        assert height == 4 * line and full > height, (name, height, full, line)
+        more.click()
+        expect(more).to_have_text("Show less")
+        height, full, line = size(body)
+        assert height == full > 4 * line, (name, height, full)
+        if name == "list":
+            expect(body.locator("li").last).to_be_visible()
+            expect(body.locator("li")).to_have_count(10)
+        more.click()
+        expect(more).to_have_text("Show more")
+        assert size(body)[0] == 4 * line
+    expect(entry("short").locator("button.more")).to_be_hidden()
+
+    formatted = entry("markdown").locator(".entry-text")
+    expect(formatted.locator("ul > li")).to_have_count(2)
+    expect(formatted.locator("li strong")).to_have_text("bold step")
+    expect(formatted.locator("a")).to_have_attribute("href", "https://example.com/docs")
+    expect(formatted.locator("a")).to_have_text("the docs")
+
+    raw = entry("html").locator(".entry-text")
+    expect(raw).to_contain_text("<script>window.pwned = 1</script>")
+    expect(raw).to_contain_text("<img src=x onerror=")
+    assert desktop.locator("#preview .timeline script, #preview .timeline img").count() == 0
+    assert desktop.evaluate("() => window.pwned") is None
