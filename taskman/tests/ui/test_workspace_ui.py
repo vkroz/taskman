@@ -414,7 +414,7 @@ def test_space_between_key_and_title_in_related_items(rw, chromium, tmp_path, wi
 
 
 def test_views_and_counts(ro, desktop):
-    visit(desktop, ro, "/")
+    visit(desktop, ro, "/?view=attention")
     expect(desktop.locator("#view-title")).to_have_text("Attention")
     expect(desktop.locator("[data-view=done] .n-count")).to_have_text("6")
     counts = [desktop.inner_text(f"[data-view={view}] .n-count")
@@ -688,6 +688,39 @@ def test_esc_and_back_return_to_the_same_list_scroll_and_row(ro, chromium, width
         context.close()
 
 
+def test_the_page_opens_on_the_active_view_of_all_projects(ro, desktop):
+    visit(desktop, ro, "/?view=active")
+    active = set(row_ids(desktop))
+    assert {key.split("-")[0] for key in active} >= {"TM", "RES"}
+    # No view in the address: Active, for every project.
+    visit(desktop, ro, "/")
+    expect(desktop.locator("#view-title")).to_have_text("Active")
+    expect(desktop.locator("[data-view=active]")).to_have_attribute("aria-current", "true")
+    assert set(row_ids(desktop)) == active
+    # An unknown view: Active.
+    visit(desktop, ro, "/?view=nope")
+    expect(desktop.locator("#view-title")).to_have_text("Active")
+    assert set(row_ids(desktop)) == active
+    # A project and no view: Active of that project.
+    visit(desktop, ro, "/?project=TM")
+    expect(desktop.locator("#view-title")).to_have_text("Active")
+    tm = set(row_ids(desktop))
+    assert tm and {key.split("-")[0] for key in tm} == {"TM"}
+    # Attention keeps its address, also after a reload.
+    visit(desktop, ro, "/?view=attention")
+    expect(desktop.locator("#view-title")).to_have_text("Attention")
+    desktop.reload()
+    expect(desktop.locator("#view-title")).to_have_text("Attention")
+    # The sidebar writes view=attention, and leaves the view out for Active.
+    visit(desktop, ro, "/")
+    desktop.click("[data-view=attention]")
+    expect(desktop.locator("#view-title")).to_have_text("Attention")
+    assert "view=attention" in desktop.url
+    desktop.click("[data-view=active]")
+    expect(desktop.locator("#view-title")).to_have_text("Active")
+    assert "view=" not in desktop.url
+
+
 def test_a_view_project_search_or_scope_change_closes_the_item_view(ro, desktop):
     def list_shows():
         expect(desktop.locator("#preview")).to_be_hidden()
@@ -741,7 +774,8 @@ def test_a_view_project_search_or_scope_change_closes_the_item_view(ro, desktop)
     # Cancel keeps the text and the item, and undoes the view change.
     expect(title).to_have_text("Typed while offline")
     expect(desktop.locator("#view-title")).to_have_text("Active")
-    assert "view=active" in desktop.url and "item=RES-5" in desktop.url
+    # Active is the default view: the address leaves it out.
+    assert "view=" not in desktop.url and "item=RES-5" in desktop.url
     desktop.click("[data-view=backlog]")
     dialog.get_by_role("button", name="Discard and show the list").click()
     list_shows()
@@ -1588,7 +1622,7 @@ def test_create_and_comment(rw, desktop):
     # The new draft shows in the open item; the hidden list keeps its view for the return.
     desktop.keyboard.press("Escape")
     expect(desktop.locator("#preview")).to_be_hidden()
-    expect(desktop.locator("#view-title")).to_have_text("Attention")
+    expect(desktop.locator("#view-title")).to_have_text("Active")
     assert "view=drafts" not in desktop.url
     # An item created while another item is open: the item view closes and the list shows the new row.
     visit(desktop, rw, "/?item=RES-5")
