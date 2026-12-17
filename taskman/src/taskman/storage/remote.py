@@ -15,16 +15,16 @@ from contextlib import contextmanager
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-from taskman.storage.credentials import load_credentials, saved_token
+from taskman.storage.config import LOCAL_HOSTS, load_config
+from taskman.storage.credentials import saved_token
 from taskman.storage.store import Item, StorageConfigError, StorageError, item_from_data
 
-_LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 _NO_RAW_WRITES = "A Taskman server accepts changes as operations only, not as direct writes."
 
 
 def server_url(environ: Mapping[str, str] = os.environ) -> str:
-    """The server of ``TASKMAN_SERVER_URL`` or of the last login, or an empty string for direct database use."""
-    url = environ.get("TASKMAN_SERVER_URL", "").strip() or str(load_credentials(environ).get("server") or "")
+    """The server of ``TASKMAN_SERVER_URL`` or of the current context, or an empty string for direct database use."""
+    url = environ.get("TASKMAN_SERVER_URL", "").strip() or load_config(environ).current_server()
     return url.strip().rstrip("/")
 
 
@@ -34,13 +34,13 @@ def check_server_url(url: str) -> str:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise StorageConfigError("The Taskman server address must start with http:// or https://.")
-    if parts.scheme == "http" and parts.hostname not in _LOCAL_HOSTS:
+    if parts.scheme == "http" and parts.hostname not in LOCAL_HOSTS:
         raise StorageConfigError("The Taskman server address must use https:// unless the server runs on this machine.")
     return url
 
 
 def remote_settings(environ: Mapping[str, str] = os.environ) -> tuple[str, str]:
-    """The server URL and the token: ``TASKMAN_TOKEN``, or the token of the last login to that server."""
+    """The server URL and the token: ``TASKMAN_TOKEN``, or the saved token of that server."""
     url = check_server_url(server_url(environ))
     token = environ.get("TASKMAN_TOKEN", "").strip() or saved_token(url, environ)
     if not token:

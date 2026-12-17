@@ -110,3 +110,12 @@ def test_every_actor_help_gives_the_default_on_a_server_and_with_a_local_databas
     line = next(line for line in result.output.splitlines() if "--actor" in line)
     assert "Default: the person of the token on a server, the git user.name with a local database." in line
     assert "Default: git user.name" not in result.output
+
+
+def test_help_documents_contexts_and_their_file() -> None:
+    text = " ".join(_help().split())
+    for phrase in ("config.toml", "taskman config set-context NAME --server URL", "taskman config use-context NAME",
+                   "taskman config get-contexts", "taskman config current-context", "taskman config delete-context NAME",
+                   "It is not `taskman context KEY`", "Logged in to URL as PERSON (context NAME).",
+                   "the context stays", "becomes one current context in config.toml"):
+        assert phrase in text

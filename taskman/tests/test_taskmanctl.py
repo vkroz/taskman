@@ -10,7 +10,9 @@ from taskman.cli import app as taskman_app
 from taskman.commands import init as setup
 from taskman.commands import stack
 from taskman.ctl import app
-from taskman.storage.credentials import load_credentials, save_login
+from taskman.storage.config import load_config
+from taskman.storage.credentials import load_credentials
+from tests.conftest import write_old_login
 
 UP_DB = ["compose", "up", "--detach", "--wait", "db"]
 UP_SERVER = ["compose", "up", "--detach", "--wait", "--no-deps", "server"]
@@ -101,21 +103,23 @@ def test_start_in_the_foreground_stays_attached_to_the_server(docker, stack_fold
 
 
 def test_start_on_another_port_writes_it_and_moves_the_local_login(docker, stack_folder):
-    save_login("http://127.0.0.1:8090", "tmn_local")
+    write_old_login("http://127.0.0.1:8090", "tmn_local")
     result = run("start", "--port", "8095")
     assert result.exit_code == 0, result.output
     assert "TASKMAN_PORT=8095" in (stack_folder / ".env").read_text()
     assert "TASKMAN_BUILD_CONTEXT=/src/taskman" in (stack_folder / ".env").read_text()
-    assert "The CLI login moves to http://127.0.0.1:8095." in result.output
+    assert "The CLI login moves to http://127.0.0.1:8095: context local." in result.output
     assert load_credentials()["server"] == "http://127.0.0.1:8095"
     assert load_credentials()["tokens"]["http://127.0.0.1:8095"] == "tmn_local"
+    assert load_config().contexts["local"].server == "http://127.0.0.1:8095"
 
 
 def test_start_on_another_port_keeps_the_login_to_another_server(docker, stack_folder):
-    save_login("https://taskman.example.com", "tmn_remote")
+    write_old_login("https://taskman.example.com", "tmn_remote")
     result = run("start", "--port", "8095")
     assert result.exit_code == 0, result.output
     assert load_credentials()["server"] == "https://taskman.example.com"
+    assert load_config().contexts["taskman.example.com"].server == "https://taskman.example.com"
     assert "moves" not in result.output
 
 
@@ -213,3 +217,18 @@ def test_a_port_is_free_after_its_server_stops_but_not_while_one_listens():
 
 def test_answers_is_false_without_a_server():
     assert stack.answers(1) is False
+
+
+def test_start_on_another_port_moves_the_context_local_when_another_context_is_current(docker, stack_folder):
+    from taskman.storage.config import Config, Context, save_config
+    from taskman.storage.credentials import save_token
+
+    save_token("http://127.0.0.1:8090", "tmn_local")
+    save_config(Config(current="work", contexts={
+        "local": Context("taskman", "http://127.0.0.1:8090"), "work": Context("taskman", "https://taskman.example.com")}))
+    result = run("start", "--port", "8095")
+    assert result.exit_code == 0, result.output
+    config = load_config()
+    assert config.current == "work" and config.contexts["local"].server == "http://127.0.0.1:8095"
+    assert load_credentials()["server"] == "https://taskman.example.com"
+    assert load_credentials()["tokens"]["http://127.0.0.1:8095"] == "tmn_local"

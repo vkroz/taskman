@@ -28,8 +28,9 @@ STORAGE
   it to the person.
 
   With TASKMAN_SERVER_URL set, or after `taskman auth login`, commands work
-  through a Taskman server and open no database. `taskman auth status`
-  shows which one applies.
+  through a Taskman server and open no database: the server of the variable,
+  else the server of the current context (`taskman config`).
+  `taskman auth status` shows which one applies.
 
   `taskmanctl` sets up and controls the local Taskman server in Docker:
   init, start, stop, restart, status, logs and db upgrade. Administrators
@@ -209,10 +210,31 @@ ENVIRONMENT
   Taskman reads TASKMAN_SERVER_URL and TASKMAN_TOKEN from the environment
   only, never from .env: a repository file must not send a token to a host.
 
-  `taskman auth login --server URL` signs in through a browser and saves the
-  server and a token in ~/.config/taskman/credentials.json. Later commands
-  use that server. `--with-token` reads a personal access token from stdin
-  instead. `taskman auth status` and `taskman auth logout` manage the login.
+  CONTEXTS. A context is a named Taskman server: a name, a backend kind
+  (only `taskman`) and a server address. It is not `taskman context KEY`,
+  which shows the state of a work item. ~/.config/taskman/config.toml
+  ($XDG_CONFIG_HOME/taskman/ when set) holds the contexts and the name of the
+  current one, never a token. Commands use the server of the current context.
+
+    taskman config set-context NAME --server URL   add or change a context
+    taskman config use-context NAME                make NAME current
+    taskman config get-contexts                    list them; * is current
+    taskman config current-context                 print the current name
+    taskman config delete-context NAME             remove one; its token stays
+
+  `taskman auth login --server URL` signs in through a browser, saves a
+  token for that server in ~/.config/taskman/credentials.json, and makes the
+  context of that server current. It uses the first context with that
+  server, else it adds one: `local` for a server on this computer, else the
+  host name, plus `-PORT` when the address names a port. `taskman auth login`
+  with no `--server` logs in to the current context. `--with-token` reads a
+  personal access token from stdin instead of the browser. `taskman auth
+  status` prints `Logged in to URL as PERSON (context NAME).` `taskman auth
+  logout` revokes and removes the token of the current server; the context
+  stays. A login file from before contexts becomes one current context in
+  config.toml at the first command; the login file does not change. The
+  login file keeps a `server` key equal to the current server, for earlier
+  CLIs.
 
   A token is valid for 90 days. Against a server, `taskman token list` shows
   your own tokens (ID, label, created, expires, last used, revoked) and

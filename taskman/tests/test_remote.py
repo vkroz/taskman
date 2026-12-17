@@ -483,3 +483,35 @@ def test_serve_listens_on_the_port_variable_and_stops_on_sigterm(sqlite_env):
     finally:
         if process.poll() is None:
             process.kill()
+
+
+def test_a_read_command_goes_to_the_server_of_the_current_context_with_its_token(sqlite_env, tmp_path):
+    from taskman.storage.credentials import save_token
+    from taskman.storage.schema import upgrade
+    from taskman.storage.settings import StorageSettings
+    from taskman.storage.sql import connect
+    from tests.conftest import RunningServer
+
+    other = StorageSettings("sqlite", sqlite_path=tmp_path / "other.db")
+    conn, dialect = connect(other)
+    upgrade(conn, dialect)
+    conn.close()
+    first, second = RunningServer(sqlite_env, person="Vlad"), RunningServer(other, person="Ada")
+    try:
+        run("config", "set-context", "first", "--server", first.url)
+        run("config", "set-context", "second", "--server", second.url)
+        save_token(first.url, first.token)
+        save_token(second.url, second.token)
+
+        assert new("On the first server") == "TM-1"
+        assert show("TM-1")["frontmatter"]["created_by"] == "Vlad"
+        run("config", "use-context", "second")
+        assert run("list") == "(no items)\n"
+        assert new("On the second server") == "TM-1"
+        assert show("TM-1")["frontmatter"]["created_by"] == "Ada"
+        assert "On the second server" in run("list") and "On the first server" not in run("list")
+        run("config", "use-context", "first")
+        assert "On the first server" in run("list")
+    finally:
+        second.stop()
+        first.stop()

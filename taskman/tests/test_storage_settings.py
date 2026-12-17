@@ -206,7 +206,7 @@ def _command_names() -> list[str]:
     from typer.main import get_command
 
     group = get_command(app)
-    return sorted(name for name in group.commands if name not in ("help", "version", "install", "token", "auth"))
+    return sorted(name for name in group.commands if name not in ("help", "version", "install", "token", "auth", "config"))
 
 
 @pytest.mark.parametrize(

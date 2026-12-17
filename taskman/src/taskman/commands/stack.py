@@ -16,7 +16,9 @@ import typer
 
 from taskman.commands import init as setup
 from taskman.commands.init import InitError
-from taskman.storage.credentials import load_credentials, save_login, saved_token
+from taskman.storage.config import load_config, save_config
+from taskman.storage.credentials import save_token, saved_token
+from taskman.storage.store import StorageConfigError
 
 NOT_SET_UP = "The local Taskman server is not set up. Run: taskmanctl init"
 
@@ -69,11 +71,24 @@ def _set_port(folder, port: int) -> None:
 
 
 def _move_login(old: str, new: str) -> None:
-    """Move the saved CLI login of the local server to its new address. The local server has no browser login."""
-    token = saved_token(old)
-    if load_credentials().get("server") == old and token:
-        save_login(new, token)
-        typer.echo(f"The CLI login moves to {new}.")
+    """Move each context of the local server, and its saved token, to the new address.
+
+    The local server has no browser login, so the token moves with it.
+    """
+    try:
+        config = load_config()
+        names = [name for name, context in config.contexts.items() if context.server == old]
+        if not names:
+            return
+        token = saved_token(old)
+        if token:
+            save_token(new, token)
+        for name in names:
+            config.contexts[name].server = new
+        save_config(config)
+    except StorageConfigError as exc:
+        raise InitError(str(exc)) from None
+    typer.echo(f"The CLI login moves to {new}: context {', '.join(names)}.")
 
 
 def _fail(exc: InitError) -> None:

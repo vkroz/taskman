@@ -654,7 +654,7 @@ def test_auth_login_through_the_browser_then_commands_use_the_server(login_serve
 
     key = new("After login")
     assert show(key)["frontmatter"]["created_by"] == "ada@example.com"
-    assert f"as ada@example.com. Token from {path}" in run("auth", "status")
+    assert f"as ada@example.com (context local). Token from {path}" in run("auth", "status")
 
 
 def test_auth_login_with_a_token_from_standard_input(server):
@@ -687,9 +687,13 @@ def test_auth_logout_revokes_the_token_on_the_server(server):
     run("auth", "login", "--server", server.url, "--with-token", input=server.token + "\n")
     assert f"Logged out of {server.url}." in run("auth", "logout")
     assert list_tokens(server.store)[0]["revoked_at"]
-    assert server.url not in json.dumps(load_credentials())
+    assert server.url not in load_credentials()["tokens"]
     assert "Not logged in." in run("auth", "logout")
-    assert "No Taskman server is set." in run("auth", "status", code=1)
+    # The context stays: status names its server, and a login with no options logs in to it again.
+    assert f"Not logged in to {server.url}." in run("auth", "status", code=1)
+    assert re.search(r"\* +local +taskman +http://127\.0\.0\.1:\d+ +none", run("config", "get-contexts"))
+    _, again = __import__("taskman.storage.accounts", fromlist=["create_token"]).create_token(server.store, "Vlad")
+    assert f"Logged in to {server.url} as Vlad." in run("auth", "login", "--with-token", input=again + "\n")
 
 
 def test_auth_status_without_a_server_names_the_local_database(sqlite_env, tmp_path, monkeypatch):
@@ -712,7 +716,7 @@ def test_the_environment_token_wins_over_the_saved_login(server, monkeypatch):
     run("auth", "login", "--server", server.url, "--with-token", input=server.token + "\n")
     _, other = __import__("taskman.storage.accounts", fromlist=["create_token"]).create_token(server.store, "Ada")
     monkeypatch.setenv("TASKMAN_TOKEN", other)
-    assert "as Ada. Token from TASKMAN_TOKEN." in run("auth", "status")
+    assert "as Ada (context local). Token from TASKMAN_TOKEN." in run("auth", "status")
     assert "TASKMAN_TOKEN is still set" in run("auth", "logout")
 
 
@@ -742,3 +746,98 @@ def test_the_auth_commands_report_a_settings_error_in_one_line(server, monkeypat
     message = "Error: The Taskman server address must use https:// unless the server runs on this machine.\n"
     assert run("auth", "status", code=1) == message
     assert run("auth", "login", "--with-token", input=server.token + "\n", code=2) == message
+
+
+def _login(url: str, token: str, *options: str) -> str:
+    return run("auth", "login", *options, *(["--server", url] if url else []), "--with-token", input=token + "\n")
+
+
+def test_auth_login_with_a_server_creates_the_context_of_the_address_and_makes_it_current(server):
+    from taskman.storage.config import config_path, load_config
+
+    output = _login(server.url, server.token)
+    assert f"Logged in to {server.url} as Vlad. The current context is local." in output
+    config = load_config()
+    assert config.current == "local" and config.contexts["local"].server == server.url
+    assert config.contexts["local"].backend == "taskman"
+    assert server.token not in config_path().read_text()
+    assert load_credentials()["tokens"] == {server.url: server.token}
+    assert load_credentials()["server"] == server.url
+
+
+def test_auth_login_uses_the_context_that_names_the_server(sqlite_env, tmp_path):
+    from taskman.storage.config import load_config
+    from taskman.storage.settings import StorageSettings
+    from taskman.storage.schema import upgrade
+    from taskman.storage.sql import connect
+
+    first = RunningServer(sqlite_env)
+    other_settings = StorageSettings("sqlite", sqlite_path=tmp_path / "other.db")
+    conn, dialect = connect(other_settings)
+    upgrade(conn, dialect)
+    conn.close()
+    second = RunningServer(other_settings, person="Ada")
+    try:
+        _login(first.url, first.token)
+        run("config", "set-context", "other", "--server", second.url)
+        assert load_config().current == "local"
+        assert "The current context is other." in _login(second.url, second.token)
+        config = load_config()
+        assert config.current == "other" and config.contexts["local"].server == first.url
+        assert load_credentials()["server"] == second.url
+
+        # A login to a second local address with no context of its own changes the server of `local`.
+        run("config", "delete-context", "other")
+        _login(second.url, second.token)
+        config = load_config()
+        assert config.current == "local" and config.contexts["local"].server == second.url
+        assert list(config.contexts) == ["local"]
+
+        # With no options, the login goes to the server of the current context.
+        assert f"Logged in to {second.url} as Ada. The current context is local." in _login("", second.token)
+        assert f"Logged in to {second.url} as Ada (context local)." in run("auth", "status")
+    finally:
+        second.stop()
+        first.stop()
+
+
+def test_auth_login_without_a_current_context_names_both_ways_to_name_a_server():
+    output = run("auth", "login", "--with-token", input="tmn_any\n", code=2)
+    assert "taskman auth login --server" in output and "taskman config set-context" in output
+
+
+def test_a_failed_login_changes_neither_file(server):
+    from taskman.storage.config import config_path
+
+    _login(server.url, server.token)
+    run("config", "set-context", "work", "--server", "https://taskman.example.com")
+    config, credentials = config_path().read_bytes(), credentials_path().read_bytes()
+    assert "refused the token" in run("auth", "login", "--server", server.url.replace("127.0.0.1", "localhost"),
+                                      "--with-token", input="tmn_bad\n", code=2)
+    assert "refused the token" in run("auth", "login", "--with-token", input="tmn_bad\n", code=2)
+    assert config_path().read_bytes() == config and credentials_path().read_bytes() == credentials
+
+
+def test_auth_status_names_the_environment_when_it_sets_the_server(server, monkeypatch):
+    from taskman.storage.config import load_config
+
+    run("config", "set-context", "work", "--server", "https://taskman.example.com")
+    monkeypatch.setenv("TASKMAN_SERVER_URL", server.url)
+    monkeypatch.setenv("TASKMAN_TOKEN", server.token)
+    assert run("auth", "status") == f"Logged in to {server.url} as Vlad (from TASKMAN_SERVER_URL). Token from TASKMAN_TOKEN.\n"
+    # A login to the server of the variable saves its token and changes no context.
+    monkeypatch.delenv("TASKMAN_TOKEN")
+    assert run("auth", "login", "--with-token", input=server.token + "\n") == f"Logged in to {server.url} as Vlad.\n"
+    assert load_config().current == "work" and list(load_config().contexts) == ["work"]
+    assert load_credentials()["tokens"] == {server.url: server.token}
+
+
+def test_a_context_of_another_backend_kind_is_refused_with_its_name(server):
+    from taskman.storage.config import config_path
+
+    path = config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text('current-context = "jira"\n\n[contexts."jira"]\nbackend = "jira"\nserver = "https://jira.example.com"\n')
+    output = run("list", code=2)
+    assert "The context jira has the backend kind 'jira'." in output
+    assert "jira" in run("config", "get-contexts")

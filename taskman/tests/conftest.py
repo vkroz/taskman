@@ -140,3 +140,14 @@ def remote_env(server, monkeypatch):
     monkeypatch.setenv("TASKMAN_SERVER_URL", server.url)
     monkeypatch.setenv("TASKMAN_TOKEN", server.token)
     return server
+
+
+def write_old_login(url: str, token: str) -> None:
+    """A login file of the format before contexts: one ``server`` key and a token for each server."""
+    import json
+
+    from taskman.storage.credentials import credentials_path
+
+    path = credentials_path()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.write_text(json.dumps({"server": url, "tokens": {url: token}}), encoding="utf-8")

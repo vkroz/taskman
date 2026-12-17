@@ -24,6 +24,7 @@ from taskman.commands.queries import waiting_on as _waiting_on
 from taskman.commands.search import search as _search
 from taskman.commands.serve import token_app
 from taskman.commands.auth import auth_app
+from taskman.commands.config import config_app
 from taskman.commands.show import show as _show
 from taskman.commands.validate import validate as _validate
 from taskman.commands.context import activity, assign, comment, context, update, depend, discard, label, pr, repo, unassign
@@ -46,7 +47,7 @@ app = typer.Typer(
 
 # Commands that work without storage settings, so a wrong setting can be fixed.
 # `token` opens the server's database itself and reports its own errors.
-_NO_STORAGE = {"help", "version", "install", "token", "auth"}
+_NO_STORAGE = {"help", "version", "install", "token", "auth", "config"}
 
 
 @app.callback()
@@ -130,6 +131,7 @@ app.command("locate")(_storage_errors(_locate))
 app.command("convert")(_storage_errors(mutating(_convert)))
 app.add_typer(token_app, name="token")
 app.add_typer(auth_app, name="auth")
+app.add_typer(config_app, name="config")
 
 @app.command()
 def version() -> None:
