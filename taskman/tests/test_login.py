@@ -145,7 +145,7 @@ def test_cli_login_returns_a_token_for_the_verified_email(login_server, google):
     request = urllib.request.Request(f"{login_server.url}/api/v1/whoami")
     request.add_header("Authorization", f"Bearer {answer['token']}")
     with urllib.request.urlopen(request, timeout=10) as response:
-        assert json.loads(response.read()) == {"person": "ada@example.com",
+        assert json.loads(response.read()) == {"person": "ada@example.com", "admin": False,
                                                "token": {"id": created["id"], "kind": "machine_login"}}
 
     status, again = post(f"{login_server.url}/auth/exchange", {"code": returned["code"], "verifier": verifier})
