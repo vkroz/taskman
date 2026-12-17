@@ -3480,7 +3480,11 @@ def new_project_dialog(page):
 
 
 def open_new_project(page):
-    page.get_by_role("button", name="New project", exact=True).click()
+    """Open the dialog from the sidebar "+", or below 720px from the last option of the project select."""
+    if page.viewport_size["width"] < 720:
+        page.locator("#project-select").select_option("__new")
+    else:
+        page.get_by_role("button", name="New project", exact=True).click()
     dialog = new_project_dialog(page)
     expect(dialog).to_be_visible()
     return dialog
@@ -3520,9 +3524,11 @@ def test_the_projects_heading_has_a_new_project_button(ro, desktop):
     assert [p["key"] for p in ro.api("/api/query", {})["projects"]] == ["TM", "RES", "DIV"]
 
 
-def test_the_name_suggests_a_key_until_the_person_types_one(ro, desktop):
-    visit(desktop, ro)
-    dialog = open_new_project(desktop)
+@pytest.mark.parametrize("viewport", ["desktop", "mobile"])
+def test_the_name_suggests_a_key_until_the_person_types_one(chromium, ro, request, viewport):
+    page = request.getfixturevalue(viewport)
+    visit(page, ro)
+    dialog = open_new_project(page)
     name, key = dialog.get_by_label("Name", exact=True), dialog.get_by_label("Key", exact=True)
     examples = {"Reservoir Ops": "RO", "Taskman": "TAS", "ops-tools api": "OTA", "R&D": "RD", "Q4 Roadmap": "QR",
                 "2026 Plan": "PLA", "X": "", "Проект": ""}
@@ -3545,9 +3551,11 @@ def test_the_name_suggests_a_key_until_the_person_types_one(ro, desktop):
     expect(key).to_have_value("ABCDEFGHIJ")
 
 
-def test_a_refused_project_shows_the_error_under_its_field(rw, desktop):
-    visit(desktop, rw)
-    dialog = open_new_project(desktop)
+@pytest.mark.parametrize("viewport", ["desktop", "mobile"])
+def test_a_refused_project_shows_the_error_under_its_field(chromium, rw, request, viewport):
+    page = request.getfixturevalue(viewport)
+    visit(page, rw)
+    dialog = open_new_project(page)
     name, key = dialog.get_by_label("Name", exact=True), dialog.get_by_label("Key", exact=True)
     cases = [("Ops", "1AB", key, "A key starts with a letter."),
              ("Ops", "A", key, "A key has 2 to 10 letters or digits."),
@@ -3573,13 +3581,13 @@ def test_a_refused_project_shows_the_error_under_its_field(rw, desktop):
     # A network failure shows in the dialog's error area and keeps the typed values.
     name.fill("Ops tools")
     key.fill("OPS")
-    desktop.route("**/api/projects", lambda route: route.abort())
+    page.route("**/api/projects", lambda route: route.abort())
     dialog.get_by_role("button", name="Create project").click()
     expect(dialog.locator(".dlg-error")).to_have_text("Taskman server is not reachable")
     expect(name).to_have_value("Ops tools")
     expect(key).to_have_value("OPS")
     expect(name).not_to_have_attribute("aria-invalid", "true")
-    desktop.unroute("**/api/projects")
+    page.unroute("**/api/projects")
     assert [p["key"] for p in rw.api("/api/query", {})["projects"]] == ["TM", "RES", "DIV"]
 
 
@@ -3611,16 +3619,18 @@ def test_create_scopes_the_list_to_the_new_project(rw, desktop):
     assert [r["id"] for r in rw.api("/api/query", {"project": "OT"})["rows"]] == ["OT-1"]
 
 
-def test_create_with_a_search_keeps_the_view_and_the_search(rw, desktop):
-    visit(desktop, rw, "/?view=active&q=zzz")
-    dialog = open_new_project(desktop)
+@pytest.mark.parametrize("viewport", ["desktop", "mobile"])
+def test_create_with_a_search_keeps_the_view_and_the_search(chromium, rw, request, viewport):
+    page = request.getfixturevalue(viewport)
+    visit(page, rw, "/?view=active&q=zzz")
+    dialog = open_new_project(page)
     dialog.get_by_label("Name", exact=True).fill("Ops tools")
     dialog.get_by_role("button", name="Create project").click()
-    expect(desktop.locator("#toasts")).to_contain_text("Project OT created")
-    expect(desktop).to_have_url(re.compile(r"[?&]project=OT(&|$)"))
-    assert "q=zzz" in desktop.url and "view=" not in desktop.url  # the default view, Active, stays
-    expect(desktop.locator("#search")).to_have_value("zzz")
-    expect(desktop.locator("#empty").get_by_role("heading")).to_have_text("No matching work")
+    expect(page.locator("#toasts")).to_contain_text("Project OT created")
+    expect(page).to_have_url(re.compile(r"[?&]project=OT(&|$)"))
+    assert "q=zzz" in page.url and "view=" not in page.url  # the default view, Active, stays
+    expect(page.locator("#search")).to_have_value("zzz")
+    expect(page.locator("#empty").get_by_role("heading")).to_have_text("No matching work")
 
 
 def test_create_from_the_tokens_page_opens_the_list_of_the_project(rw, desktop):
@@ -3651,6 +3661,17 @@ def test_the_phone_project_select_opens_the_new_project_dialog(rw, mobile):
     expect(select).to_be_focused()
     assert mobile.url == url
 
+    # Esc with empty fields closes; Esc after typing asks first.
+    dialog = open_new_project(mobile)
+    mobile.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    dialog = open_new_project(mobile)
+    dialog.get_by_label("Name", exact=True).fill("Ops")
+    mobile.keyboard.press("Escape")
+    expect(dialog.get_by_text("Discard changes?")).to_be_visible()
+    discard_changes(mobile)
+    expect(select).to_have_value("RES")
+
     select.select_option("__new")
     dialog = new_project_dialog(mobile)
     dialog.get_by_label("Name", exact=True).fill("Ops tools")
@@ -3661,3 +3682,13 @@ def test_the_phone_project_select_opens_the_new_project_dialog(rw, mobile):
     expect(select.locator("option:checked")).to_have_text("OT · Ops tools")
     expect(select.locator("option").last).to_have_text("New project…")
     expect(mobile).to_have_url(re.compile(r"[?&]project=OT(&|$)"))
+    expect(mobile.locator("#empty").get_by_role("heading")).to_have_text("No work yet")
+
+    # The New dialog lists the project, and its first item is OT-1.
+    mobile.click("#new-m")
+    create = mobile.locator("dialog[open]")
+    expect(create.locator("select[name=project]")).to_have_value("OT")
+    create.get_by_label("Title").fill("First plan")
+    create.locator("button[type=submit]").click()
+    expect(mobile.locator("#toasts")).to_contain_text("OT-1 created as draft")
+    assert [r["id"] for r in rw.api("/api/query", {"project": "OT"})["rows"]] == ["OT-1"]
