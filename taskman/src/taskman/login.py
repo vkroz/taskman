@@ -76,6 +76,11 @@ def _names(value: str) -> frozenset[str]:
     return frozenset(part.strip().lower() for part in value.split(",") if part.strip())
 
 
+def admin_names(environ: Mapping[str, str] = os.environ) -> frozenset[str]:
+    """The administrators of ``TASKMAN_ADMINS``: person names in lower case. Empty means no administrator."""
+    return _names(environ.get("TASKMAN_ADMINS", ""))
+
+
 def login_settings(environ: Mapping[str, str] = os.environ) -> LoginSettings | None:
     """Browser login settings, or ``None`` when ``TASKMAN_GOOGLE_CLIENT_ID`` is not set."""
     client_id = environ.get("TASKMAN_GOOGLE_CLIENT_ID", "").strip()

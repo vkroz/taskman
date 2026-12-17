@@ -5,9 +5,13 @@ token (``Authorization: Bearer ...``); the person of the token is the author
 of every change. Changes arrive as whole operations and run here, under the
 store lock, so the lifecycle rules are checked next to the data.
 
-The server also hosts the workspace UI at ``/`` and ``/items/KEY``, and its
-Tokens page at ``/tokens``. A browser signs in at ``/auth/web``, with Google or
-with a token, and keeps a session cookie that holds a token of its own.
+The server also hosts the workspace UI at ``/`` and ``/items/KEY``, its
+Tokens page at ``/tokens`` and its Admin page at ``/admin``. A browser signs in
+at ``/auth/web``, with Google or with a token, and keeps a session cookie that
+holds a token of its own.
+
+The administrators are the persons of ``TASKMAN_ADMINS``. Only they list the
+tokens of all people, issue a token for a person and revoke any token.
 """
 from __future__ import annotations
 
@@ -29,10 +33,12 @@ from taskman import lifecycle
 from taskman.commands.ui import PAGE_PATH, UI_ERRORS, UI_POSTS, read_json, render_page, ui_post, ui_show
 from taskman.model.ordering import reorder_item
 from taskman.login import (
-    LOGIN_TIME, SESSION_DAYS, TOKEN_DAYS, LoginError, Logins, error_page, local_path, sign_in_page, signed_out_page,
+    LOGIN_TIME, SESSION_DAYS, TOKEN_DAYS, LoginError, Logins, admin_names, error_page, local_path, sign_in_page,
+    signed_out_page,
 )
 from taskman.storage.accounts import (
-    BROWSER_SESSION, create_token, list_tokens, person_for_token, revoke_own_token, revoke_token, token_info,
+    BROWSER_SESSION, create_token, list_people, list_tokens, person_for_token, revoke_own_token, revoke_token,
+    token_info,
 )
 from taskman.storage.sql_store import SqlStore
 from taskman.storage.store import Item, StorageError, item_data
@@ -41,11 +47,16 @@ API = "/api/v1"
 MAX_REQUEST_BYTES = 1024 * 1024
 _ACTOR_LIMIT = 35
 _TOKEN_REVOKE = re.compile(r"^/api/v1/tokens/(\d{1,18})/revoke$")
+_ADMIN_REVOKE = re.compile(r"^/api/v1/admin/tokens/(\d{1,18})/revoke$")
 _TOKEN_FIELDS = ("id", "label", "kind", "created_at", "expires_at", "last_used_at", "revoked_at")
 # The Tokens page of the workspace UI.
 TOKENS_PATH = "/tokens"
 # The requests of the Tokens page. They use the browser session, as the other workspace requests do.
 _TOKEN_POSTS = ("/api/tokens/create", "/api/tokens/revoke")
+# The Admin page of the workspace UI, and its requests. Only an administrator gets an answer.
+ADMIN_PATH = "/admin"
+_ADMIN_POSTS = ("/api/admin/tokens/create", "/api/admin/tokens/revoke")
+NOT_ADMIN = "Only an administrator can manage the tokens of other people."
 # The cookie of a browser session of the web UI. It holds a token labeled "browser".
 SESSION_COOKIE = "taskman_session"
 # The cookie that binds a Google sign-in of the web UI to the browser that started it.
@@ -129,6 +140,21 @@ def new_token(store: SqlStore, person: str, name: Any) -> dict[str, Any]:
     return row | {"token": token}
 
 
+def issue_token(store: SqlStore, person: Any, label: Any) -> dict[str, Any]:
+    """A new personal access token of ``person``, from an administrator: valid for 90 days, its fields, its person
+    and, one time, its value. A new name adds the person."""
+    if not isinstance(person, str) or not 1 <= len(person.strip()) <= 60:
+        raise _Refused(400, "request", "a person name has 1 to 60 characters")
+    if label is None:
+        label = ""
+    if not isinstance(label, str) or len(label.strip()) > 60:
+        raise _Refused(400, "request", "a token label has 0 to 60 characters")
+    person = person.strip()
+    token_id, token = create_token(store, person, label, TOKEN_DAYS)
+    row = next(row for row in own_tokens(store, person) if row["id"] == token_id)
+    return row | {"person": person, "token": token}
+
+
 def _token_id(value: Any) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or value < 1:
         raise _Refused(400, "request", "name a token by its ID")
@@ -155,7 +181,14 @@ def authority(scheme: str, netloc: str) -> str:
     return (parts.hostname or "").lower() + (f":{port}" if port and port != default else "")
 
 
-def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None) -> type[BaseHTTPRequestHandler]:
+def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None,
+                 admins: frozenset[str] | None = None) -> type[BaseHTTPRequestHandler]:
+    # The administrators, in lower case. Without ``admins``, the server reads TASKMAN_ADMINS once, at start.
+    admins = admin_names() if admins is None else frozenset(name.strip().lower() for name in admins)
+
+    def is_admin(person: str) -> bool:
+        return person.strip().lower() in admins
+
     # The address that people open. Without it, the server uses the address of each request.
     public_url = logins.settings.public_url if logins else os.environ.get("TASKMAN_PUBLIC_URL", "").strip().rstrip("/")
 
@@ -210,6 +243,13 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             person = person_for_token(store, token) if token else None
             if person is None:
                 raise _Refused(401, "token", "a valid token is required")
+            return person
+
+        def _admin(self) -> str:
+            """The person of a valid token, who must be an administrator."""
+            person = self._person()
+            if not is_admin(person):
+                raise _Refused(403, "authorization", NOT_ADMIN)
             return person
 
         def _raw_body(self) -> bytes:
@@ -347,9 +387,10 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             if session is None:
                 self._send_page(302, "", "/auth/web?next=" + quote(self.path, safe=""))
                 return
-            # data-session shows the account menu, with the person and Sign out.
+            # data-session shows the account menu, with the person and Sign out. data-admin shows the Admin link.
             person = html.escape(session[0], quote=True)
-            body = render_page().replace("<body>", f'<body data-session data-person="{person}">', 1).encode("utf-8")
+            admin = " data-admin" if is_admin(session[0]) else ""
+            body = render_page().replace("<body>", f'<body data-session data-person="{person}"{admin}>', 1).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -411,6 +452,36 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             token_id = _token_id(data.get("id"))
             if not revoke_token(store, token_id, person):
                 raise _Refused(404, "missing", f"No active token of yours has the ID {token_id}.")
+            # Revoking the token of this browser session signs the browser out.
+            return 200, {"revoked": token_id, "signed_out": token_id == (token_info(store, token) or {}).get("id")}
+
+        def _admin_session(self) -> tuple[str, str]:
+            """The person and the token of the browser session of an administrator."""
+            session = self._session()
+            if session is None:
+                raise _Refused(401, "session", "Your sign-in ended. Reload the page to sign in again.")
+            if not is_admin(session[0]):
+                raise _Refused(403, "authorization", NOT_ADMIN)
+            return session
+
+        def _admin_tokens(self) -> tuple[int, dict[str, Any]]:
+            """``GET /api/admin/tokens``: each person with their tokens, and the ID of the session token."""
+            _, token = self._admin_session()
+            return 200, {"people": list_people(store), "current": (token_info(store, token) or {}).get("id")}
+
+        def _admin_token_post(self) -> tuple[int, dict[str, Any]]:
+            """Issue a token for a person, or revoke any token, from the Admin page."""
+            self._page_request()
+            _, token = self._admin_session()
+            try:
+                data = read_json(self.headers, self.rfile)
+            except ValueError as exc:
+                raise _Refused(400, "request", str(exc)) from None
+            if urlsplit(self.path).path == "/api/admin/tokens/create":
+                return 200, issue_token(store, data.get("person"), data.get("label"))
+            token_id = _token_id(data.get("id"))
+            if not revoke_token(store, token_id):
+                raise _Refused(404, "missing", f"No active token has the ID {token_id}.")
             # Revoking the token of this browser session signs the browser out.
             return 200, {"revoked": token_id, "signed_out": token_id == (token_info(store, token) or {}).get("id")}
 
@@ -484,7 +555,7 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             if url.path.startswith("/auth/"):
                 self._login_page(url.path, dict(parse_qsl(url.query)))
                 return
-            if url.path in ("/", TOKENS_PATH) or PAGE_PATH.match(url.path):
+            if url.path in ("/", TOKENS_PATH, ADMIN_PATH) or PAGE_PATH.match(url.path):
                 self._workspace()
                 return
             if url.path.startswith("/api/show/"):
@@ -492,6 +563,9 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
                 return
             if url.path == "/api/tokens":
                 self._ui(self._session_tokens)
+                return
+            if url.path == "/api/admin/tokens":
+                self._ui(self._admin_tokens)
                 return
             self._answer(self._get)
 
@@ -510,9 +584,12 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             person = self._person()
             if path == API + "/whoami":
                 # The ID and kind of the calling token: `taskman auth login` revokes a machine login that it replaces.
-                return 200, {"person": person, "token": token_info(store, self._token())}
+                return 200, {"person": person, "admin": is_admin(person), "token": token_info(store, self._token())}
             if path == API + "/tokens":
                 return 200, {"tokens": own_tokens(store, person)}
+            if path == API + "/admin/tokens":
+                self._admin()
+                return 200, {"people": list_people(store)}
             parts = [unquote(part) for part in path[len(API) + 1:].split("/")]
             # Readers share the write lock so one answer never mixes two states.
             with store.lock():
@@ -551,6 +628,8 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
                 self._ui(self._ui_post)
             elif path in _TOKEN_POSTS:
                 self._ui(self._session_token_post)
+            elif path in _ADMIN_POSTS:
+                self._ui(self._admin_token_post)
             else:
                 self._answer(self._post)
 
@@ -570,6 +649,17 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
                 token_id = int(revoke.group(1))
                 if not revoke_token(store, token_id, self._person()):
                     raise _Refused(404, "missing", f"no active token of yours has the ID {token_id}")
+                return 200, {"revoked": token_id}
+            if path == API + "/admin/tokens":
+                self._admin()
+                data = self._body()
+                return 200, issue_token(store, data.get("person"), data.get("label"))
+            revoke = _ADMIN_REVOKE.match(path)
+            if revoke:
+                self._admin()
+                token_id = int(revoke.group(1))
+                if not revoke_token(store, token_id):
+                    raise _Refused(404, "missing", f"no active token has the ID {token_id}")
                 return 200, {"revoked": token_id}
             prefix = API + "/operations/"
             if not path.startswith(prefix):
@@ -604,8 +694,11 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
 
 
 def make_server(host: str, port: int, store: SqlStore, log: bool = True,
-                logins: Logins | None = None) -> ThreadingHTTPServer:
-    """A server for ``store``, with browser login when ``logins`` is given. The caller runs ``serve_forever``."""
-    server = ThreadingHTTPServer((host, port), make_handler(store, log, logins))
+                logins: Logins | None = None, admins: frozenset[str] | None = None) -> ThreadingHTTPServer:
+    """A server for ``store``, with browser login when ``logins`` is given. The caller runs ``serve_forever``.
+
+    ``admins`` names the administrators; without it, the server reads ``TASKMAN_ADMINS``.
+    """
+    server = ThreadingHTTPServer((host, port), make_handler(store, log, logins, admins))
     server.daemon_threads = True
     return server

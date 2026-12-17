@@ -337,6 +337,88 @@ def test_the_api_for_the_cli_is_unchanged(server, browser):
     assert status == 404 and json.loads(body)["error"]["kind"] == "missing"
 
 
+# ---- Admin page --------------------------------------------------------------
+
+
+@pytest.fixture
+def admin(sqlite_env, monkeypatch):
+    """A server whose administrator is Vlad, with Vlad signed in, and a token of Ada, who is no administrator."""
+    from taskman.storage.accounts import create_token
+
+    monkeypatch.setenv("TASKMAN_ADMINS", "vlad")
+    server = RunningServer(sqlite_env)
+    server.ada_id, server.ada = create_token(server.store, "Ada", "build-vm", days=90)
+    browser = Browser(server)
+    assert browser.sign_in(server.token)[0] == 302
+    yield server, browser
+    server.stop()
+
+
+def test_the_admin_page_marks_only_the_page_of_an_administrator(admin):
+    server, browser = admin
+    status, _, body = browser.get("/admin")
+    assert status == 200 and '<body data-session data-person="Vlad" data-admin>' in body
+    other = Browser(server)
+    other.sign_in(server.ada)
+    status, _, body = other.get("/admin")
+    assert status == 200 and '<body data-session data-person="Ada">' in body
+    assert "data-admin>" not in other.get("/")[2]
+    assert Browser(server).get("/admin")[1]["Location"] == "/auth/web?next=%2Fadmin"
+
+
+def test_the_admin_page_lists_people_issues_and_revokes(admin):
+    server, browser = admin
+    status, answer = browser.api("/api/admin/tokens")
+    assert status == 200
+    assert [entry["person"] for entry in answer["people"]] == ["Ada", "Vlad"]
+    assert answer["current"] == answer["people"][1]["tokens"][-1]["id"]
+    assert server.ada not in json.dumps(answer) and browser.cookie not in json.dumps(answer)
+    status, created = browser.api("/api/admin/tokens/create", {"person": "Ada", "label": "ci"})
+    assert status == 200 and (created["person"], created["label"]) == ("Ada", "ci")
+    assert created["token"] not in json.dumps(browser.api("/api/admin/tokens")[1])
+    assert browser.api("/api/admin/tokens/revoke", {"id": server.ada_id}) == (
+        200, {"revoked": server.ada_id, "signed_out": False})
+    assert browser.get("/api/v1/whoami", headers={"Authorization": f"Bearer {server.ada}"})[0] == 401
+    status, error = browser.api("/api/admin/tokens/revoke", {"id": server.ada_id})
+    assert (status, error["error"]) == (404, f"No active token has the ID {server.ada_id}.")
+    status, error = browser.api("/api/admin/tokens/create", {"person": ""})
+    assert (status, error["error"]) == (400, "a person name has 1 to 60 characters")
+    # Revoking the session of this browser signs it out.
+    current = browser.api("/api/admin/tokens")[1]["current"]
+    assert browser.api("/api/admin/tokens/revoke", {"id": current}) == (200, {"revoked": current, "signed_out": True})
+
+
+def test_the_admin_requests_of_a_person_who_is_no_administrator_get_403(admin):
+    server, _ = admin
+    other = Browser(server)
+    other.sign_in(server.ada)
+    unused = lambda: [row | {"last_used_at": None} for row in list_tokens(server.store)]  # noqa: E731
+    before = unused()
+    status, answer = other.api("/api/admin/tokens")
+    assert status == 403 and answer["error"] == "Only an administrator can manage the tokens of other people."
+    assert other.api("/api/admin/tokens/create", {"person": "Eve"})[0] == 403
+    assert other.api("/api/admin/tokens/revoke", {"id": server.token_id})[0] == 403
+    assert unused() == before
+    # Without a session.
+    assert Browser(server).api("/api/admin/tokens")[0] == 401
+    assert Browser(server).api("/api/admin/tokens/create", {"person": "Eve"})[0] == 401
+
+
+@pytest.mark.parametrize("headers, origin", [
+    ({"X-Taskman": ""}, "own"),
+    ({}, None),
+    ({}, "http://evil.example"),
+])
+def test_an_admin_change_from_another_site_is_refused_and_changes_nothing(admin, headers, origin):
+    server, browser = admin
+    before = list_tokens(server.store)
+    status, answer = browser.api("/api/admin/tokens/create", {"person": "Eve"}, headers=headers, origin=origin)
+    assert status == 403 and "Taskman page" in answer["error"]
+    status, answer = browser.api("/api/admin/tokens/revoke", {"id": server.ada_id}, headers=headers, origin=origin)
+    assert status == 403 and "Taskman page" in answer["error"]
+    assert list_tokens(server.store) == before
+
+
 # ---- sign-in with Google ----------------------------------------------------
 
 

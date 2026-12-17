@@ -141,6 +141,22 @@ class RemoteStore:
         """Revoke one of the person's own tokens. Another person's token is refused as missing."""
         self._request("POST", f"/api/v1/tokens/{token_id}/revoke", {})
 
+    def is_admin(self) -> bool:
+        """Whether the person of this store's token is an administrator of the server."""
+        return bool(self._request("GET", "/api/v1/whoami").get("admin"))
+
+    def all_tokens(self) -> list[dict[str, Any]]:
+        """Administrators only: each person with their tokens, without their values."""
+        return self._request("GET", "/api/v1/admin/tokens")["people"]
+
+    def issue_token(self, person: str, label: str = "") -> dict[str, Any]:
+        """Administrators only: a new 90-day personal access token of ``person``: its fields and, one time, its value."""
+        return self._request("POST", "/api/v1/admin/tokens", {"person": person, "label": label})
+
+    def revoke_any_token(self, token_id: int) -> None:
+        """Administrators only: revoke the token of any person."""
+        self._request("POST", f"/api/v1/admin/tokens/{token_id}/revoke", {})
+
     def exchange(self, code: str, verifier: str) -> dict[str, str]:
         """Trade a one-time login code for a token. Needs no token."""
         return self._request("POST", "/auth/exchange", {"code": code, "verifier": verifier})

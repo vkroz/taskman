@@ -164,6 +164,156 @@ def test_a_token_is_created_only_with_a_valid_token(server):
     assert [row["id"] for row in list_tokens(server.store)] == [server.token_id]
 
 
+# ---- administrators ---------------------------------------------------------
+
+
+@pytest.fixture
+def admin_server(sqlite_env, monkeypatch):
+    """A server whose administrators are Vlad and ops, written with other case and spaces. Ada is no administrator."""
+    from tests.conftest import RunningServer
+
+    monkeypatch.setenv("TASKMAN_ADMINS", "  VLAD , Ops@Example.com,")
+    running = RunningServer(sqlite_env)
+    running.ada_id, running.ada = create_token(running.store, "Ada", "build-vm", days=90)
+    yield running
+    running.stop()
+
+
+def _tokens_and_people(store):
+    """The tokens, without the time of their last use, and the persons."""
+    tokens = [row | {"last_used_at": None} for row in list_tokens(store)]
+    return tokens, store.conn.execute("SELECT name FROM persons ORDER BY name").fetchall()
+
+
+def test_an_administrator_lists_each_person_and_each_token_without_secrets(admin_server):
+    create_token(admin_server.store, "ops@example.com")  # then revoked: a person can have only revoked tokens
+    revoke_token(admin_server.store, list_tokens(admin_server.store, "ops@example.com")[0]["id"])
+    admin_server.store.conn.execute("INSERT INTO persons (name, created_at) VALUES ('Bo', '2026-12-01T00:00:00+00:00')")
+    status, answer = call(admin_server, "GET", "/api/v1/admin/tokens")
+    assert status == 200
+    people = {entry["person"]: entry["tokens"] for entry in answer["people"]}
+    assert set(people) == {"Ada", "Bo", "Vlad", "ops@example.com"}
+    assert people["Bo"] == []
+    assert [row["id"] for row in people["Vlad"]] == [admin_server.token_id]
+    assert [row["label"] for row in people["Ada"]] == ["build-vm"]
+    assert people["ops@example.com"][0]["revoked_at"]
+    assert set(people["Ada"][0]) == {"id", "label", "kind", "created_at", "expires_at", "last_used_at", "revoked_at"}
+    text = json.dumps(answer)
+    hashes = [row[0] for row in admin_server.store.conn.execute("SELECT token_hash FROM tokens").fetchall()]
+    for secret in [admin_server.token, admin_server.ada, *hashes]:
+        assert secret not in text
+
+
+def test_an_administrator_issues_a_90_day_token_that_works_at_once_and_is_shown_one_time(admin_server):
+    status, answer = call(admin_server, "POST", "/api/v1/admin/tokens", {"person": " Ada ", "label": "ci"})
+    assert status == 200
+    token = answer.pop("token")
+    assert (answer["person"], answer["label"], answer["kind"]) == ("Ada", "ci", "personal_access_token")
+    life = datetime.fromisoformat(answer["expires_at"]) - datetime.fromisoformat(answer["created_at"])
+    assert life == timedelta(days=90)
+    assert call(admin_server, "GET", "/api/v1/whoami", token=token)[1]["person"] == "Ada"
+    # Ada sees it on her own list, and no list shows its value again.
+    assert answer["id"] in [row["id"] for row in call(admin_server, "GET", "/api/v1/tokens", token=token)[1]["tokens"]]
+    assert token not in json.dumps(call(admin_server, "GET", "/api/v1/admin/tokens")[1])
+
+
+def test_an_administrator_issues_a_token_for_a_new_name_and_adds_the_person(admin_server):
+    status, answer = call(admin_server, "POST", "/api/v1/admin/tokens", {"person": "ben@example.com"})
+    assert status == 200 and answer["label"] == "" and answer["person"] == "ben@example.com"
+    assert call(admin_server, "GET", "/api/v1/whoami", token=answer["token"])[1]["person"] == "ben@example.com"
+    people = [entry["person"] for entry in call(admin_server, "GET", "/api/v1/admin/tokens")[1]["people"]]
+    assert "ben@example.com" in people
+
+
+@pytest.mark.parametrize("payload, message", [
+    ({}, "a person name has 1 to 60 characters"),
+    ({"person": "  "}, "a person name has 1 to 60 characters"),
+    ({"person": "x" * 61}, "a person name has 1 to 60 characters"),
+    ({"person": 7}, "a person name has 1 to 60 characters"),
+    ({"person": "Ada", "label": "x" * 61}, "a token label has 0 to 60 characters"),
+    ({"person": "Ada", "label": 7}, "a token label has 0 to 60 characters"),
+])
+def test_an_issued_token_needs_a_valid_person_and_label(admin_server, payload, message):
+    before = _tokens_and_people(admin_server.store)
+    status, answer = call(admin_server, "POST", "/api/v1/admin/tokens", payload)
+    assert (status, answer["error"]["message"]) == (400, message)
+    assert _tokens_and_people(admin_server.store) == before
+
+
+def test_an_administrator_revokes_any_token_and_it_is_refused_at_once(admin_server):
+    _, session = create_token(admin_server.store, "Ada", "browser", 30, "browser_session")
+    session_id = list_tokens(admin_server.store, "Ada")[-1]["id"]
+    for token_id, token in ((admin_server.ada_id, admin_server.ada), (session_id, session)):
+        assert call(admin_server, "GET", "/api/v1/whoami", token=token)[0] == 200
+        assert call(admin_server, "POST", f"/api/v1/admin/tokens/{token_id}/revoke", {}) == (200, {"revoked": token_id})
+        assert call(admin_server, "GET", "/api/v1/whoami", token=token)[0] == 401
+    revoked_at = list_tokens(admin_server.store, "Ada")[0]["revoked_at"]
+    for token_id in (admin_server.ada_id, 999999):
+        status, answer = call(admin_server, "POST", f"/api/v1/admin/tokens/{token_id}/revoke", {})
+        assert (status, answer["error"]["message"]) == (404, f"no active token has the ID {token_id}")
+    assert list_tokens(admin_server.store, "Ada")[0]["revoked_at"] == revoked_at
+
+
+def _admin_calls(server, token_id):
+    return [
+        call(server, "GET", "/api/v1/admin/tokens", token=server.caller),
+        call(server, "POST", "/api/v1/admin/tokens", {"person": "Eve"}, token=server.caller),
+        call(server, "POST", f"/api/v1/admin/tokens/{token_id}/revoke", {}, token=server.caller),
+    ]
+
+
+def test_a_person_who_is_no_administrator_gets_403_and_changes_nothing(admin_server):
+    admin_server.caller = admin_server.ada
+    before = _tokens_and_people(admin_server.store)
+    for status, answer in _admin_calls(admin_server, admin_server.token_id):
+        assert status == 403
+        assert answer["error"] == {"kind": "authorization",
+                                   "message": "Only an administrator can manage the tokens of other people."}
+    assert _tokens_and_people(admin_server.store) == before
+    assert call(admin_server, "GET", "/api/v1/whoami")[0] == 200
+
+
+@pytest.mark.parametrize("caller", [None, "tmn_wrong"])
+def test_an_administrator_function_without_a_valid_token_gets_401(admin_server, caller):
+    admin_server.caller = caller
+    before = _tokens_and_people(admin_server.store)
+    assert [status for status, _ in _admin_calls(admin_server, admin_server.ada_id)] == [401, 401, 401]
+    assert _tokens_and_people(admin_server.store) == before
+
+
+@pytest.mark.parametrize("value", [None, "", " , "])
+def test_without_administrators_each_administrator_function_gets_403(sqlite_env, monkeypatch, value):
+    from tests.conftest import RunningServer
+
+    if value is not None:
+        monkeypatch.setenv("TASKMAN_ADMINS", value)
+    running = RunningServer(sqlite_env)
+    try:
+        running.caller = running.token
+        other_id, _ = create_token(running.store, "Ada", days=90)
+        before = _tokens_and_people(running.store)
+        assert [status for status, _ in _admin_calls(running, other_id)] == [403, 403, 403]
+        assert _tokens_and_people(running.store) == before
+        assert call(running, "GET", "/api/v1/whoami")[1]["admin"] is False
+    finally:
+        running.stop()
+
+
+def test_whoami_tells_whether_the_person_is_an_administrator(admin_server):
+    assert call(admin_server, "GET", "/api/v1/whoami")[1]["admin"] is True
+    assert call(admin_server, "GET", "/api/v1/whoami", token=admin_server.ada)[1]["admin"] is False
+    # The list matches the name without case and spaces: "Ops@Example.com" names ops@example.com.
+    _, ops = create_token(admin_server.store, "ops@example.com")
+    assert call(admin_server, "GET", "/api/v1/whoami", token=ops)[1]["admin"] is True
+
+
+def test_the_administrator_list_ignores_case_and_spaces():
+    from taskman.login import admin_names
+
+    assert admin_names({"TASKMAN_ADMINS": " Ana@Example.com ,ben, ,"}) == {"ana@example.com", "ben"}
+    assert admin_names({}) == frozenset() and admin_names({"TASKMAN_ADMINS": " "}) == frozenset()
+
+
 # ---- reads ----------------------------------------------------------------
 
 
@@ -179,7 +329,7 @@ def test_reads_return_items_order_projects_document_and_activity(server):
 
 def test_whoami_names_the_person_and_the_kind_of_the_token(server):
     assert call(server, "GET", "/api/v1/whoami") == (
-        200, {"person": "Vlad", "token": {"id": server.token_id, "kind": "personal_access_token"}})
+        200, {"person": "Vlad", "admin": False, "token": {"id": server.token_id, "kind": "personal_access_token"}})
     machine_id, machine = create_token(server.store, "Vlad", "laptop", kind="machine_login")
     assert call(server, "GET", "/api/v1/whoami", token=machine)[1]["token"] == {"id": machine_id, "kind": "machine_login"}
     assert call(server, "GET", "/api/v1/whoami", token=None)[0] == 401

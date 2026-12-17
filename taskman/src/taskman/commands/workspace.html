@@ -3210,13 +3210,13 @@
         refresh({ force: true });
       }
       function setView(view) {
-        if (TOKENS_PAGE) return leaveTokens({ view });
+        if (ACCOUNT_PAGE) return leaveTokens({ view });
         if (view === S.view) return;
         S.view = view;
         filtersChanged();
       }
       function setProject(project) {
-        if (TOKENS_PAGE) return leaveTokens({ project });
+        if (ACCOUNT_PAGE) return leaveTokens({ project });
         if (project === S.project) return;
         S.project = project;
         filtersChanged();
@@ -5066,7 +5066,7 @@
       document.addEventListener("keydown", (event) => {
         if (event.defaultPrevented) return;
         if (document.querySelector("dialog[open]")) return; // dialogs handle their own keys
-        if (TOKENS_PAGE && event.key !== "Escape") return; // the shortcuts act on the list, which this page does not show
+        if (ACCOUNT_PAGE && event.key !== "Escape") return; // the shortcuts act on the list, which this page does not show
         const target = event.target;
         const typing = target.closest && target.closest("input,textarea,select,[contenteditable],.md-tabs,.md-preview");
         if (event.key === "Escape") {
@@ -5150,10 +5150,15 @@
       }
 
       // =====================================================================
-      // Account menu and Tokens page
+      // Account menu, Tokens page and Admin page
       // =====================================================================
       const TOKENS_PAGE = location.pathname === "/tokens";
+      const ADMIN_PAGE = location.pathname === "/admin";
+      // The pages of the account menu show no list.
+      const ACCOUNT_PAGE = TOKENS_PAGE || ADMIN_PAGE;
       const PERSON = document.body.dataset.person || "";
+      // The server marks the page of an administrator. It also refuses each Admin request of another person.
+      const ADMIN = document.body.hasAttribute("data-admin");
       const KIND_NAMES = { machine_login: "Machine login", personal_access_token: "Personal access token",
         browser_session: "Browser session" };
       /** The server marks the page of a browser session: the account menu shows the person, Tokens and Sign out. */
@@ -5169,8 +5174,9 @@
       function openAccountMenu(anchor) {
         menu(anchor, [
           ["Tokens", () => location.assign("/tokens"), { noFocus: true }],
+          ADMIN ? ["Admin", () => location.assign("/admin"), { noFocus: true }] : null,
           ["Sign out", signOut, { noFocus: true }],
-        ], "Account");
+        ].filter(Boolean), "Account");
         openPop.el.prepend(h("div", { class: "menu-head", text: `Signed in as ${PERSON}` }));
       }
       function signOut() {
@@ -5183,18 +5189,24 @@
         Object.assign(S, change);
         location.assign(buildURL());
       }
-      function bootTokens() {
+      /** The Tokens page or the Admin page, in place of the list. */
+      function bootAccountPage(title) {
         document.body.classList.add("tokens-mode");
         readURL();
         S.item = null;
         renderNav();
         for (const node of $$("#view-nav [aria-current], #project-nav [aria-current]")) node.setAttribute("aria-current", "false");
-        setText($("#view-title"), "Tokens");
-        document.title = "Tokens · Taskman";
+        setText($("#view-title"), title);
+        document.title = `${title} · Taskman`;
         $("#tokens-page").hidden = false;
         new ResizeObserver(syncHeadHeight).observe($("#head"));
+      }
+      function bootTokens() {
+        bootAccountPage("Tokens");
         loadTokens();
       }
+      // Phones have no sidebar: this link leads back to the list.
+      const backToList = () => h("a", { class: "btn ghost sm", href: "/", id: "back-to-list" }, "Back to work items");
       const tokenTime = (value, missing) => (value ? new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : missing);
       const tokenName = (row) => row.label || `Token ${row.id}`;
       async function loadTokens() {
@@ -5221,8 +5233,7 @@
           h("td", {}, row.revoked_at ? null : Button("Revoke", { size: "sm", attrs: { "aria-label": `Revoke ${tokenName(row)}` },
             onclick: () => confirmRevoke(row, row.id === current) }))));
         $("#tokens-page").replaceChildren(
-          // Phones have no sidebar: this link leads back to the list.
-          h("a", { class: "btn ghost sm", href: "/", id: "back-to-list" }, "Back to work items"),
+          backToList(),
           h("p", { text: "A token lets the taskman CLI or another program act as you. taskman auth login makes a machine login, " +
             "which does not expire. A personal access token expires 90 days after you make it. Revoke a token that you " +
             "no longer use, or that someone else may have." }),
@@ -5250,7 +5261,8 @@
       /** The value of a new token, one time: it lives only in this dialog, which is removed when it closes. */
       function showNewToken(created) {
         const dlg = Dialog({
-          title: `Copy the token ${created.label}`,
+          // A token that an administrator issues names its person, and its label is optional.
+          title: created.person ? `Copy the token for ${created.person}` : `Copy the token ${created.label}`,
           submit: "Done",
           cancellable: false,
           body: [
@@ -5264,7 +5276,7 @@
           onSubmit: async () => dlg.close(),
         });
       }
-      function confirmRevoke(row, current) {
+      function confirmRevoke(row, current, path = "/api/tokens/revoke", reload = loadTokens) {
         const dlg = Dialog({
           title: `Revoke ${tokenName(row)}?`,
           submit: "Revoke",
@@ -5274,14 +5286,80 @@
             : "The next request with this token is refused. You cannot undo it." })],
           initialFocus: (self) => self.submitButton,
           onSubmit: async () => {
-            const result = await api("/api/tokens/revoke", { id: row.id });
+            const result = await api(path, { id: row.id });
             dlg.close();
             if (result.signed_out) {
               signOut();
               return;
             }
             toast(`Revoked ${tokenName(row)}`);
-            loadTokens();
+            reload();
+          },
+        });
+      }
+      function bootAdmin() {
+        bootAccountPage("Admin");
+        if (!ADMIN) {
+          // The server refuses the Admin requests of this person: the page asks for no data.
+          $("#tokens-page").replaceChildren(backToList(), h("p", { id: "admin-only",
+            text: "The Admin page is for administrators. Ask an administrator of this Taskman server for access." }));
+          return;
+        }
+        loadAdmin();
+      }
+      async function loadAdmin() {
+        let answer;
+        try {
+          answer = await api("/api/admin/tokens");
+        } catch (error) {
+          showError(error.message);
+          return;
+        }
+        showError(null);
+        renderAdmin(answer);
+      }
+      function renderAdmin({ people, current }) {
+        const head = h("tr", {}, ["Person", "Name", "Kind", "Created", "Last used", "Expires", "Revoked", ""].map((text) =>
+          h("th", { scope: "col", text })));
+        const rows = people.flatMap(({ person, tokens }) => tokens.length
+          ? tokens.map((row) => h("tr", { "data-token-id": String(row.id) },
+            h("td", { text: person }),
+            h("td", {}, tokenName(row), row.id === current ? h("span", { class: "token-current", text: "This browser" }) : null),
+            h("td", { text: KIND_NAMES[row.kind] || row.kind }),
+            h("td", { text: tokenTime(row.created_at, "—") }),
+            h("td", { text: tokenTime(row.last_used_at, "never") }),
+            h("td", { text: tokenTime(row.expires_at, "never") }),
+            h("td", { text: tokenTime(row.revoked_at, "—") }),
+            h("td", {}, row.revoked_at ? null : Button("Revoke", { size: "sm",
+              attrs: { "aria-label": `Revoke ${tokenName(row)} of ${person}` },
+              onclick: () => confirmRevoke(row, row.id === current, "/api/admin/tokens/revoke", loadAdmin) }))))
+          : [h("tr", { "data-person": person }, h("td", { text: person }), h("td", { colspan: 7, text: "No tokens" }))]);
+        $("#tokens-page").replaceChildren(
+          backToList(),
+          h("p", { text: "As an administrator, you see each person and each of their tokens. Issue a personal access token " +
+            "for a person: it expires 90 days later, and the person also sees it on their Tokens page. Revoke a token " +
+            "that a person no longer uses, or that someone else may have." }),
+          Button("Issue token", { kind: "primary", icon: "plus", onclick: openIssueToken, attrs: { id: "issue-token" } }),
+          h("div", { class: "tokens-scroll" }, h("table", { "aria-label": "Tokens of all people" }, h("thead", {}, head), h("tbody", {}, rows))));
+      }
+      function openIssueToken() {
+        const person = h("input", { name: "person", maxlength: 60, autocomplete: "off", "aria-label": "Person" });
+        const label = h("input", { name: "label", maxlength: 60, autocomplete: "off", "aria-label": "Token name" });
+        const dlg = Dialog({
+          title: "Issue a personal access token",
+          submit: "Issue token",
+          body: [h("label", { class: "field" }, h("span", { text: "Person" }), person),
+            h("p", { class: "hint", text: "The name the person signs in with, for example their email address. A new name adds the person." }),
+            h("label", { class: "field" }, h("span", { text: "Name (optional)" }), label),
+            h("p", { class: "hint", text: "The token expires in 90 days." })],
+          onSubmit: async () => {
+            const name = person.value.trim();
+            if (!name || name.length > 60) throw new Error("Enter a person name of 1–60 characters");
+            const created = await api("/api/admin/tokens/create", { person: name, label: label.value.trim() });
+            dlg.resetDirty();
+            dlg.close();
+            showNewToken(created);
+            loadAdmin();
           },
         });
       }
@@ -5298,6 +5376,10 @@
         bootAccount();
         if (TOKENS_PAGE) {
           bootTokens();
+          return;
+        }
+        if (ADMIN_PAGE) {
+          bootAdmin();
           return;
         }
         buildToolbar();

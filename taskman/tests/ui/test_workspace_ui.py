@@ -2976,3 +2976,119 @@ def test_the_server_hosts_the_page_behind_a_token_sign_in(chromium, sqlite_env):
     finally:
         context.close()
         server.stop()
+
+
+# ---- 19. Admin page ----
+
+
+@pytest.fixture
+def admin_server(sqlite_env, monkeypatch):
+    """A server whose administrator is Vlad. Ada, who is no administrator, has a token."""
+    from taskman.storage.accounts import create_token
+    from tests.conftest import RunningServer
+
+    monkeypatch.setenv("TASKMAN_ADMINS", "vlad")
+    server = RunningServer(sqlite_env)
+    server.ada_id, server.ada = create_token(server.store, "Ada", "build-vm", days=90)
+    yield server
+    server.stop()
+
+
+def _admin_row(page, text):
+    return page.locator("#tokens-page tbody tr", has=page.locator("td", has_text=text))
+
+
+@pytest.mark.parametrize("viewport", ["desktop", "mobile"])
+def test_an_administrator_opens_the_admin_page_from_the_account_menu(chromium, admin_server, viewport):
+    context, page = _page(chromium, DESKTOP if viewport == "desktop" else MOBILE)
+    try:
+        _sign_in_with_token(page, admin_server, "/")
+        page.locator("#account" if viewport == "desktop" else "#account-m").click()
+        menu = page.get_by_role("menu", name="Account")
+        expect(menu.get_by_role("menuitem")).to_have_text(["Tokens", "Admin", "Sign out"])
+        menu.get_by_role("menuitem", name="Admin").click()
+        expect(page).to_have_url(f"{admin_server.url}/admin")
+        expect(page.locator("#view-title")).to_have_text("Admin")
+        expect(page.locator("#tokens-page thead th")).to_have_text(
+            ["Person", "Name", "Kind", "Created", "Last used", "Expires", "Revoked", ""])
+        expect(_admin_row(page, "build-vm").locator("td").nth(0)).to_have_text("Ada")
+        expect(_admin_row(page, "This browser").locator("td").nth(0)).to_have_text("Vlad")
+        content = page.content()
+        for secret in (admin_server.token, admin_server.ada):
+            assert secret not in content
+        assert not page.errors
+    finally:
+        context.close()
+
+
+def test_an_administrator_issues_a_token_and_sees_it_one_time(chromium, admin_server):
+    from datetime import datetime, timedelta
+
+    from taskman.storage.accounts import list_tokens
+
+    context, page = _page(chromium, DESKTOP)
+    try:
+        _sign_in_with_token(page, admin_server, "/admin")
+        _copied(page)
+        page.click("#issue-token")
+        dialog = page.locator("dialog[open]")
+        dialog.get_by_role("button", name="Issue token").click()
+        expect(dialog.locator(".dlg-error")).to_have_text("Enter a person name of 1–60 characters")
+        dialog.locator("input[name=person]").fill("ben@example.com")
+        dialog.locator("input[name=label]").fill("ci")
+        dialog.get_by_role("button", name="Issue token").click()
+        value = page.locator("#new-token-value")
+        expect(value).to_have_text(re.compile(r"^tmn_"))
+        token = value.inner_text()
+        expect(page.locator("dialog[open]")).to_contain_text("Copy the token for ben@example.com")
+        expect(page.locator("dialog[open]")).to_contain_text("Taskman does not show it again")
+        page.locator("#copy-token").click()
+        assert page.evaluate("window.copied") == [token]
+        assert _status(admin_server, token) == 200
+        row = list_tokens(admin_server.store, "ben@example.com")[-1]
+        assert (row["label"], row["kind"]) == ("ci", "personal_access_token")
+        assert datetime.fromisoformat(row["expires_at"]) - datetime.fromisoformat(row["created_at"]) == timedelta(days=90)
+        page.locator("dialog[open]").get_by_role("button", name="Done").click()
+        expect(page.locator("#new-token-value")).to_have_count(0)
+        expect(_admin_row(page, "ben@example.com")).to_be_visible()
+        page.reload()
+        expect(_admin_row(page, "ben@example.com")).to_be_visible()
+        assert token not in page.content()
+        assert not page.errors
+    finally:
+        context.close()
+
+
+def test_an_administrator_revokes_the_token_of_another_person(chromium, admin_server):
+    context, page = _page(chromium, DESKTOP)
+    try:
+        _sign_in_with_token(page, admin_server, "/admin")
+        _admin_row(page, "build-vm").get_by_role("button", name="Revoke build-vm of Ada").click()
+        page.locator("dialog[open]").get_by_role("button", name="Revoke").click()
+        expect(_admin_row(page, "build-vm").get_by_role("button")).to_have_count(0)
+        expect(_admin_row(page, "build-vm").locator("td").nth(6)).not_to_have_text("—")
+        assert _status(admin_server, admin_server.ada) == 401
+        assert _status(admin_server, admin_server.token) == 200
+        assert not page.errors
+    finally:
+        context.close()
+
+
+def test_a_person_who_is_no_administrator_sees_no_admin_link_and_no_data(chromium, admin_server):
+    context, page = _page(chromium, DESKTOP)
+    requests: list[str] = []
+    page.on("request", lambda request: requests.append(request.url))
+    try:
+        page.goto(f"{admin_server.url}/admin")
+        page.fill("input[name=token]", admin_server.ada)
+        page.get_by_role("button", name="Sign in").click()
+        expect(page).to_have_url(f"{admin_server.url}/admin")
+        expect(page.locator("#admin-only")).to_have_text(re.compile("The Admin page is for administrators"))
+        expect(page.locator("#tokens-page table")).to_have_count(0)
+        assert "Vlad" not in page.locator("#tokens-page").inner_text()
+        assert not [url for url in requests if "/api/admin/" in url]
+        page.click("#account")
+        expect(page.get_by_role("menu", name="Account").get_by_role("menuitem")).to_have_text(["Tokens", "Sign out"])
+        assert not page.errors
+    finally:
+        context.close()

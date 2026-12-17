@@ -470,3 +470,18 @@ def test_a_read_command_goes_to_the_server_of_the_current_context_with_its_token
     finally:
         second.stop()
         first.stop()
+
+
+def test_the_identity_answer_tells_whether_the_person_is_an_administrator(sqlite_env, monkeypatch):
+    from taskman.storage.accounts import create_token
+    from tests.conftest import RunningServer
+
+    monkeypatch.setenv("TASKMAN_ADMINS", "Vlad")
+    server = RunningServer(sqlite_env)
+    try:
+        _, other = create_token(server.store, "Ada", days=90)
+        assert RemoteStore(server.url, server.token).is_admin() is True
+        assert RemoteStore(server.url, other).is_admin() is False
+        assert RemoteStore(server.url, other).whoami() == "Ada"
+    finally:
+        server.stop()

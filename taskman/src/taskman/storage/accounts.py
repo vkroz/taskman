@@ -99,6 +99,23 @@ def list_tokens(store: SqlStore, person: str | None = None) -> list[dict[str, An
     return [dict(zip(fields, row)) for row in rows]
 
 
+def list_people(store: SqlStore) -> list[dict[str, Any]]:
+    """Each person, by name, with each of their tokens without its secret, oldest first. Also a person with no token."""
+    with store.lock():
+        rows = _q(
+            store,
+            "SELECT p.name, t.id, t.label, t.kind, t.created_at, t.expires_at, t.last_used_at, t.revoked_at "
+            "FROM persons p LEFT JOIN tokens t ON t.person_id = p.id ORDER BY p.name, t.id",
+        ).fetchall()
+    fields = ("id", "label", "kind", "created_at", "expires_at", "last_used_at", "revoked_at")
+    people: dict[str, list[dict[str, Any]]] = {}
+    for name, *token in rows:
+        tokens = people.setdefault(name, [])
+        if token[0] is not None:
+            tokens.append(dict(zip(fields, token)))
+    return [{"person": name, "tokens": tokens} for name, tokens in people.items()]
+
+
 def token_info(store: SqlStore, token: str) -> dict[str, Any] | None:
     """The ID and the kind of a token, or ``None`` for an unknown token."""
     with store.lock():
