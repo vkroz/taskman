@@ -2372,6 +2372,8 @@
         { key: "backlog", name: "Backlog", icon: "st-backlog", tone: "st-backlog" },
         { key: "done", name: "Done", icon: "st-done", tone: "st-done" },
       ];
+      // The view of an address without `view`, and of an unknown `view`.
+      const DEFAULT_VIEW = "active";
       const FLAT_VIEWS = new Set(["attention", "ready", "blocked", "done"]);
       const SORTS = [["manual", "Manual"], ["key", "Key"], ["title", "Title"], ["state", "State"], ["type", "Type"],
         ["assignee", "Assignee"], ["created", "Created"], ["updated", "Updated"]];
@@ -2409,7 +2411,7 @@
         ["handoffs", "Handoffs"], ["changes", "Changes"]];
 
       const S = {
-        view: "attention", project: "", q: "", sort: "manual", desc: false, epic: "",
+        view: DEFAULT_VIEW, project: "", q: "", sort: "manual", desc: false, epic: "",
         facets: { state: [], type: [], assignee: [], label: [], draft: [] },
         adv: [],
         item: null,
@@ -2499,7 +2501,7 @@
         const url = new URL(location.href);
         const p = url.searchParams;
         const pathKey = url.pathname.replace(/^\/(items\/)?/, "");
-        S.view = VIEWS.some((v) => v.key === p.get("view")) ? p.get("view") : "attention";
+        S.view = VIEWS.some((v) => v.key === p.get("view")) ? p.get("view") : DEFAULT_VIEW;
         S.project = p.get("project") || "";
         S.q = p.get("q") || "";
         S.sort = SORTS.some(([key]) => key === p.get("sort")) ? p.get("sort") : "manual";
@@ -2519,7 +2521,7 @@
       function buildURL() {
         const p = new URLSearchParams();
         if (S.project) p.set("project", S.project);
-        if (S.view !== "attention") p.set("view", S.view);
+        if (S.view !== DEFAULT_VIEW) p.set("view", S.view);
         if (S.q) p.set("q", S.q);
         for (const facet of FACETS) if (S.facets[facet.key].length) p.set(facet.key, S.facets[facet.key].join(","));
         if (S.adv.length) p.set("adv", JSON.stringify(S.adv));

@@ -14,7 +14,7 @@ The workspace is one HTML file with no build step and no external files. It work
 
 ## Views
 
-The views are Attention (the default), Active, Ready, Blocked, Drafts, Backlog and Done. Attention, Ready, Blocked and Done are flat lists with a parent breadcrumb on each row. Attention rows show the reason. Blocked groups items by their first blocker. Done shows the newest first, grouped as Today, This week and Earlier. In Done, the default sort is named "Newest first". Active, Backlog and Drafts are trees with dimmed context ancestors. When more than one project is visible, a header separates the projects.
+The views are Attention, Active (the default), Ready, Blocked, Drafts, Backlog and Done. An address without a view, or with an unknown view, shows Active, for the project of the address or for all projects. Attention, Ready, Blocked and Done are flat lists with a parent breadcrumb on each row. Attention rows show the reason. Blocked groups items by their first blocker. Done shows the newest first, grouped as Today, This week and Earlier. In Done, the default sort is named "Newest first". Active, Backlog and Drafts are trees with dimmed context ancestors. When more than one project is visible, a header separates the projects.
 
 ## Filters, search and sort
 
