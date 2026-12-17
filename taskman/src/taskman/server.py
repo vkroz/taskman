@@ -181,10 +181,9 @@ def authority(scheme: str, netloc: str) -> str:
     return (parts.hostname or "").lower() + (f":{port}" if port and port != default else "")
 
 
-def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None,
-                 admins: frozenset[str] | None = None) -> type[BaseHTTPRequestHandler]:
-    # The administrators, in lower case. Without ``admins``, the server reads TASKMAN_ADMINS once, at start.
-    admins = admin_names() if admins is None else frozenset(name.strip().lower() for name in admins)
+def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None) -> type[BaseHTTPRequestHandler]:
+    # The administrators of TASKMAN_ADMINS, in lower case. The server reads them once, at start.
+    admins = admin_names()
 
     def is_admin(person: str) -> bool:
         return person.strip().lower() in admins
@@ -694,11 +693,8 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
 
 
 def make_server(host: str, port: int, store: SqlStore, log: bool = True,
-                logins: Logins | None = None, admins: frozenset[str] | None = None) -> ThreadingHTTPServer:
-    """A server for ``store``, with browser login when ``logins`` is given. The caller runs ``serve_forever``.
-
-    ``admins`` names the administrators; without it, the server reads ``TASKMAN_ADMINS``.
-    """
-    server = ThreadingHTTPServer((host, port), make_handler(store, log, logins, admins))
+                logins: Logins | None = None) -> ThreadingHTTPServer:
+    """A server for ``store``, with browser login when ``logins`` is given. The caller runs ``serve_forever``."""
+    server = ThreadingHTTPServer((host, port), make_handler(store, log, logins))
     server.daemon_threads = True
     return server
