@@ -22,6 +22,13 @@ def test_help_documents_sql_storage_and_keys() -> None:
     assert "TM-42" in text and "--project KEY" in text
 
 
+def test_help_leaves_the_schema_upgrade_to_an_administrator() -> None:
+    text = " ".join(_help().split())
+    assert "An administrator runs `taskmanctl db upgrade`" in text
+    assert "An agent that gets a schema error stops and reports it to the person." in text
+    assert "agents use `taskman` only and never run `taskmanctl`" in text
+
+
 def test_help_documents_invariants() -> None:
     text = _help()
     assert "task = leaf" in text

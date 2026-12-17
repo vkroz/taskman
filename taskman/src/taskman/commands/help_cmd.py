@@ -22,16 +22,18 @@ STORAGE
 ================================================================================
 
   Taskman keeps work items in a SQL database: SQLite (the default) or
-  Postgres. Run `taskmanctl db upgrade` once to create the schema, and again
-  after you upgrade Taskman. It does nothing when the schema is current.
+  Postgres. An administrator runs `taskmanctl db upgrade` to create the
+  schema, and again when a Taskman release changes it. It does nothing when
+  the schema is current. An agent that gets a schema error stops and reports
+  it to the person.
 
   With TASKMAN_SERVER_URL set, or after `taskman auth login`, commands work
   through a Taskman server and open no database. `taskman auth status`
   shows which one applies.
 
   `taskmanctl` sets up and controls the local Taskman server in Docker:
-  init, start, stop, restart, status, logs and db upgrade. Agents do not
-  need it.
+  init, start, stop, restart, status, logs and db upgrade. Administrators
+  run it; agents use `taskman` only and never run `taskmanctl`.
 
   Taskman does not read `tasks/` Markdown files. Such files are historical
   text from earlier versions.
