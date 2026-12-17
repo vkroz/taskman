@@ -101,6 +101,13 @@ def test_help_lists_the_query_and_edit_commands() -> None:
         assert f"\n  {name} " in lifecycle or f"\n  {name}\n" in lifecycle, name
 
 
+def test_help_documents_the_project_commands() -> None:
+    text = " ".join(_help().split())
+    assert "`taskman project create KEY --name NAME` creates a project without items." in text
+    assert "`taskman project list` prints each project as `KEY · NAME`" in text
+    assert 'the "+" at the Projects heading of the sidebar adds a project' in text
+
+
 def test_help_describes_the_bugfix_type() -> None:
     text = _help()
     assert "epic | feat | task | bugfix" in text

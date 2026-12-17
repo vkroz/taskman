@@ -20,6 +20,7 @@ Work is centered on items, not on repositories (decision M5). A command that nam
 
 - A new top-level item needs `--project KEY`. A new child gets the project of its parent.
 - Taskman creates a project the first time `new --project` names an unknown key.
+- A project can exist without items. `taskman project create KEY --name NAME` and the "+" at the Projects heading of the UI sidebar create a project with a name and no items. An existing key is refused.
 - `list`, `ready`, `search`, `browse` and the UI show the items of all projects. `--project KEY` limits them to one project. The UI has a project filter.
 
 ### Work item
@@ -120,6 +121,7 @@ Key numbers come from the project's next number in the same transaction. Two wri
 | `record` | `comment` adds a comment with the same options (`--kind`, `--actor`, `--result`, and `--body` or `--body-file`). `record` remains an alias for older plugin installs; the plugin skills use `comment`. |
 | none | `assign KEY NAME`, `unassign KEY`, `label KEY --add L --remove L`, `repo KEY [ADDRESS...]`, `pr KEY --add URL --remove URL`, `activity KEY`. `list`, `browse` and the UI filter by assignee and label. |
 | `validate` | Checks dependency links for unknown keys and cycles. |
+| none | `taskman project create KEY [--name NAME]` creates a project without items. `taskman project list [--json]` lists the projects in the order of the UI sidebar. |
 | `consolidate`, `history` | Removed (D8, feature 261109005). |
 | `migrate`, `worktree-status` | Removed with the file backend (feature 261109005). |
 

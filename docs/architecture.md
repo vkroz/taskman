@@ -9,7 +9,7 @@ Taskman is one Python program. It runs as a command-line tool (CLI) and as a ser
 | CLI | `taskman`: the work-item commands of agents and people. Reads arguments, opens one store for each command, and reports results and exit codes. |
 | Server control | `taskmanctl`: sets up the local Docker stack (`init`), starts, stops, restarts and shows it (`start`, `stop`, `restart`, `status`, `logs`), upgrades a database schema (`db upgrade`), and creates, lists and revokes the tokens of every person in the database (`token`). `start` applies no schema version. |
 | Lifecycle | Checks every work-item rule: drafts, close gates, immutability, revisions, projects and dependencies. A backend does not check rules. |
-| Store interface | The operations of the storage: read, create, save, change status or type, delete, reorder, and read activity. |
+| Store interface | The operations of the storage: read, create, create a project, save, change status or type, delete, reorder, and read activity. |
 | SQL backend | Keeps items in SQLite or Postgres, with the model in [the data model](data-model.md). It changes item data from the lifecycle into rows: a changed field becomes a column update and an activity entry, a new journal entry becomes a comment, and dependencies become links. |
 | Remote store | The store of a CLI that uses a server. It sends reads and whole operations to the server over HTTP. It does not know which database the server uses. |
 | Server | `taskmanctl serve`, the default command of the server image. It alone opens the database. It checks the token of each call, runs each operation through the lifecycle in one transaction, and answers in JSON. |

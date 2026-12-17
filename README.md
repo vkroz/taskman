@@ -57,6 +57,13 @@ The server that `taskman auth status` names keeps the work items.
 
 Items belong to projects and have keys such as `TM-42`. A new top-level item names its project with `--project`; Taskman creates the project on first use. A child uses the project of its parent.
 
+To add a project before its first item, and to give it a name, use `taskman project create`, or the "+" at the Projects heading of the UI sidebar. `taskman project list` lists the projects, also those without items, in the order of the sidebar.
+
+```sh
+taskman project create OPS --name "Ops tools"
+taskman project list
+```
+
 ```sh
 taskman new --type epic --title "Add conversation history" --project TM --body-file requirements.md --json
 taskman new --type feat --title "Persist conversations" --parent EPIC_ID --body-file story.md --json
