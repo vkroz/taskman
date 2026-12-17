@@ -1,8 +1,9 @@
 # Taskman
 
-Taskman keeps requirements, plans, dependencies, decisions and verification as shared work items in a SQL database. Codex and Claude Code use the same CLI and records, so one agent can implement a task and another can review it without a conversation handoff.
+Taskman tracks tasks for AI agents and clarifies specs so work is unambiguous and executable.
+It keeps requirements, plans, dependencies, decisions and verification as shared work items. Coding agents use the same CLI and records, so one agent can implement a task and another can review it without a conversation handoff.
 
-The browser UI creates tasks and displays their hierarchy, status and evidence. Agents plan and execute through the CLI. Completion means the agreed acceptance criteria work locally; deployment is outside this workflow.
+Taskman provides a browser UI and CLI. Both allow creating tasks and viewing their hierarchy, status and evidence. Agents plan and execute through the CLI or MCP.
 
 ## Install and start
 
