@@ -52,6 +52,7 @@ expect = sync_api.expect
 pytestmark = pytest.mark.ui
 
 DESKTOP = {"viewport": {"width": 1440, "height": 900}}
+NARROW = {"viewport": {"width": 800, "height": 900}}  # the properties show above the description
 MOBILE = {"viewport": {"width": 390, "height": 844}, "has_touch": True}
 KEY = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 
@@ -192,6 +193,15 @@ def desktop(chromium):
 
 
 @pytest.fixture
+def narrow(chromium):
+    context, page = _page(chromium, NARROW)
+    yield page
+    errors = page.errors
+    context.close()
+    assert not errors
+
+
+@pytest.fixture
 def mobile(chromium):
     context, page = _page(chromium, MOBILE)
     yield page
@@ -206,7 +216,8 @@ def mobile(chromium):
 def visit(page, server, path="/"):
     server.sign_in(page)
     page.goto(server.base + path)
-    page.wait_for_selector("#rows .row, #empty:not([hidden])")
+    # Attached, not visible: an open item hides the list.
+    page.wait_for_selector("#rows .row, #empty:not([hidden])", state="attached")
 
 
 def row_ids(page, context=True):
@@ -288,9 +299,9 @@ def test_density_and_chrome(rw, desktop):
     row(desktop, "RES-5").hover()
     assert desktop.eval_on_selector('.row[data-id="RES-5"] .handle', "h => getComputedStyle(h).visibility") == "visible"
 
-    desktop.set_viewport_size({"width": 1180, "height": 800})
-    visit(desktop, rw, "/?view=backlog&item=TM-8")
-    expect(detail_key(desktop)).to_have_text("TM-8")
+    # A narrow list (536px, as beside the old 420px panel at 1180px) keeps its row height.
+    desktop.set_viewport_size({"width": 760, "height": 800})
+    visit(desktop, rw, "/?view=backlog")
     heights = desktop.eval_on_selector_all("#rows .row", "rows => rows.map(r => r.offsetHeight)")
     assert max(heights) <= 37
     # Only owner avatars stay at this width; the header keeps a labelled icon.
@@ -581,6 +592,192 @@ def test_detail_panel(ro, desktop):
     assert desktop.locator("#preview [contenteditable], #preview input, #preview select, #preview textarea").count() == 0
 
 
+# ---- 6a. centered item view (TM-3) ----
+
+
+def box(page, selector):
+    return page.eval_on_selector(selector, "e => e.getBoundingClientRect().toJSON()")
+
+
+@pytest.mark.parametrize("width", [1440, 800])
+def test_an_item_opens_centered_in_place_of_the_list(ro, chromium, width):
+    context, page = _page(chromium, {"viewport": {"width": width, "height": 900}})
+    try:
+        # A direct link shows the item in the centered view.
+        visit(page, ro, "/?view=active&item=TM-6")
+        expect(detail_key(page)).to_have_text("TM-6")
+        expect(page.locator("#detail-title")).to_be_visible()
+        expect(page.locator("#list")).to_be_hidden()
+        expect(page.locator(".sidebar")).to_be_visible()
+        main, lead, content = box(page, "#main"), box(page, "#preview .d-lead"), box(page, "#preview .d-rest")
+        assert content["width"] <= 800 and lead["width"] == content["width"]
+        assert abs(content["x"] + content["width"] / 2 - (main["x"] + main["width"] / 2)) <= 1
+        # The properties: beside the content column on wide screens, above the description on narrow ones.
+        side = box(page, '#preview [role=group][aria-label="Properties"]')
+        description = box(page, '#preview section[aria-label="Description"]')
+        expect(page.locator("#preview .d-side #status-field")).to_be_visible()
+        if width >= 1150:
+            assert side["x"] >= content["x"] + content["width"] and side["y"] < description["y"]
+        else:
+            assert side["y"] + side["height"] <= description["y"]
+        # Previous and next move between items and stay in the centered view.
+        ids = row_ids(page)
+        after = ids[ids.index("TM-6") + 1]
+        page.locator("#preview .d-head").get_by_title("Next item (j)").click()
+        expect(detail_key(page)).to_have_text(after)
+        assert f"item={after}" in page.url
+        page.keyboard.press("k")
+        expect(detail_key(page)).to_have_text("TM-6")
+        page.locator("#preview .d-head").get_by_title("Previous item (k)").click()
+        expect(detail_key(page)).to_have_text(ids[ids.index("TM-6") - 1])
+        page.keyboard.press("j")
+        expect(detail_key(page)).to_have_text("TM-6")
+        expect(page.locator("#detail-title")).to_be_visible()
+        expect(page.locator("#list")).to_be_hidden()
+        assert box(page, "#preview .d-rest")["width"] == content["width"]
+        assert not page.errors
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("width", [1440, 800])
+def test_esc_and_back_return_to_the_same_list_scroll_and_row(ro, chromium, width):
+    context, page = _page(chromium, {"viewport": {"width": width, "height": 400}})
+    try:
+        visit(page, ro, "/?view=backlog&type=task")
+        ids = row_ids(page)
+        # Esc: the item opened from the keyboard closes to its focused row at the same scroll position.
+        row(page, ids[-2]).focus()
+        scroll = page.evaluate("scrollY")
+        assert scroll > 0
+        page.keyboard.press("Enter")
+        expect(detail_key(page)).to_have_text(ids[-2])
+        expect(page.locator("#list")).to_be_hidden()
+        page.keyboard.press("Escape")
+        expect(page.locator("#preview")).to_be_hidden()
+        assert page.evaluate("scrollY") == scroll
+        assert page.evaluate("document.activeElement.dataset.id") == ids[-2]
+        assert page.url.endswith("/?view=backlog&type=task")
+        expect(page.locator("#applied .fchip")).to_have_count(1)
+        # Back: the same for an item opened by a click.
+        page.evaluate("scrollTo(0, document.documentElement.scrollHeight)")
+        scroll = page.evaluate("scrollY")
+        row(page, ids[-1]).click()
+        expect(detail_key(page)).to_have_text(ids[-1])
+        page.go_back()
+        expect(page.locator("#preview")).to_be_hidden()
+        assert page.evaluate("scrollY") == scroll
+        assert page.evaluate("document.activeElement.dataset.id") == ids[-1]
+        assert page.url.endswith("/?view=backlog&type=task")
+        assert row_ids(page) == ids
+        # j in the item view moves the focus down the hidden list; Esc shows the focused row in the viewport.
+        page.evaluate("scrollTo(0, 0)")
+        row(page, ids[0]).focus()
+        page.keyboard.press("Enter")
+        expect(detail_key(page)).to_have_text(ids[0])
+        for _ in range(len(ids) - 1):
+            page.keyboard.press("j")
+        expect(detail_key(page)).to_have_text(ids[-1])
+        page.keyboard.press("Escape")
+        expect(page.locator("#preview")).to_be_hidden()
+        assert page.evaluate("document.activeElement.dataset.id") == ids[-1]
+        assert page.evaluate("""() => { const r = document.activeElement.getBoundingClientRect();
+            return r.top >= 0 && r.bottom <= innerHeight; }""")
+        assert not page.errors
+    finally:
+        context.close()
+
+
+def test_a_view_project_search_or_scope_change_closes_the_item_view(ro, desktop):
+    def list_shows():
+        expect(desktop.locator("#preview")).to_be_hidden()
+        expect(desktop.locator("#list")).to_be_visible()
+        assert "item=" not in desktop.url
+
+    # A sidebar view.
+    visit(desktop, ro, "/?view=active&item=TM-6")
+    expect(detail_key(desktop)).to_have_text("TM-6")
+    desktop.click("[data-view=backlog]")
+    list_shows()
+    expect(desktop.locator("#view-title")).to_have_text("Backlog")
+    # The project in the breadcrumb.
+    visit(desktop, ro, "/?view=active&item=TM-6")
+    desktop.locator("#preview .crumbs").get_by_role("button", name="TM", exact=True).click()
+    list_shows()
+    assert "project=TM" in desktop.url
+    # Show only its sub-items.
+    visit(desktop, ro, "/?view=active&item=TM-6")
+    open_menu_item(desktop, "Show only its sub-items")
+    list_shows()
+    assert "epic=TM-6" in desktop.url
+    # A search: the search field keeps its focus.
+    visit(desktop, ro, "/?view=active&item=TM-6")
+    expect(detail_key(desktop)).to_have_text("TM-6")
+    desktop.click("#search")
+    desktop.keyboard.type("zzzz")
+    list_shows()
+    assert "q=zzzz" in desktop.url
+    expect(desktop.locator("#search")).to_be_focused()
+    # A key typed in the search and Enter open that item, and the delayed search does not close it.
+    desktop.fill("#search", "")
+    desktop.keyboard.type("RES-5")
+    desktop.keyboard.press("Enter")
+    expect(detail_key(desktop)).to_have_text("RES-5")
+    desktop.wait_for_timeout(500)
+    expect(desktop.locator("#preview")).to_be_visible()
+    assert "item=RES-5" in desktop.url
+    # Unsaved text in the item asks before the list shows.
+    desktop.route("**/api/edit", lambda route: route.fulfill(
+        status=400, content_type="application/json", body=json.dumps({"error": "The database is not reachable"})))
+    title = desktop.locator("#title-field")
+    title.click()
+    title.fill("Typed while offline")
+    title.blur()
+    expect(title).to_have_attribute("data-unsaved", "")
+    desktop.click("[data-view=done]")
+    dialog = desktop.locator("dialog[open]")
+    expect(dialog).to_contain_text("Title of RES-5 was not saved. Showing the list discards your text.")
+    dialog.get_by_role("button", name="Cancel").click()
+    # Cancel keeps the text and the item, and undoes the view change.
+    expect(title).to_have_text("Typed while offline")
+    expect(desktop.locator("#view-title")).to_have_text("Active")
+    assert "view=active" in desktop.url and "item=RES-5" in desktop.url
+    desktop.click("[data-view=backlog]")
+    dialog.get_by_role("button", name="Discard and show the list").click()
+    list_shows()
+    expect(desktop.locator("#view-title")).to_have_text("Backlog")
+    assert "view=backlog" in desktop.url
+
+
+ITEM_WIDTHS = [1440, 800, 375]
+
+
+@pytest.mark.parametrize("width", ITEM_WIDTHS)
+def test_wide_content_stays_inside_the_content_column(rw, chromium, width):
+    table = "| " + " | ".join(f"Column {n}" for n in range(30)) + " |\n|" + "---|" * 30 + "\n| " + " | ".join("x" * 8 for _ in range(30)) + " |"
+    body = f"# Wide\n\n{table}\n\n```\n{'run --option ' * 10}\n```\n"
+    key = rw.api("/api/items", {"title": "W" * 150, "type": "task", "project": "TM", "body": body})["id"]
+    options = {**MOBILE, "viewport": {"width": width, "height": 844}} if width < 720 else {"viewport": {"width": width, "height": 900}}
+    context, page = _page(chromium, options)
+    try:
+        visit(page, rw, f"/?view=drafts&item={key}")
+        expect(page.locator("#preview .desc table")).to_be_visible()
+        expect(page.locator("#preview .desc pre")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth") == width
+        # The topbar keeps New inside its padding; wider fonts on Linux pushed it off the page at 800px.
+        if width >= 720:
+            new = box(page, "#new")
+            assert new["x"] + new["width"] <= width - 16
+        if width >= 1150:
+            side = box(page, "#preview .d-side")
+            rights = page.eval_on_selector_all("#preview .d-rest > *, #preview .d-lead > *",
+                                               "nodes => nodes.map(n => n.getBoundingClientRect().right)")
+            assert rights and max(rights) <= side["x"]
+        assert not page.errors
+    finally:
+        context.close()
+
+
 # ---- 7. poll safety (P0-1) ----
 
 
@@ -596,7 +793,7 @@ def test_polling_keeps_focus_selection_and_nodes(ro, desktop):
         for (const el of document.querySelectorAll('[role=status],[role=alert]'))
             observer.observe(el, {subtree: true, childList: true, characterData: true, attributes: true});
     }""")
-    desktop.focus('.row[data-id="TM-7"]')
+    desktop.focus("#more-actions")
     selected = desktop.evaluate("""() => { const range = document.createRange();
         range.selectNodeContents(document.querySelector('#preview .description'));
         getSelection().removeAllRanges(); getSelection().addRange(range); return getSelection().toString().length; }""")
@@ -604,7 +801,7 @@ def test_polling_keeps_focus_selection_and_nodes(ro, desktop):
     start = len(seen)
     polls(desktop, 6)
     assert len([url for url in seen[start:] if url.endswith("/api/query")]) >= 5
-    assert desktop.evaluate("document.activeElement.closest('.row')?.dataset.id") == "TM-7"
+    assert desktop.evaluate("document.activeElement.id") == "more-actions"
     assert desktop.evaluate("getSelection().toString().length") == selected
     assert desktop.evaluate("window.__row.isConnected")
     assert desktop.evaluate("window.__mutations") == 0
@@ -763,39 +960,41 @@ def test_description_edits_in_place(rw, desktop):
     assert rw.api("/api/show/RES-5")["body"] == "## Expected\nAn inline error under the role ARN field.\n"
 
 
-def test_status_assignee_and_labels_save_in_place(rw, desktop):
-    visit(desktop, rw, "/?view=drafts&item=TM-13")
-    expect(detail_key(desktop)).to_have_text("TM-13")
-    options = desktop.eval_on_selector_all("#status-field option", "os => os.map(o => [o.value, o.disabled, o.textContent])")
+@pytest.mark.parametrize("viewport", ["desktop", "narrow"])
+def test_status_assignee_and_labels_save_in_place(rw, request, viewport):
+    page = request.getfixturevalue(viewport)
+    visit(page, rw, "/?view=drafts&item=TM-13")
+    expect(detail_key(page)).to_have_text("TM-13")
+    options = page.eval_on_selector_all("#status-field option", "os => os.map(o => [o.value, o.disabled, o.textContent])")
     assert options == [["backlog", False, "Backlog"], ["active", True, "Active (finalize first)"],
                        ["done", True, "Done (3 checks open)"]]
 
-    visit(desktop, rw, "/?item=RES-5")
-    expect(detail_key(desktop)).to_have_text("RES-5")
-    status = desktop.locator("#status-field")
+    visit(page, rw, "/?item=RES-5")
+    expect(detail_key(page)).to_have_text("RES-5")
+    status = page.locator("#status-field")
     status.focus()
     status.select_option("active")
-    desktop.keyboard.press("Tab")
+    page.keyboard.press("Tab")
     eventually(lambda: rw.api("/api/show/RES-5")["frontmatter"]["status"] == "active")
 
-    assignee = desktop.locator("#assignee-field")
+    assignee = page.locator("#assignee-field")
     assignee.fill("Codex")
     assignee.press("Enter")
     eventually(lambda: rw.api("/api/show/RES-5")["frontmatter"]["assignee"] == "Codex")
-    expect(desktop.locator("#detail-title")).to_be_focused()
+    expect(page.locator("#detail-title")).to_be_focused()
     assignee.fill("Nobody")
     assignee.press("Escape")
     expect(assignee).to_have_value("Codex")
 
-    entry = desktop.locator("#label-field")
+    entry = page.locator("#label-field")
     entry.fill("Backend")
     entry.press("Enter")
-    expect(desktop.locator("#preview .tokens .chip")).to_have_text(["backend", "bug", "ui"])
-    desktop.get_by_role("button", name="Remove label bug").click()
+    expect(page.locator("#preview .tokens .chip")).to_have_text(["backend", "bug", "ui"])
+    page.get_by_role("button", name="Remove label bug").click()
     expect(entry).to_be_focused()
     entry.blur()
     eventually(lambda: rw.api("/api/show/RES-5")["frontmatter"]["labels"] == ["backend", "ui"])
-    expect(desktop.locator("#preview .state")).to_contain_text("Active")
+    expect(page.locator("#preview .state")).to_contain_text("Active")
 
 
 def test_repositories_save_in_place_and_a_child_shows_the_inherited_ones(rw, desktop, tmp_path):
@@ -897,7 +1096,7 @@ def _copied(page) -> list[str]:
     return page
 
 
-@pytest.mark.parametrize("viewport", ["desktop", "mobile"])
+@pytest.mark.parametrize("viewport", ["desktop", "narrow", "mobile"])
 def test_a_draft_shows_its_readiness_checks_and_finalizes_when_they_pass(chromium, rw, request, tmp_path, viewport):
     page = request.getfixturevalue(viewport)
     visit(page, rw, "/?view=drafts&item=TM-13")
@@ -1223,7 +1422,9 @@ def test_opening_another_item_asks_before_it_drops_a_failed_save(rw, desktop):
     title.fill("Typed while offline")
     title.blur()
     expect(title).to_have_attribute("data-unsaved", "")
-    row(desktop, other).locator(".title").click()
+    # The list is hidden while an item is open: open the other item by its key in search.
+    desktop.fill("#search", other)
+    desktop.press("#search", "Enter")
     dialog = desktop.locator("dialog[open]")
     expect(dialog).to_contain_text(f"Title of RES-5 was not saved. Opening {other} discards your text.")
     dialog.get_by_role("button", name="Cancel").click()
@@ -1236,7 +1437,7 @@ def test_opening_another_item_asks_before_it_drops_a_failed_save(rw, desktop):
     dialog.get_by_role("button", name="Cancel").click()
     expect(detail_key(desktop)).to_have_text("RES-5")
 
-    row(desktop, other).locator(".title").click()
+    desktop.press("#search", "Enter")
     dialog.get_by_role("button", name=f"Discard and open {other}").click()
     expect(dialog).to_have_count(0)
     expect(detail_key(desktop)).to_have_text(other)
@@ -1245,7 +1446,9 @@ def test_opening_another_item_asks_before_it_drops_a_failed_save(rw, desktop):
     assert rw.api("/api/show/RES-5")["frontmatter"]["title"] != "Typed while offline"
 
 
-def test_closing_from_the_status_field_makes_the_item_read_only(rw, desktop, tmp_path):
+@pytest.mark.parametrize("viewport", ["desktop", "narrow"])
+def test_closing_from_the_status_field_makes_the_item_read_only(rw, request, viewport, tmp_path):
+    page = request.getfixturevalue(viewport)
     key = rw.api("/api/items", {"title": "Close me", "type": "task", "project": "TM", "body": "Spec."})["id"]
     agent = agent_store(tmp_path)
     try:
@@ -1255,18 +1458,18 @@ def test_closing_from_the_status_field_makes_the_item_read_only(rw, desktop, tmp
         agent.close()
     rw.api("/api/comment", {"id": key, "kind": "summary", "text": "Done."})
     rw.api("/api/comment", {"id": key, "kind": "verification", "text": "Checked.", "result": "pass"})
-    visit(desktop, rw, f"/?item={key}")
-    expect(detail_key(desktop)).to_have_text(key)
-    status = desktop.locator("#status-field")
+    visit(page, rw, f"/?item={key}")
+    expect(detail_key(page)).to_have_text(key)
+    status = page.locator("#status-field")
     expect(status.locator("option[value=done]")).to_be_enabled()
     status.focus()
     status.select_option("done")
-    desktop.click("#preview .meta")
-    expect(desktop.locator("#preview .locked")).to_have_text("Closed with evidence")
+    page.click("#preview .meta")
+    expect(page.locator("#preview .locked")).to_have_text("Closed with evidence")
     assert rw.api(f"/api/show/{key}")["frontmatter"]["status"] == "done"
-    assert desktop.locator("#preview [contenteditable], #preview input, #preview select, #preview textarea").count() == 0
-    desktop.click("#preview .description")
-    assert desktop.locator("#preview textarea").count() == 0
+    assert page.locator("#preview [contenteditable], #preview input, #preview select, #preview textarea").count() == 0
+    page.click("#preview .description")
+    assert page.locator("#preview textarea").count() == 0
 
 
 # ---- 9. filters and sort (P0-9) ----
@@ -1380,8 +1583,26 @@ def test_create_and_comment(rw, desktop):
         desktop.keyboard.press("Enter")
     assert json.loads(info.value.post_data)["parent"] == "TM-6"
     new_id = info.value.response().json()["id"]
-    expect(row(desktop, new_id)).to_be_in_viewport()
+    expect(desktop.locator(f'#preview section[aria-label="Sub-items"] [data-ref="{new_id}"]')).to_be_visible()
     expect(desktop.locator("#toasts")).to_contain_text(f"{new_id} created as draft")
+    # The new draft shows in the open item; the hidden list keeps its view for the return.
+    desktop.keyboard.press("Escape")
+    expect(desktop.locator("#preview")).to_be_hidden()
+    expect(desktop.locator("#view-title")).to_have_text("Attention")
+    assert "view=drafts" not in desktop.url
+    # An item created while another item is open: the item view closes and the list shows the new row.
+    visit(desktop, rw, "/?item=RES-5")
+    expect(detail_key(desktop)).to_have_text("RES-5")
+    desktop.click("#new")
+    desktop.fill("dialog[open] input[name=title]", "Unrelated probe")
+    desktop.select_option("dialog[open] select[name=project]", "TM")
+    with desktop.expect_request(lambda r: r.url.endswith("/api/items") and r.method == "POST") as info:
+        desktop.keyboard.press("Control+Enter")
+    assert json.loads(info.value.post_data)["parent"] is None
+    other_id = info.value.response().json()["id"]
+    expect(desktop.locator("#preview")).to_be_hidden()
+    expect(row(desktop, other_id)).to_be_visible()
+    assert "item=" not in desktop.url
 
     desktop.click("#new")
     parent = desktop.locator("dialog[open] select[name=parent]")
@@ -1504,8 +1725,9 @@ def test_mobile_layout(ro, mobile):
     assert scroll > 0
     target.tap()
     expect(detail_key(mobile)).to_have_text("RES-11")
-    box = mobile.eval_on_selector("#preview", "p => p.getBoundingClientRect().toJSON()")
-    assert box["top"] == 0 and box["height"] >= 800
+    # The item shows in place of the list, across the full width.
+    expect(mobile.locator("#list")).to_be_hidden()
+    assert mobile.eval_on_selector("#preview", "p => p.getBoundingClientRect().width") == 390
     expect(mobile.locator("#detail-title")).to_be_focused()
     mobile.go_back()
     expect(mobile.locator("#preview")).to_be_hidden()
@@ -1586,17 +1808,861 @@ def test_item_text_never_becomes_markup(rw, desktop):
     expect(row(desktop, key).locator(".title")).to_have_text(evil)
     expect(desktop.locator("#detail-title")).to_have_text(evil)
     expect(row(desktop, key).locator(".owner-name")).to_have_text(evil)
-    desktop.click("[data-facet=assignee]")
-    expect(desktop.locator(".popover")).to_contain_text(evil)
-    desktop.keyboard.press("Escape")
     desktop.click("#new")
     parent = desktop.locator(f"dialog[open] select[name=parent] option[value='{key}']")
     expect(parent).to_have_text(f"{key} · {evil}")
     desktop.fill("dialog[open] input[name=title]", evil)
     desktop.click("dialog[open] button[type=submit]")
     expect(desktop.locator("#toasts")).to_contain_text("created as draft")
+    desktop.locator("#preview .d-head").get_by_title("Back to list (Esc)").click()  # the filters show with the list
+    desktop.click("[data-facet=assignee]")
+    expect(desktop.locator(".popover")).to_contain_text(evil)
+    desktop.keyboard.press("Escape")
     assert desktop.locator("img").count() == 0
     assert dialogs == []
+
+
+# ---- 16a. Markdown in the description ----
+
+RICH = ("# Rich\n\nIntro with ~~old~~ text.\n\n- parent\n  - child\n    - grandchild\n- [ ] open task\n- [x] done task\n\n"
+        "| Name | State |\n| --- | :-: |\n| a `x` | **b** |\n| c \\| d | |\n\n---\n\nAfter the rule.\n")
+EVIL = "<script>window.hacked = 1</script> <img src=x onerror=alert(1)>"
+EVIL_BODY = f"{EVIL}\n\n| Cell |\n| --- |\n| {EVIL} |\n\n- [ ] {EVIL}\n\n~~{EVIL}~~\n"
+
+
+def description_tabs(page, scope):
+    return page.locator(scope).get_by_role("button", name="Write", exact=True), \
+        page.locator(scope).get_by_role("button", name="Preview", exact=True)
+
+
+def assert_rich(box):
+    """The elements of ``RICH``, formatted."""
+    expect(box.locator("del")).to_have_text("old")
+    expect(box.locator("ul ul > li").first).to_contain_text("child")
+    expect(box.locator("ul ul ul > li")).to_have_text("grandchild")
+    boxes = box.locator("li.task input[type=checkbox]")
+    expect(boxes).to_have_count(2)
+    expect(boxes.nth(0)).not_to_be_checked()
+    expect(boxes.nth(1)).to_be_checked()
+    expect(boxes.nth(0)).to_be_disabled()
+    expect(boxes.nth(1)).to_be_disabled()
+    expect(box.locator("li.task")).to_have_text(["open task", "done task"])
+    expect(box.locator("table th")).to_have_text(["Name", "State"])
+    expect(box.locator("table td")).to_have_text(["a x", "b", "c | d", ""])
+    expect(box.locator("table td code")).to_have_text("x")
+    expect(box.locator("table td strong")).to_have_text("b")
+    expect(box.locator("hr")).to_have_count(1)
+    expect(box.locator("p").last).to_have_text("After the rule.")
+    assert "|" not in box.locator("p").first.inner_text() and "~~" not in box.inner_text()
+
+
+def test_markdown_elements_show_in_the_item_view_and_its_preview(rw, desktop):
+    key = rw.api("/api/items", {"title": "Rich", "type": "task", "project": "TM", "body": RICH})["id"]
+    visit(desktop, rw, f"/?view=drafts&item={key}")
+    saved = desktop.locator("#preview .description")
+    assert_rich(saved)
+    saved_html = saved.inner_html()
+
+    desktop.click("#preview .description p")
+    editor = desktop.locator("#description-field")
+    expect(editor).to_be_focused()
+    write, preview = description_tabs(desktop, "#preview section[aria-label=Description]")
+    expect(write).to_have_attribute("aria-pressed", "true")
+    preview.click()
+    pane = desktop.locator("#preview [aria-label=Preview]")
+    expect(pane).to_be_visible()
+    expect(editor).to_be_hidden()
+    expect(preview).to_have_attribute("aria-pressed", "true")
+    assert pane.inner_html() == saved_html
+    # A click in the preview keeps the editor open and saves nothing.
+    pane.click()
+    write.click()
+    expect(editor).to_be_focused()
+    expect(editor).to_have_value(RICH)
+
+    editor.fill(RICH + "\n- [x] added\n")
+    preview.click()
+    expect(pane.locator("li.task")).to_have_text(["open task", "done task", "added"])
+    desktop.wait_for_timeout(300)
+    assert rw.api(f"/api/show/{key}")["body"] == RICH
+    write.click()
+    expect(editor).to_have_value(RICH + "\n- [x] added\n")
+    preview.click()
+    preview_html = pane.inner_html()
+    desktop.click("#preview .meta")
+    eventually(lambda: rw.api(f"/api/show/{key}")["body"] == RICH + "\n- [x] added\n")
+    expect(pane).to_be_hidden()
+    expect(write).to_be_hidden()
+    expect(saved).to_be_visible()
+    assert saved.inner_html() == preview_html
+
+    # The editor opens again in Write mode.
+    desktop.click("#preview .description p")
+    expect(editor).to_be_visible()
+    expect(pane).to_be_hidden()
+
+
+def test_markdown_preview_in_the_create_dialog_matches_the_saved_view(rw, desktop):
+    visit(desktop, rw, "/?view=drafts&project=TM")
+    dialog = "dialog[open]"
+    write, preview = description_tabs(desktop, dialog)
+    # Switching modes changes nothing: Esc closes the dialog without the discard question.
+    desktop.click("#new")
+    preview.click()
+    write.click()
+    desktop.keyboard.press("Escape")
+    expect(desktop.locator(dialog)).to_have_count(0)
+
+    desktop.click("#new")
+    desktop.fill(f"{dialog} input[name=title]", "Rich")
+    body = desktop.locator(f"{dialog} textarea[name=body]")
+    body.fill(RICH)
+    preview.click()
+    pane = desktop.locator(f"{dialog} [aria-label=Preview]")
+    expect(body).to_be_hidden()
+    assert_rich(pane)
+    preview_html = pane.inner_html()
+    write.click()
+    expect(body).to_be_focused()
+    expect(body).to_have_value(RICH)
+    preview.click()
+    with desktop.expect_request(lambda r: r.url.endswith("/api/items") and r.method == "POST") as info:
+        desktop.click(f"{dialog} button[type=submit]")
+    assert json.loads(info.value.post_data)["body"] == RICH
+    key = info.value.response().json()["id"]
+    visit(desktop, rw, f"/?view=drafts&item={key}")
+    assert desktop.locator("#preview .description").inner_html() == preview_html
+
+
+def test_a_conflict_saved_from_preview_shows_the_text_field_with_the_choices(rw, desktop):
+    visit(desktop, rw, "/?item=RES-5")
+    expect(detail_key(desktop)).to_have_text("RES-5")
+    desktop.click("#preview .description")
+    desktop.request.post(rw.base + "/api/edit", headers=rw.headers, data=json.dumps(
+        {"id": "RES-5", "title": "Their title", "body": "Their body\n", "reason": "Other edit"}))
+    editor = desktop.locator("#description-field")
+    editor.fill("My body\n")
+    _, preview = description_tabs(desktop, "#preview section[aria-label=Description]")
+    preview.click()
+    desktop.click("#preview .meta")
+    alert = desktop.locator("#preview .edit-extras", has=desktop.locator("#description-reason")).locator("[role=alert]")
+    expect(editor).to_be_visible()
+    expect(editor).to_have_value("My body\n")
+    expect(desktop.locator("#preview [aria-label=Preview]")).to_be_hidden()
+    alert.get_by_role("button", name="Reload theirs").click()
+    expect(editor).to_have_value("Their body\n")
+    expect(editor).to_be_focused()
+
+
+def test_html_in_a_description_shows_as_text(rw, desktop):
+    dialogs = []
+    desktop.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.dismiss()))
+    key = rw.api("/api/items", {"title": "Evil", "type": "task", "project": "TM", "body": EVIL_BODY})["id"]
+    visit(desktop, rw, f"/?view=drafts&item={key}")
+    saved = desktop.locator("#preview .description")
+    expect(saved.locator("p").first).to_have_text(EVIL)
+    expect(saved.locator("td")).to_have_text(EVIL)
+    expect(saved.locator("li.task")).to_have_text(EVIL)
+    expect(saved.locator("del")).to_have_text(EVIL)
+    assert saved.locator("script, img").count() == 0
+
+    desktop.click("#preview .description p")
+    _, preview = description_tabs(desktop, "#preview section[aria-label=Description]")
+    preview.click()
+    pane = desktop.locator("#preview [aria-label=Preview]")
+    expect(pane.locator("td")).to_have_text(EVIL)
+    assert pane.locator("script, img").count() == 0
+    desktop.keyboard.press("Escape")
+
+    desktop.click("#new")
+    desktop.fill("dialog[open] textarea[name=body]", EVIL_BODY)
+    _, preview = description_tabs(desktop, "dialog[open]")
+    preview.click()
+    pane = desktop.locator("dialog[open] [aria-label=Preview]")
+    expect(pane.locator("del")).to_have_text(EVIL)
+    assert pane.locator("script, img").count() == 0
+    assert desktop.locator("img").count() == 0
+    assert desktop.evaluate("window.hacked") is None
+    assert dialogs == []
+
+
+def test_descriptions_with_only_the_earlier_elements_show_as_before(rw, desktop):
+    body = ("# Legacy\n\n## Outcome\nText with **bold**, *it*, _em_, `code`, [a link](https://example.com) and "
+            "[bad](javascript:alert(1)).\nA row a | b with no separator.\n\n- one\n- two\n  continued\n1. first\n2. second\n\n"
+            "> quoted\n\n### Code\n```\nx < y\n```\n")
+    key = rw.api("/api/items", {"title": "Legacy", "type": "task", "project": "TM", "body": body})["id"]
+    visit(desktop, rw, f"/?view=drafts&item={key}")
+    # The output of the renderer before nested lists, task lists, tables, strikethrough and rules.
+    assert desktop.inner_html("#preview .description") == (
+        '<h3>Outcome</h3><p>Text with <strong>bold</strong>, <em>it</em>, <em>em</em>, <code>code</code>, '
+        '<a href="https://example.com" rel="noopener noreferrer" target="_blank">a link</a> and bad). '
+        'A row a | b with no separator.</p><ul><li>one</li><li>two continued</li></ul><ol><li>first</li><li>second</li></ol>'
+        '<blockquote>quoted</blockquote><h4>Code</h4><pre><code>x &lt; y</code></pre>')
+
+
+
+def render(page, source):
+    """The HTML of ``markdown(source)``, attached to the page."""
+    return page.evaluate("""(source) => {
+        const box = document.createElement("div");
+        box.className = "desc";
+        box.append(...markdown(source));
+        document.body.append(box);
+        const html = box.innerHTML;
+        box.remove();
+        return html;
+    }""", source)
+
+
+def test_nested_lists_after_a_blank_line_or_a_smaller_indent_stay_nested(rw, desktop):
+    visit(desktop, rw)
+    assert render(desktop, "- a\n\n  - b after blank") == "<ul><li>a<ul><li>b after blank</li></ul></li></ul>"
+    assert render(desktop, "- a\n    - b\n  - c") == "<ul><li>a<ul><li>b</li><li>c</li></ul></li></ul>"
+    assert render(desktop, "1. one\n\n   - sub\n\n   more") == "<ol><li>one<ul><li>sub more</li></ul></li></ol>"
+    # A list after a blank line and an unindented line still starts again, as before.
+    assert render(desktop, "- a\n\n- b") == "<ul><li>a</li></ul><ul><li>b</li></ul>"
+    assert render(desktop, "- a\n\nText") == "<ul><li>a</li></ul><p>Text</p>"
+
+
+def test_task_items_keep_the_number_of_an_ordered_list_and_need_no_text(rw, desktop):
+    visit(desktop, rw)
+    html = render(desktop, "1. [ ] ordered task\n2. two\n\n- [ ]\n- [x]")
+    assert html.startswith('<ol><li class="task"><input type="checkbox" disabled=""> ordered task</li><li>two</li></ol><ul>')
+    assert html.endswith('<li class="task"><input type="checkbox" disabled=""> </li>'
+                         '<li class="task"><input type="checkbox" checked="" disabled=""> </li></ul>')
+    key = rw.api("/api/items", {"title": "Tasks", "type": "task", "project": "TM", "body": "1. [ ] ordered task\n2. two\n\n- [ ] plain\n"})["id"]
+    visit(desktop, rw, f"/?view=drafts&item={key}")
+    marker = "(li) => getComputedStyle(li).listStyleType"
+    assert desktop.locator("#preview .description ol > li.task").evaluate(marker) == "decimal"
+    assert desktop.locator("#preview .description ul > li.task").evaluate(marker) == "none"
+
+
+def test_a_long_table_separator_line_renders_in_linear_time(rw, desktop):
+    visit(desktop, rw)
+    seconds = desktop.evaluate("""(source) => {
+        const start = performance.now();
+        markdown(source);
+        return (performance.now() - start) / 1000;
+    }""", "a|\n|-" + " " * 200_000 + "x")
+    assert seconds < 1
+
+
+def test_a_deeply_nested_list_stops_nesting_and_the_page_stays_alive(rw, desktop):
+    # 2,000 levels crashed the renderer when each level nested; the API that stores items takes up to 1 MiB.
+    visit(desktop, rw)
+    source = "\n".join(" " * n + "- a" for n in range(2000))
+    depth = desktop.evaluate("""(source) => {
+        const box = document.createElement("div");
+        box.className = "desc";
+        box.append(...markdown(source));
+        document.body.append(box);
+        const items = [...box.querySelectorAll("li")];
+        const depth = Math.max(...items.map((li) => { let n = 0; for (let e = li; e !== box; e = e.parentElement) n += e.tagName === "UL"; return n; }));
+        box.getBoundingClientRect(); // lay it out
+        box.remove();
+        return [items.length, depth];
+    }""", source)
+    assert depth == [2000, 10]
+    assert desktop.evaluate("1 + 1") == 2
+
+
+def test_single_key_shortcuts_do_nothing_in_the_preview_of_the_description(rw, desktop):
+    visit(desktop, rw, "/?item=RES-5")
+    expect(detail_key(desktop)).to_have_text("RES-5")
+    before = rw.api("/api/show/RES-5")["body"]
+    desktop.click("#preview .description")
+    editor = desktop.locator("#description-field")
+    editor.fill("Half typed\n")
+    write, preview = description_tabs(desktop, "#preview section[aria-label=Description]")
+    pane = desktop.locator("#preview [aria-label=Preview]")
+    for target in (preview, pane):
+        if target == preview:
+            preview.click()
+            preview.focus()  # a keyboard user's focus on the tab
+        else:
+            pane.click()
+        for key in ("j", "k", "c", "/", "?"):
+            desktop.keyboard.press(key)
+        expect(desktop.locator("dialog[open]")).to_have_count(0)
+        expect(detail_key(desktop)).to_have_text("RES-5")
+        assert "item=RES-5" in desktop.url
+        expect(pane).to_be_visible()
+    desktop.wait_for_timeout(300)
+    assert rw.api("/api/show/RES-5")["body"] == before
+    write.click()
+    expect(editor).to_have_value("Half typed\n")
+
+
+def test_a_press_on_write_or_preview_keeps_the_focus_where_buttons_take_no_focus(rw, desktop):
+    # Safari and Firefox on macOS do not focus a clicked button: the focus leaves the field, unless the page stops it.
+    desktop.add_init_script("""window.addEventListener("mousedown", (event) => {
+        if (event.defaultPrevented || !event.target.closest("button")) return;
+        event.preventDefault();
+        document.activeElement.blur();
+    });""")
+    visit(desktop, rw, "/?item=RES-5")
+    expect(detail_key(desktop)).to_have_text("RES-5")
+    before = rw.api("/api/show/RES-5")["body"]
+    desktop.click("#preview .description")
+    editor = desktop.locator("#description-field")
+    editor.fill("Hello typed\n")
+    write, preview = description_tabs(desktop, "#preview section[aria-label=Description]")
+    pane = desktop.locator("#preview [aria-label=Preview]")
+    preview.click()
+    expect(pane).to_be_visible()
+    expect(pane).to_be_focused()
+    expect(write).to_be_visible()
+    write.click()
+    expect(editor).to_be_focused()
+    expect(editor).to_have_value("Hello typed\n")
+    desktop.wait_for_timeout(300)
+    assert rw.api("/api/show/RES-5")["body"] == before
+
+
+def test_the_create_dialog_description_is_labelled_by_its_caption(rw, desktop):
+    visit(desktop, rw, "/?view=drafts&project=TM")
+    desktop.click("#new")
+    body = desktop.get_by_label("Description (optional)", exact=True)
+    expect(body).to_have_attribute("name", "body")
+    desktop.locator("dialog[open]").get_by_role("button", name="Preview", exact=True).click()
+    desktop.locator("dialog[open]").get_by_text("Description (optional)", exact=True).click()
+    expect(body).to_be_visible()
+    expect(body).to_be_focused()
+
+# ---- create dialog like Linear (TM-4) ----
+
+
+def create_box(page):
+    return page.locator("dialog[open]").bounding_box()
+
+
+def expand_button(page):
+    return page.locator("dialog[open] .dlg-head").get_by_role("button", name=re.compile("^(Expand|Collapse)$"))
+
+
+def create_values(page):
+    return page.evaluate("""() => { const f = document.querySelector('dialog[open] form');
+        return { title: f.title.value, body: f.body.value, type: f.querySelector('input[name=type]:checked').value,
+          parent: f.parent.value, project: f.project.value, projectLocked: f.project.disabled }; }""")
+
+
+def test_the_create_dialog_is_720px_wide_with_a_12_row_description_or_the_full_width(rw, chromium):
+    context, page = _page(chromium, DESKTOP)
+    visit(page, rw, "/?view=drafts&project=TM")
+    page.click("#new")
+    box = create_box(page)
+    assert (box["x"], box["width"]) == (360, 720)
+    body = page.locator("dialog[open] textarea[name=body]")
+    rows = body.evaluate("b => b.clientHeight / parseFloat(getComputedStyle(b).lineHeight)")
+    assert rows >= 12
+    title = page.locator("dialog[open] input[name=title]")
+    assert title.evaluate("t => [getComputedStyle(t).borderTopWidth, getComputedStyle(t).fontSize]") == ["0px", "20px"]
+    # Type, parent and project are one row below the description, also with the long parent options loaded.
+    expect(page.locator("dialog[open] select[name=parent] optgroup option").first).to_be_attached()
+    tops = page.evaluate("""() => ['fieldset.pills', 'select[name=parent]', 'select[name=project]'].map((s) =>
+        document.querySelector('dialog[open] ' + s).getBoundingClientRect())""")
+    assert len({round(r["top"] + r["height"] / 2) for r in tops}) == 1
+    assert tops[0]["top"] > body.bounding_box()["y"] + body.bounding_box()["height"]
+    assert not page.errors
+    context.close()
+
+    context, page = _page(chromium, {"viewport": {"width": 600, "height": 900}})
+    visit(page, rw, "/?view=drafts&project=TM")
+    page.click("#new-m")
+    box = create_box(page)
+    assert (box["x"], box["width"]) == (0, 600)
+    assert not page.errors
+    context.close()
+
+
+def test_the_create_description_grows_with_its_text(rw, desktop):
+    visit(desktop, rw, "/?view=drafts&project=TM")
+    desktop.click("#new")
+    body = desktop.locator("dialog[open] textarea[name=body]")
+    start = body.bounding_box()["height"]
+    body.fill("\n".join(f"Line {n}" for n in range(20)))
+    grown = body.bounding_box()["height"]
+    assert grown > start
+    assert body.evaluate("b => b.scrollHeight <= b.clientHeight + 1")
+    # The height stays right after Preview and Write.
+    write, preview = description_tabs(desktop, "dialog[open]")
+    preview.click()
+    write.click()
+    assert body.bounding_box()["height"] == grown
+
+
+def test_the_create_description_grows_again_after_the_window_gets_narrower(rw, desktop):
+    visit(desktop, rw, "/?view=drafts&project=TM")
+    desktop.click("#new")
+    body = desktop.locator("dialog[open] textarea[name=body]")
+    body.fill(" ".join(f"word{n}" for n in range(600)))
+    assert body.evaluate("b => b.scrollHeight <= b.clientHeight + 1")
+    desktop.locator("dialog[open] .dlg-body").evaluate("s => { s.scrollTop = 0; }")
+    desktop.set_viewport_size({"width": 420, "height": 900})
+    desktop.wait_for_function("""() => { const b = document.querySelector('dialog[open] textarea[name=body]');
+        return b.getBoundingClientRect().width < 420 && b.scrollHeight <= b.clientHeight + 1; }""")
+    # A resize does not jump the form to the end of the text.
+    assert desktop.locator("dialog[open] .dlg-body").evaluate("s => s.scrollTop") == 0
+
+
+@pytest.mark.parametrize("expanded", [False, True], ids=["dialog", "expanded"])
+def test_only_the_create_form_body_scrolls_with_a_long_description(rw, desktop, expanded):
+    visit(desktop, rw, "/?view=drafts&project=TM")
+    desktop.click("#new")
+    if expanded:
+        expand_button(desktop).click()
+    desktop.fill("dialog[open] textarea[name=body]", "\n".join(f"Line {n}" for n in range(80)))
+    desktop.mouse.move(720, 450)
+    for _ in range(30):
+        desktop.mouse.wheel(0, 400)
+    state = desktop.evaluate("""() => { const d = document.querySelector('dialog[open]');
+        return { top: d.scrollTop, overflow: d.scrollHeight - d.clientHeight,
+          head: d.querySelector('.dlg-head').getBoundingClientRect().top,
+          foot: d.querySelector('.dlg-foot').getBoundingClientRect().bottom }; }""")
+    assert state["top"] == 0
+    assert state["overflow"] <= 0
+    assert state["head"] >= 0
+    assert state["foot"] <= 900
+
+
+@pytest.mark.parametrize("expanded", [False, True], ids=["dialog", "expanded"])
+def test_wide_preview_content_keeps_the_create_properties_inside_the_form(rw, desktop, expanded):
+    visit(desktop, rw, "/?view=drafts&project=TM")
+    desktop.click("#new")
+    if expanded:
+        expand_button(desktop).click()
+    table = "| " + " | ".join(f"Column {n}" for n in range(20)) + " |\n|" + "---|" * 20
+    desktop.fill("dialog[open] textarea[name=body]", "x" * 400 + "\n\n" + table + "\n\n```\n" + "y" * 300 + "\n```")
+    write, preview = description_tabs(desktop, "dialog[open]")
+    preview.click()
+    expect(desktop.locator("dialog[open] .md-preview table")).to_be_visible()
+    state = desktop.evaluate("""() => { const d = document.querySelector('dialog[open]');
+        const s = d.querySelector('.dlg-body');
+        return { body: s.scrollWidth - s.clientWidth, dialog: d.getBoundingClientRect().right,
+          project: d.querySelector('select[name=project]').getBoundingClientRect().right }; }""")
+    assert state["body"] <= 1
+    assert state["project"] <= state["dialog"]
+
+
+@pytest.mark.parametrize("expanded", [False, True], ids=["dialog", "expanded"])
+def test_typing_past_the_bottom_of_the_create_form_keeps_the_last_line_in_view(rw, desktop, expanded):
+    visit(desktop, rw, "/?view=drafts&project=TM")
+    desktop.click("#new")
+    if expanded:
+        expand_button(desktop).click()
+    desktop.click("dialog[open] textarea[name=body]")
+    for n in range(45):
+        desktop.keyboard.type(f"Line {n}")
+        desktop.keyboard.press("Enter")
+    hidden = desktop.evaluate("""() => { const b = document.querySelector('dialog[open] textarea[name=body]');
+        return b.getBoundingClientRect().bottom - b.closest('.dlg-body').getBoundingClientRect().bottom; }""")
+    assert hidden <= 0
+
+
+def test_expand_moves_the_create_form_to_the_full_height_view_and_back(rw, desktop):
+    visit(desktop, rw, "/?item=RES-5")
+    expect(detail_key(desktop)).to_have_text("RES-5")
+    desktop.click("#new")
+    parent = desktop.locator("dialog[open] select[name=parent]")
+    expect(parent.locator('option[value="TM-6"]')).to_be_attached()
+    desktop.fill("dialog[open] input[name=title]", "Expanded probe")
+    desktop.fill("dialog[open] textarea[name=body]", "Line one\n\n- item")
+    desktop.click("dialog[open] .pill:has-text('Bugfix')")
+    parent.select_option("TM-6")
+    typed = create_values(desktop)
+    assert typed == {"title": "Expanded probe", "body": "Line one\n\n- item", "type": "bugfix", "parent": "TM-6",
+                     "project": "TM", "projectLocked": True}
+
+    expand_button(desktop).click()
+    expect(expand_button(desktop)).to_have_accessible_name("Collapse")
+    # The form fills the item view area below the top bar; its content column is 800px wide and centered in it.
+    topbar = desktop.locator("#topbar").bounding_box()
+    box = create_box(desktop)
+    assert (box["x"], box["y"], box["width"], box["height"]) == (224, 48, 1440 - 224, 900 - 48)
+    assert topbar["y"] + topbar["height"] == box["y"]
+    title = desktop.locator("dialog[open] input[name=title]").bounding_box()
+    assert title["width"] == 800
+    assert abs(title["x"] + 400 - (224 + 1440) / 2) <= 1
+    assert create_values(desktop) == typed
+
+    expand_button(desktop).click()
+    expect(expand_button(desktop)).to_have_accessible_name("Expand")
+    assert create_box(desktop)["width"] == 720
+    assert create_values(desktop) == typed
+
+    # Closing from the expanded form shows the open item again.
+    expand_button(desktop).click()
+    desktop.keyboard.press("Escape")
+    discard_changes(desktop)
+    expect(detail_key(desktop)).to_have_text("RES-5")
+    assert "item=RES-5" in desktop.url
+
+
+def test_the_expanded_create_form_lines_up_with_the_main_area_when_the_page_scrolls_sideways(rw, chromium):
+    context, page = _page(chromium, {"viewport": {"width": 800, "height": 900}})
+    try:
+        visit(page, rw, "/?view=drafts&project=TM")
+        page.click("#new")
+        # The page is wider than 800px, so it can scroll sideways; the form follows the main area.
+        page.evaluate("scrollTo(15, 0)")
+        expand_button(page).click()
+        expect(expand_button(page)).to_have_accessible_name("Collapse")
+        for x in (None, 30, 0):
+            if x is not None:
+                page.evaluate(f"scrollTo({x}, 0)")
+                page.wait_for_timeout(100)
+            main, form = box(page, "#main"), box(page, "dialog[open]")
+            assert abs(form["x"] - main["x"]) <= 1, (x, form["x"], main["x"])
+            assert abs(form["y"] - (box(page, "#topbar")["bottom"])) <= 1
+        assert not page.errors
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("expanded", [False, True], ids=["dialog", "expanded"])
+def test_create_rules_work_in_the_dialog_and_in_the_expanded_form(rw, desktop, expanded):
+    visit(desktop, rw, "/?view=drafts")
+    dialog = desktop.locator("dialog[open]")
+
+    def open_create():
+        desktop.click("#new")
+        if expanded:
+            expand_button(desktop).click()
+            expect(dialog).to_have_class(re.compile(r"\bexpanded\b"))
+
+    posts = []
+    desktop.on("request", lambda r: posts.append(r) if r.url.endswith("/api/items") and r.method == "POST" else None)
+    # Validation: an empty title, then a project to choose.
+    open_create()
+    desktop.keyboard.press("Control+Enter")
+    expect(dialog.locator(".field-error:visible")).to_have_text("Enter a title")
+    desktop.fill("dialog[open] input[name=title]", "Rule probe")
+    desktop.keyboard.press("Control+Enter")
+    expect(dialog.locator(".field-error:visible")).to_have_text("Choose a project")
+    # A new project needs a second submit.
+    desktop.select_option("dialog[open] select[name=project]", "__new")
+    desktop.fill("dialog[open] input[name=new_project]", "NEWP")
+    desktop.click("dialog[open] button[type=submit]")
+    expect(dialog.locator(".dlg-error")).to_have_text("Create the new project NEWP? Submit again to confirm.")
+    assert not posts
+    with desktop.expect_request(lambda r: r.url.endswith("/api/items") and r.method == "POST") as info:
+        desktop.click("dialog[open] button[type=submit]")
+    assert json.loads(info.value.post_data)["project"] == "NEWP"
+    expect(dialog).to_have_count(0)
+    expect(desktop.locator("#toasts")).to_contain_text("created as draft")
+
+    # The discard question on Esc, a click outside and Cancel; Keep editing keeps the text.
+    open_create()
+    desktop.fill("dialog[open] input[name=title]", "Unsaved")
+    for dismiss in ("Escape", "outside", "Cancel"):
+        if dismiss == "Escape":
+            desktop.keyboard.press("Escape")
+        elif dismiss == "outside":
+            desktop.mouse.click(8, 450)
+        else:
+            dialog.get_by_role("button", name="Cancel", exact=True).click()
+        expect(dialog.locator(".confirm-text")).to_be_visible()
+        dialog.get_by_role("button", name="Keep editing").click()
+        expect(dialog.locator("input[name=title]")).to_have_value("Unsaved")
+    desktop.keyboard.press("Escape")
+    discard_changes(desktop)
+
+    # Ctrl+Enter creates; a parent sets and locks the project.
+    open_create()
+    parent = desktop.locator("dialog[open] select[name=parent]")
+    expect(parent.locator('option[value="TM-6"]')).to_be_attached()
+    parent.select_option("TM-6")
+    expect(desktop.locator("dialog[open] select[name=project]")).to_be_disabled()
+    expect(desktop.locator("dialog[open] select[name=project]")).to_have_value("TM")
+    desktop.fill("dialog[open] input[name=title]", "Keyboard probe")
+    with desktop.expect_request(lambda r: r.url.endswith("/api/items") and r.method == "POST") as info:
+        desktop.keyboard.press("Control+Enter")
+    assert json.loads(info.value.post_data)["parent"] == "TM-6"
+    expect(dialog).to_have_count(0)
+
+
+# ---- 16c. create more, the unsaved draft and link paste (TM-5) ----
+
+
+def create_more(page):
+    return page.locator("dialog[open] .dlg-foot").get_by_role("switch", name="Create more")
+
+
+@pytest.mark.parametrize("expanded", [False, True], ids=["dialog", "expanded"])
+def test_create_more_keeps_the_form_open_with_type_parent_and_project(rw, desktop, expanded):
+    visit(desktop, rw, "/?view=drafts")
+    dialog = desktop.locator("dialog[open]")
+    desktop.click("#new")
+    if expanded:
+        expand_button(desktop).click()
+    expect(create_more(desktop)).not_to_be_checked()
+    # Turning the switch on is not a change to discard.
+    create_more(desktop).check()
+    desktop.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+
+    desktop.click("#new")
+    if expanded:
+        expand_button(desktop).click()
+    create_more(desktop).check()
+    desktop.click("dialog[open] .pill:has-text('Bugfix')")
+    desktop.select_option("dialog[open] select[name=project]", "RES")
+    desktop.fill("dialog[open] input[name=title]", "More probe one")
+    desktop.fill("dialog[open] textarea[name=body]", "First body")
+    with desktop.expect_request(lambda r: r.url.endswith("/api/items") and r.method == "POST") as info:
+        desktop.keyboard.press("Control+Enter")
+    first = info.value.response().json()["id"]
+    expect(row(desktop, first)).to_be_attached()
+    expect(dialog).to_have_count(1)
+    expect(dialog.locator("input[name=title]")).to_be_focused()
+    # The toast shows above the modal backdrop, and its copy action can be clicked.
+    _copied(desktop)
+    toast_box = dialog.locator(".toasts")
+    expect(toast_box).to_contain_text(f"{first} created as draft")
+    toast_box.get_by_role("button", name=f"Copy /tm:plan {first}").click(timeout=2000)
+    assert desktop.evaluate("window.copied") == [f"/tm:plan {first}"]
+    expect(toast_box).to_contain_text("Copied command")
+    assert create_values(desktop) == {"title": "", "body": "", "type": "bugfix", "parent": "", "project": "RES",
+                                      "projectLocked": False}
+    expect(create_more(desktop)).to_be_checked()
+    assert ("expanded" in (dialog.get_attribute("class") or "")) == expanded
+
+    # A second create with a parent keeps the parent and its project.
+    parent = desktop.locator("dialog[open] select[name=parent]")
+    expect(parent.locator('option[value="TM-6"]')).to_be_attached()
+    parent.select_option("TM-6")
+    desktop.fill("dialog[open] input[name=title]", "More probe two")
+    with desktop.expect_request(lambda r: r.url.endswith("/api/items") and r.method == "POST") as info:
+        desktop.keyboard.press("Control+Enter")
+    sent = json.loads(info.value.post_data)
+    assert (sent["title"], sent["type"], sent["parent"]) == ("More probe two", "bugfix", "TM-6")
+    second = info.value.response().json()["id"]
+    expect(dialog.locator(".toasts")).to_contain_text(f"{second} created as draft")
+    expect(row(desktop, second)).to_be_attached()
+    expect(dialog.locator("input[name=title]")).to_be_focused()
+    assert create_values(desktop) == {"title": "", "body": "", "type": "bugfix", "parent": "TM-6", "project": "TM",
+                                      "projectLocked": True}
+    # The cleared form has no changes: Esc closes it without the discard question.
+    desktop.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+
+    # With the switch off, a create closes the dialog as before.
+    desktop.click("#new")
+    if expanded:
+        expand_button(desktop).click()
+    desktop.select_option("dialog[open] select[name=project]", "RES")
+    desktop.fill("dialog[open] input[name=title]", "More probe three")
+    with desktop.expect_request(lambda r: r.url.endswith("/api/items") and r.method == "POST"):
+        desktop.keyboard.press("Control+Enter")
+    expect(dialog).to_have_count(0)
+    expect(desktop.locator("#toasts")).to_contain_text("created as draft")
+
+    # A create in a new project selects that project: the next create is a plain create in it.
+    desktop.click("#new")
+    if expanded:
+        expand_button(desktop).click()
+    create_more(desktop).check()
+    expect(desktop.locator("dialog[open] select[name=parent] optgroup").first).to_be_attached()
+    desktop.select_option("dialog[open] select[name=project]", "__new")
+    desktop.fill("dialog[open] input[name=new_project]", "NEWP")
+    desktop.fill("dialog[open] input[name=title]", "More probe four")
+    desktop.keyboard.press("Control+Enter")
+    submit = dialog.locator(".dlg-foot button[type=submit]")
+    expect(submit).to_have_text("Create project NEWP")
+    with desktop.expect_request(lambda r: r.url.endswith("/api/items") and r.method == "POST") as info:
+        desktop.keyboard.press("Control+Enter")
+    assert info.value.response().json()["id"] == "NEWP-1"
+    expect(dialog.locator(".toasts")).to_contain_text("NEWP-1 created as draft")
+    expect(dialog.locator("input[name=title]")).to_be_focused()
+    expect(submit).to_have_text("Create task")
+    expect(dialog.locator("input[name=new_project]")).to_be_hidden()
+    assert create_values(desktop)["project"] == "NEWP"
+    desktop.fill("dialog[open] input[name=title]", "More probe five")
+    with desktop.expect_request(lambda r: r.url.endswith("/api/items") and r.method == "POST") as info:
+        desktop.keyboard.press("Control+Enter")
+    assert info.value.response().json()["id"] == "NEWP-2"
+    expect(dialog.locator(".confirm-text")).to_be_hidden()
+    expect(submit).to_have_text("Create task")
+
+
+def test_create_more_takes_a_fast_second_submit_while_the_list_refreshes(rw, desktop):
+    visit(desktop, rw, "/?view=drafts")
+    desktop.click("#new")
+    create_more(desktop).check()
+    desktop.select_option("dialog[open] select[name=project]", "RES")
+    desktop.fill("dialog[open] input[name=title]", "Fast probe one")
+    # A slow list refresh after the create keeps the dialog busy for 1.5s.
+    desktop.evaluate("""() => { const fetch = window.fetch;
+        window.fetch = async (url, ...rest) => {
+          if (String(url).includes('/api/query')) await new Promise((done) => setTimeout(done, 1500));
+          return fetch(url, ...rest);
+        }; }""")
+    with desktop.expect_request(lambda r: r.url.endswith("/api/items") and r.method == "POST"):
+        desktop.keyboard.press("Control+Enter")
+    # The next title typed at once and submitted at once is created, not dropped.
+    desktop.fill("dialog[open] input[name=title]", "Fast probe two")
+    with desktop.expect_request(lambda r: r.url.endswith("/api/items") and r.method == "POST", timeout=5000) as info:
+        desktop.keyboard.press("Control+Enter")
+    assert json.loads(info.value.post_data)["title"] == "Fast probe two"
+    second = info.value.response().json()["id"]
+    expect(desktop.locator("dialog[open] .toasts")).to_contain_text(f"{second} created as draft", timeout=5000)
+    expect(row(desktop, second)).to_be_attached(timeout=5000)
+
+
+def draft_offer(page):
+    return page.locator("dialog[open] .draft-offer")
+
+
+def stored_draft(page):
+    return page.evaluate("() => sessionStorage.getItem('taskman.createDraft')")
+
+
+def test_a_discarded_create_draft_is_offered_at_the_next_create_in_the_same_tab(rw, desktop):
+    visit(desktop, rw, "/?view=drafts&project=TM")
+    dialog = desktop.locator("dialog[open]")
+    desktop.click("#new")
+    expect(draft_offer(desktop)).to_be_hidden()
+    # Keep editing stores nothing; a confirmed discard stores the title and description.
+    desktop.fill("dialog[open] input[name=title]", "Draft probe")
+    desktop.fill("dialog[open] textarea[name=body]", "Draft body\n\n- item")
+    desktop.keyboard.press("Escape")
+    dialog.get_by_role("button", name="Keep editing").click()
+    assert stored_draft(desktop) is None
+    desktop.keyboard.press("Escape")
+    discard_changes(desktop)
+    assert json.loads(stored_draft(desktop)) == {"title": "Draft probe", "body": "Draft body\n\n- item"}
+
+    # The next create offers it; Restore fills title and description.
+    desktop.click("#new")
+    expect(draft_offer(desktop)).to_be_visible()
+    expect(draft_offer(desktop)).to_contain_text("Draft probe")
+    expect(dialog.locator("input[name=title]")).to_have_value("")
+    draft_offer(desktop).get_by_role("button", name="Restore").click()
+    expect(draft_offer(desktop)).to_be_hidden()
+    expect(dialog.locator("input[name=title]")).to_have_value("Draft probe")
+    expect(dialog.locator("textarea[name=body]")).to_have_value("Draft body\n\n- item")
+    assert stored_draft(desktop) is None
+    # Restored text is a change: closing asks first, and the discard stores it again.
+    desktop.keyboard.press("Escape")
+    expect(dialog.locator(".confirm-text")).to_be_visible()
+    discard_changes(desktop)
+    assert stored_draft(desktop) is not None
+
+    # Typing first hides the offer, so Restore cannot replace the typed text; the draft stays kept.
+    desktop.click("#new")
+    expect(draft_offer(desktop)).to_be_visible()
+    desktop.fill("dialog[open] input[name=title]", "New typed title")
+    expect(draft_offer(desktop)).to_be_hidden()
+    expect(dialog.locator("input[name=title]")).to_have_value("New typed title")
+    assert json.loads(stored_draft(desktop)) == {"title": "Draft probe", "body": "Draft body\n\n- item"}
+    desktop.fill("dialog[open] input[name=title]", "")
+    desktop.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    desktop.click("#new")
+    expect(draft_offer(desktop)).to_be_visible()
+    desktop.fill("dialog[open] textarea[name=body]", "New typed body")
+    expect(draft_offer(desktop)).to_be_hidden()
+    desktop.fill("dialog[open] textarea[name=body]", "")
+    desktop.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+
+    # Another tab does not see the draft.
+    other = desktop.context.new_page()
+    visit(other, rw, "/?view=drafts&project=TM")
+    other.click("#new")
+    expect(other.locator("dialog[open] input[name=title]")).to_be_focused()
+    expect(draft_offer(other)).to_be_hidden()
+    other.close()
+
+    # Dismiss clears the stored draft, and the next create offers nothing.
+    desktop.click("#new")
+    draft_offer(desktop).get_by_role("button", name="Dismiss").click()
+    expect(draft_offer(desktop)).to_be_hidden()
+    expect(dialog.locator("input[name=title]")).to_have_value("")
+    assert stored_draft(desktop) is None
+    desktop.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    desktop.click("#new")
+    expect(draft_offer(desktop)).to_be_hidden()
+    # A discard without text stores nothing.
+    desktop.click("dialog[open] .pill:has-text('Epic')")
+    desktop.keyboard.press("Escape")
+    discard_changes(desktop)
+    assert stored_draft(desktop) is None
+
+
+def test_the_create_footer_fits_a_320px_screen_during_the_new_project_question(rw, chromium):
+    context, page = _page(chromium, {**MOBILE, "viewport": {"width": 320, "height": 800}})
+    visit(page, rw, "/?view=drafts")
+    page.click("#new-m")
+    # The parent list loads late and runs sync(); wait for it so it cannot reset the confirm label.
+    expect(page.locator("dialog[open] select[name=parent] optgroup").first).to_be_attached()
+    page.select_option("dialog[open] select[name=project]", "__new")
+    page.fill("dialog[open] input[name=new_project]", "ABCDEFGHIJ")
+    page.fill("dialog[open] input[name=title]", "Narrow probe")
+    foot = page.locator("dialog[open] .dlg-foot")
+    foot.locator("button[type=submit]").click()
+    expect(foot.locator("button[type=submit]")).to_have_text("Create project ABCDEFGHIJ")
+    dialog_box = page.locator("dialog[open]").bounding_box()
+    for control in [foot.locator(".create-more"), foot.get_by_role("button", name="Cancel"), foot.locator("button[type=submit]")]:
+        b = control.bounding_box()
+        assert dialog_box["x"] <= b["x"] and b["x"] + b["width"] <= dialog_box["x"] + dialog_box["width"], b
+    create_more(page).check()
+    # The toast of a Create more create leaves the submit button free for the next item, also in the
+    # expanded form, whose footer is at the bottom of the screen.
+    expand_button(page).click()
+    submit = foot.locator("button[type=submit]")
+    submit.click()
+    expect(page.locator("dialog[open] .toasts")).to_contain_text("ABCDEFGHIJ-1 created as draft")
+    page.fill("dialog[open] input[name=title]", "Narrow probe two")
+    with page.expect_request(lambda r: r.url.endswith("/api/items") and r.method == "POST") as info:
+        submit.click(timeout=1000)
+    assert info.value.response().json()["id"] == "ABCDEFGHIJ-2"
+    context.close()
+
+
+def paste(page, selector, text, start, end):
+    """Paste ``text`` over the range; returns False when the page replaced the browser's paste."""
+    return page.evaluate("""([selector, text, start, end]) => {
+        const field = document.querySelector(selector);
+        field.focus();
+        field.setSelectionRange(start, end);
+        const data = new DataTransfer();
+        data.setData('text/plain', text);
+        return field.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }""", [selector, text, start, end])
+
+
+@pytest.mark.parametrize("editor", ["create", "item"])
+def test_pasting_a_url_over_selected_text_makes_a_markdown_link(rw, desktop, editor):
+    if editor == "create":
+        visit(desktop, rw, "/?view=drafts&project=TM")
+        desktop.click("#new")
+        field = "dialog[open] textarea[name=body]"
+    else:
+        visit(desktop, rw, "/?item=RES-5")
+        expect(detail_key(desktop)).to_have_text("RES-5")
+        desktop.click("#preview .description p")
+        field = "#description-field"
+    text = "See the docs"
+    desktop.fill(field, text)
+    # No selection, other text, two URLs or another scheme: the browser's paste runs.
+    for clip_text, start, end in [("https://example.com/a", 4, 4), ("plain words", 8, 12),
+                                  ("https://a.example https://b.example", 8, 12), ("ftp://example.com/a", 8, 12),
+                                  ("javascript:alert(1)", 8, 12)]:
+        assert paste(desktop, field, clip_text, start, end) is True
+        expect(desktop.locator(field)).to_have_value(text)
+    assert paste(desktop, field, " https://example.com/a?b=1 \n", 8, 12) is False
+    expect(desktop.locator(field)).to_have_value("See the [docs](https://example.com/a?b=1)")
+    desktop.keyboard.press("ControlOrMeta+z")
+    expect(desktop.locator(field)).to_have_value(text)
+    desktop.keyboard.press("ControlOrMeta+Shift+z")
+    expect(desktop.locator(field)).to_have_value("See the [docs](https://example.com/a?b=1)")
+    if editor == "item":
+        # The paste is a change: leaving the field saves it.
+        desktop.click("#preview .meta")
+        eventually(lambda: rw.api("/api/show/RES-5")["body"] == "See the [docs](https://example.com/a?b=1)")
+        expect(desktop.locator('#preview .description a[href="https://example.com/a?b=1"]')).to_have_text("docs")
 
 
 # ---- 17. bugfix type ----
@@ -1693,12 +2759,20 @@ def test_the_server_hosts_the_page_behind_a_token_sign_in(chromium, sqlite_env):
         page.fill("input[name=token]", server.token)
         page.get_by_role("button", name="Sign in").click()
         expect(page.locator("#preview")).to_contain_text("Hosted item")
-        # Phones see the Sign out of the bar below the top bar; the sidebar is hidden there.
+        # Phones see the Sign out of the bar below the top bar, with the list; the sidebar is hidden there.
+        page.keyboard.press("Escape")
         page.set_viewport_size(MOBILE["viewport"])
         expect(page.locator("#sign-out-m")).to_be_visible()
         page.set_viewport_size(DESKTOP["viewport"])
+        # Sign out removes a kept create draft, so the next person on this tab is not offered it.
+        page.click("#new")
+        page.fill("dialog[open] input[name=title]", "Private draft")
+        page.keyboard.press("Escape")
+        discard_changes(page)
+        assert stored_draft(page) is not None
         page.locator("#sign-out").get_by_role("button", name="Sign out").click()
         expect(page.get_by_role("heading", name="Signed out")).to_be_visible()
+        assert stored_draft(page) is None
         page.goto(f"{server.url}/")
         expect(page.locator("input[name=token]")).to_be_visible()
         assert not page.errors
