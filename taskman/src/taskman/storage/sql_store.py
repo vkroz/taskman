@@ -270,6 +270,16 @@ class SqlStore:
             self._activity(row_id, "created", None, title, now)
             return self._load(row_id)[0]
 
+    def create_project(self, key: str, name: str) -> dict[str, str] | None:
+        """One statement checks and inserts, so two concurrent creates of one key give one project."""
+        with self.lock():
+            row = self._q(
+                "INSERT INTO projects (key, name, created_at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING "
+                "RETURNING key, name",
+                (key, name, _now()),
+            ).fetchone()
+        return {"key": row[0], "name": row[1]} if row else None
+
     def save(self, item_id: str, metadata: dict[str, Any], body: str) -> Item:
         with self.lock():
             row_id = self._require(item_id)

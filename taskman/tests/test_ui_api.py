@@ -182,6 +182,29 @@ def test_create_filter_and_show_a_bugfix(api):
                                       status=400)["error"]
 
 
+def test_create_a_project_without_items(api, store):
+    _create(api, "First", project="TM")
+    assert api("/api/projects", {"key": "OPS", "name": " Ops tools "}, status=201) == {"key": "OPS", "name": "Ops tools"}
+    projects = api.query(view="")["projects"]
+    assert projects[-1] == {"key": "OPS", "name": "Ops tools", "open": 0}
+    assert _create(api, "Plan", project="OPS") == "OPS-1"
+
+
+@pytest.mark.parametrize(("key", "name", "field", "text"), [
+    ("OPS", "", "name", "Enter a name."),
+    ("OPS", "   ", "name", "Enter a name."),
+    ("1AB", "Name", "key", "A key starts with a letter."),
+    ("A", "Name", "key", "A key has 2 to 10 letters or digits."),
+    ("ab", "Name", "key", "A key has 2 to 10 letters or digits."),
+    ("ABCDEFGHIJK", "Name", "key", "A key has 2 to 10 letters or digits."),
+    ("TM", "Again", "key", "Project TM exists."),
+])
+def test_a_refused_project_names_the_field_and_creates_nothing(api, store, key, name, field, text):
+    _create(api, "First", project="TM")
+    assert api("/api/projects", {"key": key, "name": name}, status=400) == {"error": text, "field": field}
+    assert store.projects() == [{"key": "TM", "name": "TM"}]
+
+
 def test_sort_by_type_follows_the_type_order_not_the_names(api):
     # TASKMAN-39: epic, feat, task, bugfix, as in the type filter; descending reverses it.
     keys = {kind: _create(api, kind.title(), type=kind, project="TM") for kind in ("bugfix", "task", "feat", "epic")}

@@ -140,6 +140,13 @@ class Store(Protocol):
         """
         ...
 
+    def create_project(self, key: str, name: str) -> dict[str, str] | None:
+        """Store a new project without items, with next number 1, and return its ``key`` and ``name``.
+
+        Returns ``None`` and changes nothing when a project with this key exists.
+        """
+        ...
+
     def save(self, item_id: str, metadata: dict[str, Any], body: str) -> Item:
         """Replace an item's metadata and body. Status and type keep their values."""
         ...
