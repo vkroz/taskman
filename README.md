@@ -235,7 +235,7 @@ On a computer with a browser:
 taskman auth login --server https://taskman.example.com
 ```
 
-The command opens a browser. You sign in with your Google account, and the CLI saves its own token for this computer. Every later command works through the server. `taskman auth status` shows the server and your email address. Without a server, it shows the local database that Taskman uses. `taskman auth logout` revokes the token and removes it.
+The command opens a browser. You sign in with your Google account, and the CLI saves its own token for this computer. The server becomes the current context, and every later command works through it. `taskman auth status` prints `Logged in to URL as PERSON (context NAME).` Without a server, it shows the local database that Taskman uses. `taskman auth logout` revokes the token and removes it. The context stays, so `taskman auth login` with no options logs in to it again.
 
 On a machine without a browser, for example a cloud virtual machine:
 
@@ -244,7 +244,27 @@ On a machine without a browser, for example a cloud virtual machine:
 
 An agent cloud environment sets `TASKMAN_SERVER_URL` and `TASKMAN_TOKEN` instead, as [Connect an agent cloud environment](#connect-an-agent-cloud-environment) shows. `TASKMAN_TOKEN` wins over a saved login.
 
-The person of the token is the author of each change. With `--actor claude`, the author is `claude for ada@example.com`. Taskman reads `TASKMAN_SERVER_URL` and `TASKMAN_TOKEN` from the environment only, never from a `.env` file. The address must start with `https://`, unless the server runs on the same computer. The CLI keeps its login in `~/.config/taskman/credentials.json`, which only you can read. A token expires after 90 days.
+The person of the token is the author of each change. With `--actor claude`, the author is `claude for ada@example.com`. Taskman reads `TASKMAN_SERVER_URL` and `TASKMAN_TOKEN` from the environment only, never from a `.env` file. The address must start with `https://`, unless the server runs on the same computer. The CLI keeps its tokens in `~/.config/taskman/credentials.json`, which only you can read. A token expires after 90 days.
+
+### Use several servers
+
+The CLI keeps each server as a context: a name, the backend kind `taskman` and the server address, as `kubectl config` does. The file `~/.config/taskman/config.toml` (`$XDG_CONFIG_HOME/taskman/` when that variable is set) holds the contexts and the name of the current one. It holds no token. A context here is a server; it is not `taskman context KEY`, which shows the state of a work item.
+
+```bash
+taskman config set-context work --server https://taskman.example.com   # add a context; the first one becomes current
+taskman config use-context work      # make it current; later commands use its server
+taskman config get-contexts          # list the contexts; * marks the current one, TOKEN shows saved or none
+taskman config current-context       # print the name of the current context
+taskman config delete-context work   # remove a context; its saved token stays
+```
+
+`set-context` does not log in. Run `taskman auth login` to log in to the current context. `taskman auth login --server URL` uses the first context with that server, or adds one. The new name is `local` for a server on this computer. For another server, it is the host name, plus `-PORT` when the address names a port, for example `taskman.example.com-8443`. That context becomes current.
+
+`delete-context` keeps the token, because it can still be valid on the server. When no other context uses that server, the command warns and names how to revoke the token: `taskman auth login --server URL`, then `taskman auth logout`.
+
+`TASKMAN_SERVER_URL` and `TASKMAN_TOKEN` win over the current context. `taskman auth status` then prints `(from TASKMAN_SERVER_URL)` in place of the context name.
+
+A login file from an earlier CLI names one server. The first command creates `config.toml` with one current context for that server, and changes nothing in the login file. The login file keeps a `server` key equal to the server of the current context, so an earlier CLI on the same computer uses the same server.
 
 ### Manage your tokens
 
@@ -300,7 +320,7 @@ Browser login signs people in to the CLI, to the `/auth/token` page and to the w
 
 **`taskmanctl init` says that Docker does not answer.** Start Docker, then run `taskmanctl init` again.
 
-**`taskmanctl init` says that the CLI is logged in to another server.** Run `taskmanctl init --switch` to make the CLI use the local server. The login to the other server stays saved: `taskman auth login --server URL` switches back.
+**`taskmanctl init` says that the current context names another server.** Run `taskmanctl init --switch` to make the context `local` current. The other context and its login stay saved: `taskman config use-context NAME` switches back.
 
 **`taskmanctl init` says that a Docker volume holds a database from an earlier setup.** Earlier instructions ran `docker compose up` in the `taskman/` folder of a checkout. To keep that data, copy its password file, then run `taskmanctl init` again:
 
@@ -329,7 +349,8 @@ codex plugin add tm@taskman
 | --- | --- |
 | `uv tool list --show-version-specifiers` | The source of the CLI. `...taskman.git@main#...` is the production branch. Without `@main`, the CLI came from the default branch of the repository, `staging`. A path is a local checkout. |
 | `cat "$(uv tool dir)"/taskman/lib/python*/site-packages/taskman-*.dist-info/direct_url.json` | The commit of a CLI that uv installed from git, in `commit_id`. |
-| `taskman auth status` | The server of the CLI, from a saved login in `~/.config/taskman/credentials.json` or from `TASKMAN_SERVER_URL`. |
+| `taskman auth status` | The server of the CLI, from the current context in `~/.config/taskman/config.toml` or from `TASKMAN_SERVER_URL`. |
+| `taskman config get-contexts` | The contexts of the CLI, and whether a token is saved for each. |
 | `claude plugin list` and `codex plugin list` | The installed `tm@taskman` plugin, its version and, for Claude Code, its scope. |
 | `claude plugin marketplace list` and `codex plugin marketplace list` | The source of the `taskman` marketplace of each host. |
 
@@ -373,11 +394,11 @@ Then paste the new token into the browser. If you ran `docker compose down -v` f
 | The server image | `docker images \| grep taskman` | `docker rmi taskman:local` |
 | An old SQLite database | `ls ~/.local/share/taskman/taskman.db` | `rm` of that file |
 | A password file of an earlier `docker compose` setup | `ls taskman/.secrets` in the checkout | `rm -rf taskman/.secrets` |
-| The saved logins of the CLI | `taskman auth status` shows the active server. The file `~/.config/taskman/credentials.json` holds the tokens: do not print it. | `taskman auth logout` for the active server |
+| The contexts and saved logins of the CLI | `taskman config get-contexts` shows the contexts. The file `~/.config/taskman/credentials.json` holds the tokens: do not print it. | `taskman auth logout` for the current context, then `taskman config delete-context NAME` |
 | The plugin and its marketplace | `claude plugin list`, `codex plugin list` | [Remove Taskman](#troubleshooting) |
 | Copies of the skills | `ls .agents/skills` | `rm -rf` of the copies, after you compare them |
 
-**The CLI was logged in to another server before I ran `taskmanctl init`. What happened to that login?** `init` stops with `taskmanctl init --switch`. With `--switch`, the CLI uses the local server. The other login stays saved. `taskman auth logout` removes only the login to the active server, and the CLI then has no active server. `taskman auth login --server URL` makes a saved or new server active again.
+**The current context named another server before I ran `taskmanctl init`. What happened to it?** `init` stops with `taskmanctl init --switch`. With `--switch`, the context `local` becomes current. The other context and its login stay saved. `taskman config use-context NAME` makes it current again. `taskman auth logout` removes only the token of the current context's server. The context stays, and `taskman auth login` logs in to it again.
 
 **Why does `taskmanctl init` run again without error after a successful run?** `init` is safe to repeat. It rebuilds the image, keeps the database password, the port and the login, and upgrades the schema. It does not delete data.
 
