@@ -149,12 +149,12 @@ def test_bad_input_gets_an_error_and_the_channel_stays_up(client):
 
 
 def test_a_store_error_during_watch_is_a_tool_error(sqlite_db, monkeypatch, tmp_path):
-    monkeypatch.setenv("TASKMAN_DATABASE_URL", f"sqlite://{tmp_path / 'missing.db'}")
+    # sqlite_db sets no server: the store cannot open, and the channel stays up.
     client = Client()
     try:
         client.request("initialize")
         answer = client.request("tools/call", {"name": "watch", "arguments": {"key": "TM-1"}})["result"]
-        assert answer["isError"] and "no local database" in answer["content"][0]["text"]
+        assert answer["isError"] and "No Taskman server is set" in answer["content"][0]["text"]
         assert client.request("ping")["result"] == {}
     finally:
         client.close()

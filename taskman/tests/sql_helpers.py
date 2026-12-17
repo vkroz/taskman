@@ -1,4 +1,4 @@
-"""CLI helpers for tests on the SQLite database of the ``sqlite_env`` fixture."""
+"""CLI helpers for tests through the server of the ``sqlite_env`` fixture."""
 from __future__ import annotations
 
 import json
@@ -11,7 +11,7 @@ from taskman.ctl import app as ctl_app
 runner = CliRunner()
 
 # The commands of `taskmanctl`; every other command belongs to `taskman`.
-CTL_COMMANDS = {"init", "start", "stop", "restart", "status", "logs", "db", "serve"}
+CTL_COMMANDS = {"init", "start", "stop", "restart", "status", "logs", "db", "serve", "token"}
 
 
 def app_for(args) -> object:

@@ -23,7 +23,7 @@ from taskman.storage.accounts import KIND_NAMES
 from taskman.storage.config import Config, Context, check_name, load_config, save_config
 from taskman.storage.credentials import saved_token
 from taskman.storage.remote import RemoteStore, check_server_url, open_remote_store, server_url
-from taskman.storage.store import StorageConfigError, StorageError
+from taskman.storage.store import NO_SERVER, StorageConfigError, StorageError
 
 config_app = typer.Typer(
     help="Name Taskman servers as contexts and choose the current one. "
@@ -148,8 +148,7 @@ def _remote() -> RemoteStore:
     """The server of the current context, with the saved token. No server or no login ends the command."""
     try:
         if not server_url():
-            _fail("No current context. Add one: taskman config set-context NAME --server URL, "
-                  "then run: taskman auth login", 2)
+            _fail(NO_SERVER, 2)
         return open_remote_store()
     except StorageConfigError as exc:
         _fail(str(exc), 2)

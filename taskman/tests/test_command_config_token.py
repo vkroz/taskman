@@ -124,7 +124,8 @@ def test_create_needs_a_name_of_1_to_60_characters(two_persons, name):
 
 def test_the_commands_need_a_current_context_and_a_login():
     for args in (["list"], ["create", "x"], ["revoke", "1"]):
-        assert "No current context" in invoke("config", "token", *args, code=2).stderr
+        error = invoke("config", "token", *args, code=2).stderr
+        assert error.startswith("Error: No Taskman server is set.") and "taskmanctl init" in error
     invoke("config", "set-context", "work", "--server", "http://127.0.0.1:1")
     assert "Not logged in to http://127.0.0.1:1" in invoke("config", "token", "list", code=2).stderr
     save_token("http://127.0.0.1:1", "tmn_x")

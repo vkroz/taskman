@@ -372,7 +372,7 @@ def sign_in_page(next_page: str, message: str = "") -> str:
         "<h1>Sign in to Taskman</h1>" + note +
         "<p>Paste a personal access token. Make one on the Tokens page of a browser that is signed in, "
         "or with <b>taskman config token create NAME</b> on a computer that is logged in. "
-        "On the machine of the server, <b>taskman token create --person NAME</b> prints one.</p>"
+        "On the machine of the server, <b>taskmanctl token create --person NAME</b> prints one.</p>"
         "<form method=\"post\" action=\"/auth/web\">"
         f"<input type=\"hidden\" name=\"next\" value=\"{html.escape(next_page)}\">"
         "<p><label>Token <input type=\"password\" name=\"token\" autocomplete=\"off\" required autofocus "

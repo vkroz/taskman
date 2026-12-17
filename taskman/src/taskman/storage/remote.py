@@ -27,7 +27,7 @@ class TokenRefused(StorageConfigError):
 
 
 def server_url(environ: Mapping[str, str] = os.environ) -> str:
-    """The server of ``TASKMAN_SERVER_URL`` or of the current context, or an empty string for direct database use."""
+    """The server of ``TASKMAN_SERVER_URL`` or of the current context, or an empty string when no server is set."""
     url = environ.get("TASKMAN_SERVER_URL", "").strip() or load_config(environ).current_server()
     return url.strip().rstrip("/")
 

@@ -202,7 +202,7 @@ def init(
                 token = ""
         new_token = not token
         if new_token:
-            output = docker(["compose", "run", "--rm", "--no-deps", "--entrypoint", "taskman", "server", "token", "create",
+            output = docker(["compose", "run", "--rm", "--no-deps", "--entrypoint", "taskmanctl", "server", "token", "create",
                              "--person", person_name(), "--label", "taskmanctl init"], folder, capture=True)
             found = TOKEN_PATTERN.search(output)
             if not found:

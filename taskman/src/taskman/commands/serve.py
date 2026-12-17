@@ -1,9 +1,9 @@
-"""`serve` and `token create` commands — run the Taskman server and create a token in its database.
+"""`taskmanctl serve` and `taskmanctl token` — run the Taskman server and manage the tokens in its database.
 
-``serve`` and ``token create`` open the database of the storage settings
-directly. They run on the machine of the server, not on the machines that
-call it. A person manages their own tokens on the server with ``taskman config
-token`` or on the Tokens page.
+``serve`` and ``token create|list|revoke`` open the database of the storage
+settings directly. They run on the machine of the server, not on the machines
+that call it. ``taskman`` never opens a database: a person manages their own
+tokens through the server with ``taskman config token`` or on the Tokens page.
 """
 from __future__ import annotations
 
@@ -19,7 +19,8 @@ from taskman.storage.settings import storage_settings
 from taskman.storage.sql_store import SqlStore, open_sql_store
 from taskman.storage.store import StorageConfigError, StorageError
 
-token_app = typer.Typer(help="Create a token in the database of a Taskman server.", no_args_is_help=True)
+token_app = typer.Typer(help="Create, list and revoke the tokens of every person in the database of the server.",
+                        no_args_is_help=True)
 
 
 @contextmanager
@@ -82,31 +83,43 @@ def serve(
 
 @token_app.command("create")
 def token_create(
-    person: str = typer.Option(..., "--person", help="Name of the person the token stands for."),
+    person: str = typer.Option(..., "--person", help="Name of the person the token stands for. A new name adds the person."),
     label: str = typer.Option("", "--label", help="Where the token is used, for example a machine name."),
     days: int = typer.Option(90, "--days", help="Days until the token expires."),
-    database: bool = typer.Option(False, "--database", help="Create it in the database of the storage settings. "
-                                  "Needed when a server is set."),
 ) -> None:
-    """Create a personal access token for a person in the database. The token is shown one time.
-
-    With a server set, a person makes a token on the server's Tokens page or with `taskman config token create`.
-    """
+    """Create a personal access token for a person in the database. The token is shown one time."""
     from taskman.storage.accounts import create_token
-    from taskman.storage.remote import server_url
 
-    try:
-        server = "" if database else server_url()
-    except StorageConfigError as exc:
-        typer.echo(f"Error: {exc}", err=True)
-        raise typer.Exit(2) from None
-    if server:
-        # The server has no command to create a token: this would write to a local database, not to the server.
-        typer.echo(f"Error: a server is set ({server}), and `token create` does not use it. Make your token on "
-                   f"the Tokens page {server}/tokens, or run: taskman config token create NAME. "
-                   "To create a token in the database of the storage settings, add --database.", err=True)
-        raise typer.Exit(2)
     with _database() as store:
         token_id, token = create_token(store, person, label, days)
     typer.echo(f"Token {token_id} for {person.strip()}, valid for {days} days. Store it now; it is not shown again.", err=True)
     typer.echo(token)
+
+
+@token_app.command("list")
+def token_list() -> None:
+    """List the tokens of every person in the database, oldest first. Never shows a token's value."""
+    from taskman.storage.accounts import KIND_NAMES, list_tokens
+
+    with _database() as store:
+        rows = list_tokens(store)
+    if not rows:
+        typer.echo("(no tokens)")
+    for row in rows:
+        state = f"revoked {row['revoked_at']}" if row["revoked_at"] else "not revoked"
+        typer.echo(f"{row['id']}  {row['person']}  {row['label'] or '-'}  {KIND_NAMES.get(row['kind'], row['kind'])}  "
+                   f"created {row['created_at']}  last used {row['last_used_at'] or 'never'}  "
+                   f"expires {row['expires_at'] or 'never'}  {state}")
+
+
+@token_app.command("revoke")
+def token_revoke(token_id: int = typer.Argument(..., help="Token ID from `taskmanctl token list`.")) -> None:
+    """Revoke the token of any person in the database. The next call with it is refused."""
+    from taskman.storage.accounts import revoke_token
+
+    with _database() as store:
+        revoked = revoke_token(store, token_id)
+    if not revoked:
+        typer.echo(f"Error: no active token has the ID {token_id}.", err=True)
+        raise typer.Exit(1)
+    typer.echo(f"Revoked token {token_id}.")

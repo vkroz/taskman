@@ -66,9 +66,9 @@ def run(*args):
 
 def test_taskmanctl_lists_the_server_commands():
     names = set(get_command(app).commands)
-    assert {"init", "start", "stop", "restart", "status", "logs", "db"} <= names
+    assert {"init", "start", "stop", "restart", "status", "logs", "db", "token"} <= names
     help_text = run("--help").output
-    for name in ("init", "start", "stop", "restart", "status", "logs", "db"):
+    for name in ("init", "start", "stop", "restart", "status", "logs", "db", "token"):
         assert f" {name} " in help_text
     # The server image runs the hidden `serve`; people use `start`.
     assert " serve " not in help_text
@@ -76,7 +76,83 @@ def test_taskmanctl_lists_the_server_commands():
 
 def test_taskman_has_no_server_commands():
     names = set(get_command(taskman_app).commands)
-    assert not names & {"init", "serve", "url", "db", "start", "stop", "restart", "status", "logs"}
+    assert not names & {"init", "serve", "url", "db", "start", "stop", "restart", "status", "logs", "token"}
+
+
+# ---- taskmanctl token: the tokens of every person, in the database directly ----
+
+
+def test_token_commands_create_list_and_revoke(sqlite_db, monkeypatch):
+    from taskman.storage.accounts import list_tokens
+    from taskman.storage.sql_store import open_sql_store
+    from tests.conftest import RunningServer
+    from tests.sql_helpers import new, show
+
+    result = run("token", "create", "--person", "Ada", "--label", "laptop", "--days", "30")
+    assert result.exit_code == 0, result.output
+    token = result.stdout.strip()
+    assert token.startswith("tmn_") and "valid for 30 days" in result.output
+    store = open_sql_store(sqlite_db)
+    try:
+        (row,) = list_tokens(store)
+    finally:
+        store.close()
+    assert (row["person"], row["label"], row["kind"]) == ("Ada", "laptop", "personal_access_token")
+    assert row["expires_at"] and token not in json.dumps(row)
+
+    running = RunningServer(sqlite_db, person="Bo")  # adds a token of another person
+    try:
+        listed = run("token", "list")
+        assert listed.exit_code == 0, listed.output
+        lines = listed.output.splitlines()
+        assert [line.split()[:3] for line in lines] == [[str(row["id"]), "Ada", "laptop"], [str(running.token_id), "Bo", "-"]]
+        assert "personal access token" in lines[0] and "not revoked" in lines[0] and token not in listed.output
+
+        # The token works for a login against a server on that database.
+        monkeypatch.delenv("TASKMAN_TOKEN", raising=False)
+        login = CliRunner().invoke(taskman_app, ["auth", "login", "--server", running.url, "--with-token"],
+                                   input=token + "\n")
+        assert login.exit_code == 0 and "as Ada" in login.output, login.output
+        assert new("By Ada") == "TM-1"
+        assert show("TM-1")["frontmatter"]["created_by"] == "Ada"
+
+        revoked = run("token", "revoke", str(row["id"]))
+        assert revoked.exit_code == 0 and revoked.output == f"Revoked token {row['id']}.\n"
+        assert "revoked " in run("token", "list").output.splitlines()[0]
+        refused = CliRunner().invoke(taskman_app, ["list"])
+        assert refused.exit_code == 2 and "refused the token" in refused.output
+    finally:
+        running.stop()
+
+
+def test_token_revoke_of_an_unknown_or_revoked_token_exits_1(sqlite_db):
+    assert run("token", "list").output == "(no tokens)\n"
+    result = run("token", "revoke", "7")
+    assert result.exit_code == 1 and result.output == "Error: no active token has the ID 7.\n"
+    token_id = run("token", "create", "--person", "Ada").output.split()[1]
+    assert run("token", "revoke", token_id).exit_code == 0
+    assert run("token", "revoke", token_id).exit_code == 1
+
+
+def test_token_commands_reach_every_token_while_a_server_is_set(sqlite_db, monkeypatch):
+    from tests.conftest import RunningServer
+
+    running = RunningServer(sqlite_db, person="Vlad")
+    try:
+        monkeypatch.setenv("TASKMAN_SERVER_URL", running.url)
+        monkeypatch.setenv("TASKMAN_TOKEN", running.token)
+        created = run("token", "create", "--person", "Ada", "--label", "build-vm")
+        assert created.exit_code == 0 and created.stdout.strip().startswith("tmn_")
+        assert [line.split()[1] for line in run("token", "list").output.splitlines()] == ["Vlad", "Ada"]
+    finally:
+        running.stop()
+
+
+def test_token_create_reports_wrong_input(sqlite_db):
+    for args, message, code in ((["--person", " "], "1 to 60 characters", 1), (["--person", "Ada", "--days", "0"], "1 day or more", 1),
+                                ([], "Missing option '--person'", 2)):
+        result = run("token", "create", *args)
+        assert result.exit_code == code and message in result.output, result.output
 
 
 def test_start_runs_the_database_and_the_server_but_not_the_upgrade(docker, stack_folder):

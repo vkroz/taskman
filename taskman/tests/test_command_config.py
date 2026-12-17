@@ -136,7 +136,7 @@ def test_an_earlier_login_to_a_remote_server_gets_the_host_name(sqlite_db):
 def test_a_login_file_without_a_server_creates_no_configuration(sqlite_db):
     credentials_path().parent.mkdir(parents=True)
     credentials_path().write_text(json.dumps({"tokens": {WORK: "tmn_work"}}))
-    run("list")
+    assert "No Taskman server is set" in run("list", code=2)
     assert not config_path().exists()
 
 

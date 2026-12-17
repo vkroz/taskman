@@ -61,7 +61,7 @@ def test_init_starts_the_stack_saves_a_login_and_prints_the_ui_token(docker):
         "TASKMAN_ADMINS=ada@example.com\n")
     assert len((folder / "secrets/db_password").read_text().strip()) >= 24
     assert ["compose", "up", "--detach", "--build", "--wait"] in docker.calls
-    assert ["compose", "run", "--rm", "--no-deps", "--entrypoint", "taskman", "server", "token", "create",
+    assert ["compose", "run", "--rm", "--no-deps", "--entrypoint", "taskmanctl", "server", "token", "create",
             "--person", "ada@example.com", "--label", "taskmanctl init"] in docker.calls
     assert load_credentials() == {"server": "http://127.0.0.1:8080", "tokens": {"http://127.0.0.1:8080": TOKEN}}
     config = load_config()

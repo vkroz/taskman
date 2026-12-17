@@ -22,7 +22,6 @@ from taskman.commands.queries import dependents as _dependents
 from taskman.commands.queries import ready as _ready
 from taskman.commands.queries import waiting_on as _waiting_on
 from taskman.commands.search import search as _search
-from taskman.commands.serve import token_app
 from taskman.commands.auth import auth_app
 from taskman.commands.config import config_app
 from taskman.commands.show import show as _show
@@ -31,7 +30,6 @@ from taskman.commands.context import activity, assign, comment, context, update,
 from taskman.model.locking import mutating
 from taskman.storage.settings import load_env_file
 from taskman.storage.remote import remote_settings, server_url
-from taskman.storage.settings import storage_settings
 from taskman.storage.store import StorageConfigError, StorageError, begin_command, open_store
 from taskman.commands.channel import channel as _channel
 from taskman.commands.locate import locate as _locate
@@ -45,16 +43,16 @@ app = typer.Typer(
 )
 
 
-# Commands that work without storage settings, so a wrong setting can be fixed.
-# `token` opens the server's database itself and reports its own errors.
-_NO_STORAGE = {"help", "version", "install", "token", "auth", "config"}
+# Commands that work without a server, so a wrong setting can be fixed.
+_NO_STORAGE = {"help", "version", "install", "auth", "config"}
 
 
 @app.callback()
 def _root(ctx: typer.Context) -> None:
     """Root callback. Forces typer multi-command mode so subcommands are
     dispatched, not collapsed into a single root command. Loads ``.env`` and
-    rejects wrong storage settings before a command runs.
+    rejects wrong server settings before a command runs. With no server set, a
+    command fails when it first opens the store, so ``--help`` still works.
     """
     load_env_file()
     if ctx.invoked_subcommand in _NO_STORAGE:
@@ -62,8 +60,6 @@ def _root(ctx: typer.Context) -> None:
     try:
         if server_url():
             remote_settings()
-        else:
-            storage_settings()
     except StorageConfigError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(2) from None
@@ -72,7 +68,7 @@ def _root(ctx: typer.Context) -> None:
 
 
 def _storage_errors(command):
-    """Report a database that cannot be opened (missing, wrong schema) as a settings error: exit 2.
+    """Report a settings error, for example no server set, as ``Error: ...``: exit 2.
 
     Report another storage error, for example an error answer of the server, as ``Error: ...``: exit 1.
     Report an unknown item key the same way in every command: ``Error: item not found: KEY``, exit 1.
@@ -129,7 +125,6 @@ app.command("channel")(_channel)
 app.command("locate")(_storage_errors(_locate))
 # --- auxiliary or temporary commands ---
 app.command("convert")(_storage_errors(mutating(_convert)))
-app.add_typer(token_app, name="token")
 app.add_typer(auth_app, name="auth")
 app.add_typer(config_app, name="config")
 

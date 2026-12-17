@@ -13,8 +13,8 @@ from tests.workspace_server import WorkspaceServer
 
 
 @pytest.fixture
-def store(sqlite_db):
-    store = open_sql_store(sqlite_db, actor="pytest")
+def store(sqlite_env):
+    store = open_sql_store(sqlite_env, actor="pytest")
     yield store
     store.close()
 

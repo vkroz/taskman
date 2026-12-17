@@ -27,8 +27,7 @@ from taskman.storage.config import Context, load_config, name_for_address, save_
 from taskman.storage.credentials import credentials_path, forget_token, save_token, saved_token
 from taskman.storage.accounts import MACHINE_LOGIN
 from taskman.storage.remote import RemoteStore, TokenRefused, check_server_url, remote_settings, server_url
-from taskman.storage.settings import storage_settings
-from taskman.storage.store import StorageConfigError, StorageError
+from taskman.storage.store import NO_SERVER, StorageConfigError, StorageError
 
 auth_app = typer.Typer(help="Log in to a Taskman server.", no_args_is_help=True)
 
@@ -181,15 +180,7 @@ def status() -> None:
     except StorageConfigError as exc:
         _fail(str(exc))
     if not url:
-        try:
-            settings = storage_settings()
-        except StorageConfigError as exc:
-            _fail(str(exc))
-        if settings.backend == "sqlite":
-            missing = "" if settings.sqlite_path.is_file() else " That file does not exist."
-            typer.echo(f"No Taskman server is set. Taskman uses the SQLite database at {settings.sqlite_path}.{missing}")
-        else:
-            typer.echo("No Taskman server is set. Taskman uses the Postgres database of the storage settings.")
+        typer.echo(NO_SERVER)
         raise typer.Exit(1)
     source = "TASKMAN_TOKEN" if os.environ.get("TASKMAN_TOKEN", "").strip() else str(credentials_path())
     try:

@@ -1,4 +1,4 @@
-"""CLI commands on the sqlite backend: keys, projects, comments, assignees, labels and activity."""
+"""CLI commands through a server on SQLite: keys, projects, comments, assignees, labels and activity."""
 from __future__ import annotations
 
 import json
@@ -10,20 +10,21 @@ import pytest
 from typer.testing import CliRunner
 
 from taskman.cli import app
-from taskman.storage.sql_store import default_actor
 from tests import sql_helpers
 from tests.sql_helpers import app_for
 
 runner = CliRunner()
 
 
-def _env(monkeypatch, tmp_path, name="taskman.db") -> None:
+# The person of the token of the sqlite_env server: the author of a change without --actor.
+PERSON = "Vlad"
+
+
+def _no_server(monkeypatch, tmp_path) -> None:
     monkeypatch.chdir(tmp_path)
     for key in list(os.environ):
-        if key.startswith("TASKMAN_"):
+        if key.startswith("TASKMAN_") and key != "TASKMAN_TEST_DATABASE_URL":
             monkeypatch.delenv(key)
-    monkeypatch.setenv("TASKMAN_BACKEND", "sqlite")
-    monkeypatch.setenv("TASKMAN_DATABASE_URL", f"sqlite://{tmp_path / name}")
 
 
 def run(*args, input=None, code=0):
@@ -34,9 +35,8 @@ def run(*args, input=None, code=0):
 
 
 @pytest.fixture
-def cli(tmp_path, monkeypatch):
-    _env(monkeypatch, tmp_path)
-    run("db", "upgrade")
+def cli(sqlite_env, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     return run
 
 
@@ -50,22 +50,6 @@ def _comment(item, kind, text="text", result=None, actor="pytest"):
 
 
 # ---- settings and connections ----------------------------------------------
-
-
-def test_commands_need_the_schema(tmp_path, monkeypatch):
-    _env(monkeypatch, tmp_path)
-    assert "taskmanctl init" in run("list", code=2)
-    run("db", "upgrade")
-    assert run("list").strip() == "(no items)"
-
-
-def test_each_command_uses_the_configured_database(tmp_path, monkeypatch):
-    _env(monkeypatch, tmp_path, "first.db")
-    run("db", "upgrade")
-    run("new", "--title", "In first", "--project", "TM")
-    _env(monkeypatch, tmp_path, "second.db")
-    run("db", "upgrade")
-    assert run("list").strip() == "(no items)"
 
 
 def test_a_write_does_not_wait_for_its_own_lock(cli):
@@ -100,7 +84,7 @@ def test_edit_on_the_command_line_needs_a_reason(cli):
 def test_new_prints_keys_and_needs_a_project(cli):
     assert "needs a project key" in cli("new", "--title", "Orphan", code=1)
     assert "uppercase" in cli("new", "--title", "Bad", "--project", "tm", code=2)
-    assert _json("new", "--title", "Epic", "--type", "epic", "--project", "TM", "--json") == {"id": "TM-1", "path": "sqlite:TM-1"}
+    assert _json("new", "--title", "Epic", "--type", "epic", "--project", "TM", "--json") == {"id": "TM-1", "path": "server:TM-1"}
     assert cli("new", "--title", "Child", "--parent", "TM-1") == "TM-2\n"
     assert cli("update", "TM-2", "--body-file", "-", input="Spec.\n") == "TM-2\n"
     assert _json("show", "TM-2", "--json")["frontmatter"]["project"] == "TM"
@@ -139,9 +123,9 @@ def test_comment_record_alias_and_default_author(cli):
     assert "result" in cli("comment", "TM-1", "--kind", "decision", "--result", "pass", "--body-file", "-", input="x", code=2)
     journal = _json("show", "TM-1", "--json")["frontmatter"]["journal"]
     assert [(e["kind"], e["actor"], e["text"], e.get("result")) for e in journal] == [
-        ("decision", "alice", "Chose SQLite", None),
-        ("progress", default_actor(), "Half done", None),
-        ("verification", "pytest", "Tests pass", "pass"),
+        ("decision", "alice for Vlad", "Chose SQLite", None),
+        ("progress", PERSON, "Half done", None),
+        ("verification", "pytest for Vlad", "Tests pass", "pass"),
     ]
     assert [e["revision"] for e in journal] == [1, 2, 2]
 
@@ -154,9 +138,9 @@ def test_comment_takes_the_text_inline_or_from_a_file(cli, tmp_path):
     cli("comment", "TM-1", "--kind", "progress", "--body-file", tmp_path / "note.md")
     journal = _json("show", "TM-1", "--json")["frontmatter"]["journal"]
     assert [(e["kind"], e["actor"], e["text"]) for e in journal] == [
-        ("progress", default_actor(), "Short note"),
-        ("decision", "alice", "Inline alias"),
-        ("progress", default_actor(), "From a file"),
+        ("progress", PERSON, "Short note"),
+        ("decision", "alice for Vlad", "Inline alias"),
+        ("progress", PERSON, "From a file"),
     ]
 
 
@@ -286,11 +270,11 @@ def test_activity_records_each_change_with_its_author(cli):
     _comment("TM-1", "decision")
     entries = _json("activity", "TM-1", "--json")
     assert [(e["field"], e["author"]) for e in entries] == [
-        ("created", "alice"), ("assignee", "bob"), ("labels", default_actor()),
+        ("created", "alice for Vlad"), ("assignee", "bob for Vlad"), ("labels", PERSON),
     ]
     assert (entries[1]["old"], entries[1]["new"]) == (None, "codex")
     text = cli("activity", "TM-1")
-    assert "bob  assignee: - -> codex" in text
+    assert "bob for Vlad  assignee: - -> codex" in text
     assert _json("context", "TM-1")["activity"] == entries
     assert "item not found" in cli("activity", "TM-9", code=1)
 
@@ -303,7 +287,7 @@ def test_close_and_convert_name_children_by_key(cli):
     cli("new", "--title", "Child", "--parent", "TM-1")
     assert "has children: TM-2" in cli("convert", "TM-1", "task", code=1)
     output = cli("close", "TM-1", code=1)
-    assert "  TM-2" in output and "sqlite:" not in output
+    assert "  TM-2" in output and "server:" not in output
     sql_helpers.finalize("TM-1")
     sql_helpers.finalize("TM-2")
     for key in ("TM-2", "TM-1"):
@@ -314,23 +298,22 @@ def test_close_and_convert_name_children_by_key(cli):
     assert [e["field"] for e in _json("activity", "TM-1", "--json")][-1] == "status"
 
 
-def test_command_help_needs_no_database(tmp_path, monkeypatch):
-    _env(monkeypatch, tmp_path)
+def test_command_help_needs_no_server(tmp_path, monkeypatch):
+    _no_server(monkeypatch, tmp_path)
     for command in ("depend", "label", "list", "new"):
         assert "Usage" in run(command, "--help")
-    assert not (tmp_path / "taskman.db").exists()
 
 
-def test_a_missing_database_is_reported_and_not_created(tmp_path, monkeypatch):
-    _env(monkeypatch, tmp_path)
+def test_without_a_server_commands_name_how_to_set_one_and_create_no_database(tmp_path, monkeypatch):
+    _no_server(monkeypatch, tmp_path)
+    monkeypatch.setenv("TASKMAN_DATABASE_URL", f"sqlite://{tmp_path / 'taskman.db'}")
     for args in (("show", "TM-1"), ("list",), ("ready",), ("new", "--title", "T", "--project", "TM")):
         output = run(*args, code=2)
-        assert f"No Taskman server is set, and there is no local database at {tmp_path / 'taskman.db'}." in output, args
-        assert "run `taskman auth login --server URL`, or set TASKMAN_SERVER_URL and TASKMAN_TOKEN" in output, args
+        assert output.startswith("Error: No Taskman server is set."), args
+        assert "`taskman config set-context NAME --server URL`, then `taskman auth login`" in output, args
         assert "To start a local Taskman server in Docker, run `taskmanctl init`." in output, args
+        assert "database" not in output, args
     assert not (tmp_path / "taskman.db").exists()
-    # The server's own commands cannot use a server, so they name only the database.
+    # The server's own commands open the database, so they name only the database.
     output = run("token", "create", "--person", "Ada", code=2)
     assert "There is no Taskman database" in output and "auth login" not in output
-    run("db", "upgrade")
-    assert run("list").strip() == "(no items)"

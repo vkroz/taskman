@@ -58,7 +58,7 @@ def test_the_person_of_the_token_is_the_author(remote_env):
     assert show(key)["frontmatter"]["journal"][1]["actor"] == "Vlad"
 
 
-def test_errors_and_exit_codes_match_direct_use(remote_env):
+def test_errors_and_exit_codes_through_the_server(remote_env):
     key = new("Task")
     assert "finalize the draft" in run("close", key, code=2)
     run("assign", key, "codex")
@@ -287,69 +287,27 @@ def test_a_remote_store_offers_no_direct_writes(remote_env):
 # ---- server-side commands -------------------------------------------------
 
 
-def test_token_create_makes_a_personal_access_token_in_the_database(sqlite_db, monkeypatch):
-    from taskman.storage.accounts import list_tokens
-    from taskman.storage.settings import storage_settings
-    from taskman.storage.sql_store import open_sql_store
+@pytest.mark.parametrize("args", [["token", "create", "--person", "Ada"], ["token", "list"], ["token", "list", "--database"],
+                                  ["token", "revoke", "1"], ["token", "revoke", "1", "--database"]])
+def test_taskman_has_no_token_commands(sqlite_env, args):
+    from typer.testing import CliRunner
 
-    output = run("token", "create", "--person", "Ada", "--label", "laptop", "--days", "30")
-    token = output.strip().splitlines()[-1]
-    assert token.startswith("tmn_") and "valid for 30 days" in output
-    store = open_sql_store(storage_settings())
-    try:
-        (row,) = list_tokens(store)
-    finally:
-        store.close()
-    assert (row["person"], row["label"], row["kind"]) == ("Ada", "laptop", "personal_access_token")
-    assert row["expires_at"] and token not in json.dumps(row)
+    from taskman.cli import app
 
-    from tests.conftest import RunningServer
-
-    running = RunningServer(sqlite_db, person="Other")
-    try:
-        monkeypatch.setenv("TASKMAN_SERVER_URL", running.url)
-        monkeypatch.setenv("TASKMAN_TOKEN", token)
-        assert new("By Ada") == "TM-1"
-        assert show("TM-1")["frontmatter"]["created_by"] == "Ada"
-    finally:
-        running.stop()
-
-
-@pytest.mark.parametrize("args", [["token", "list"], ["token", "list", "--database"], ["token", "revoke", "1"],
-                                  ["token", "revoke", "1", "--database"]])
-def test_token_list_and_revoke_are_unknown_commands(sqlite_db, args):
-    assert "No such command" in run(*args, code=2)
-
-
-def test_token_create_with_a_server_set_refuses_and_names_the_token_page(remote_env):
-    # TASKMAN-41: without --database, nothing goes to the local database; the error names the server's page.
-    from taskman.storage.accounts import list_tokens
-
-    before = list_tokens(remote_env.store)
-    error = run("token", "create", "--person", "Ada", code=2)
-    assert error == (f"Error: a server is set ({remote_env.url}), and `token create` does not use it. Make your token "
-                     f"on the Tokens page {remote_env.url}/tokens, or run: taskman config token create NAME. "
-                     "To create a token in the database of the storage settings, add --database.\n")
-    assert list_tokens(remote_env.store) == before
-    token = run("token", "create", "--person", "Ada", "--label", "build-vm", "--database").splitlines()[-1]
-    assert token.startswith("tmn_")
-    assert [row["person"] for row in list_tokens(remote_env.store)] == [row["person"] for row in before] + ["Ada"]
-
-
-def test_token_create_reports_wrong_input(sqlite_db):
-    assert "1 to 60 characters" in run("token", "create", "--person", " ", code=1)
-    assert "1 day or more" in run("token", "create", "--person", "Ada", "--days", "0", code=1)
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 2 and "No such command" in result.output
 
 
 def test_server_commands_need_a_database(tmp_path, monkeypatch):
     monkeypatch.setenv("TASKMAN_DATABASE_URL", f"sqlite://{tmp_path / 'missing.db'}")
     assert "taskmanctl db upgrade" in run("token", "create", "--person", "Ada", code=2)
+    assert "taskmanctl db upgrade" in run("token", "list", code=2)
     assert "taskmanctl db upgrade" in run("serve", code=2)
     monkeypatch.setenv("PORT", "eighty")
     assert "PORT must be a number" in run("serve", code=2)
 
 
-_DATABASE_COMMANDS = (["list"], ["db", "upgrade"], ["serve"], ["token", "create", "--person", "Ada"])
+_DATABASE_COMMANDS = (["db", "upgrade"], ["serve"], ["token", "create", "--person", "Ada"], ["token", "list"])
 
 
 def test_a_file_that_is_not_a_database_is_reported_in_one_line(sqlite_db, tmp_path, monkeypatch):
@@ -359,7 +317,7 @@ def test_a_file_that_is_not_a_database_is_reported_in_one_line(sqlite_db, tmp_pa
     for command in _DATABASE_COMMANDS:
         assert run(*command, code=2) == "Error: Cannot open the Taskman database: file is not a database\n"
     monkeypatch.setenv("TASKMAN_DATABASE_URL", f"sqlite://{sqlite_db.sqlite_path}")
-    assert run("list").strip() == "(no items)"
+    assert run("token", "list").strip() == "(no tokens)"
 
 
 def test_db_upgrade_reports_a_folder_it_cannot_make_in_one_line(sqlite_db, tmp_path, monkeypatch):
@@ -397,7 +355,7 @@ def test_the_user_name_and_a_query_with_an_at_sign_do_not_hide_the_driver_reason
     pytest.importorskip("psycopg")
     monkeypatch.setenv("TASKMAN_BACKEND", "postgres")
     monkeypatch.setenv("TASKMAN_DATABASE_URL", "postgresql://u@127.0.0.1:1/unreachable_test?password=secret@pw")
-    output = run("list", code=2)
+    output = run("db", "upgrade", code=2)
     assert 'connection to server at "127.0.0.1", port 1 failed: Connection refused' in output
     assert "secret" not in output
 
