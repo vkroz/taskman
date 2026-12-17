@@ -90,12 +90,12 @@ class SqlStore:
         missing = [m.version for m in MIGRATIONS if m.version not in versions and m.version < version]
         if missing:
             raise StorageConfigError(
-                f"The database schema lacks version {', '.join(map(str, missing))}. Run: taskman db upgrade"
+                f"The database schema lacks version {', '.join(map(str, missing))}. Run: taskmanctl db upgrade"
             )
         if version < CURRENT_VERSION:
             raise StorageConfigError(
                 f"The database schema is at version {version}; Taskman needs version {CURRENT_VERSION}. "
-                "Run: taskman db upgrade"
+                "Run: taskmanctl db upgrade"
             )
         if version > CURRENT_VERSION:
             raise StorageConfigError(

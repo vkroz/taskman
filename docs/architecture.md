@@ -6,12 +6,13 @@ Taskman is one Python program. It runs as a command-line tool (CLI) and as a ser
 
 | Component | Responsibility |
 | --- | --- |
-| CLI | Reads arguments, opens one store for each command, and reports results and exit codes. |
+| CLI | `taskman`: the work-item commands of agents and people. Reads arguments, opens one store for each command, and reports results and exit codes. |
+| Server control | `taskmanctl`: sets up the local Docker stack (`init`), starts, stops, restarts and shows it (`start`, `stop`, `restart`, `status`, `logs`), and upgrades a database schema (`db upgrade`). `start` applies no schema version. |
 | Lifecycle | Checks every work-item rule: drafts, close gates, immutability, revisions, projects and dependencies. A backend does not check rules. |
 | Store interface | The operations of the storage: read, create, save, change status or type, delete, reorder, and read activity. |
 | SQL backend | Keeps items in SQLite or Postgres, with the model in [the data model](data-model.md). It changes item data from the lifecycle into rows: a changed field becomes a column update and an activity entry, a new journal entry becomes a comment, and dependencies become links. |
 | Remote store | The store of a CLI that uses a server. It sends reads and whole operations to the server over HTTP. It does not know which database the server uses. |
-| Server | `taskman serve`. It alone opens the database. It checks the token of each call, runs each operation through the lifecycle in one transaction, and answers in JSON. |
+| Server | `taskmanctl serve`, the default command of the server image. It alone opens the database. It checks the token of each call, runs each operation through the lifecycle in one transaction, and answers in JSON. |
 | Tokens | A token is a secret string that stands for one person. The database keeps only a SHA-256 fingerprint of each token. |
 | Settings | Select the server, or the backend and the connection, from environment variables and from a `.env` file at the repository root. |
 | Workspace UI | A local HTTP server and one web page. It uses the same lifecycle and store as the CLI. |
@@ -31,7 +32,7 @@ With a server, the CLI does none of these steps itself. It sends the operation a
 
 - **SQLite.** One database file. The default is `~/.local/share/taskman/taskman.db`, shared by all repositories of the user.
 - **Postgres 16.** The driver is psycopg 3, installed with the `postgres` extra. Taskman connects with a URL, or through a unix socket directory, for example the Cloud SQL socket `/cloudsql/<connection name>` on Cloud Run. The password comes from an environment variable or a mounted secret file. No error message shows a password or a URL.
-- **Schema versions.** `taskman db upgrade` applies the missing schema versions in order, in one transaction, and records each version. A version below the highest recorded one is also applied when it is missing. A store refuses a database with an older or a newer schema version, or with a missing version.
+- **Schema versions.** `taskmanctl db upgrade` applies the missing schema versions in order, in one transaction, and records each version. A version below the highest recorded one is also applied when it is missing. A store refuses a database with an older or a newer schema version, or with a missing version.
 
 ## Concurrency
 
@@ -46,7 +47,7 @@ Key numbers come from the project row in the same transaction, so two writers ne
 
 ## Server
 
-`taskman serve` listens on `127.0.0.1` and on the port in the `PORT` variable, or 8080. `--host 0.0.0.0` makes it reachable from other machines, for example in a container.
+`taskmanctl serve` (hidden from `taskmanctl --help`) listens on `127.0.0.1` and on the port in the `PORT` variable, or 8080. `--host 0.0.0.0` makes it reachable from other machines, for example in a container.
 
 - Each call under `/api/v1/` needs a token in the `Authorization: Bearer` header. A call without a valid token gets status 401 and changes nothing. `/healthz` and `/readyz` need no token.
 - `taskman token create --person NAME` creates a token and shows it one time. With a server set, it needs `--database`; without it, it refuses and names the server's `/auth/token` page. `taskman token list --database` and `taskman token revoke ID --database` manage the tokens of every person. These commands open the database directly, so they run on a machine that reaches the database, for example through the Cloud SQL Auth Proxy. A token expires after 90 days unless `--days` sets another period.
@@ -79,7 +80,7 @@ The web UI signs a browser in at `/auth/web`. With Google sign-in on, the steps 
 - One container image runs the server. The entry point is `taskman`, and the default command is `serve --host 0.0.0.0`. Other arguments run another command with the same image, for example `db upgrade`.
 - The image holds no settings. All settings come from environment variables and secret files, so the same variables work for the CLI, Docker Compose and Cloud Run.
 - On Google Cloud, the server runs on Cloud Run, and the database is Cloud SQL for PostgreSQL. Cloud Run opens the Cloud SQL unix socket in `/cloudsql/<connection name>`. It sets the database password, and the OAuth client secret of browser login, as environment variables from Secret Manager.
-- A Cloud Run job runs `taskman db upgrade` before a new image serves traffic. The server does not start with an older schema, so a deploy without the upgrade fails and the previous revision continues to serve.
+- A Cloud Run job runs `taskmanctl db upgrade` before a new image serves traffic. The server does not start with an older schema, so a deploy without the upgrade fails and the previous revision continues to serve.
 - The service accepts calls from any address, and Cloud Run does not check the caller's Google identity. Taskman checks the token of each call. Thus agent machines need no cloud credentials.
 - [`deploy/gcp/bootstrap.sh`](../deploy/gcp/bootstrap.sh) sets up a Google Cloud project once: the database and its user, the secrets, the server service account and its roles, and the public service. An operator runs [`deploy/gcp/deploy.sh`](../deploy/gcp/deploy.sh) by hand: it builds and pushes the image of the current commit, runs the upgrade job with it, then deploys the service with the same image.
 - The GitHub Actions workflow `ci.yml` (continuous integration) tests each pull request. GitHub Actions does not deploy: the logs of this public repository are public.
@@ -91,7 +92,7 @@ The web UI signs a browser in at `/auth/web`. With Google sign-in on, the steps 
 
 ## Workspace UI
 
-Only the Taskman server serves the page: at `/` and at `/items/KEY`, the address that Copy link gives. It also runs the workspace API. `taskman url` prints the address of the server that the CLI uses. The page polls the server every 5 seconds. All server threads share one store, and the store serializes access to its connection. A request needs the session cookie of a signed-in browser; a page request without it goes to `/auth/web` and comes back after the sign-in. The person of the session is the author of each change. A request that changes data must send the `X-Taskman` header and an `Origin` with the same scheme, host and port as the server, so another site cannot make a signed-in browser change data. The page has a Content Security Policy that allows only its own inline script and styles and calls to the same server.
+Only the Taskman server serves the page: at `/` and at `/items/KEY`, the address that Copy link gives. It also runs the workspace API. `taskman auth status` prints the address of the server that the CLI uses; `taskmanctl status` prints the address of the local server. The page polls the server every 5 seconds. All server threads share one store, and the store serializes access to its connection. A request needs the session cookie of a signed-in browser; a page request without it goes to `/auth/web` and comes back after the sign-in. The person of the session is the author of each change. A request that changes data must send the `X-Taskman` header and an `Origin` with the same scheme, host and port as the server, so another site cannot make a signed-in browser change data. The page has a Content Security Policy that allows only its own inline script and styles and calls to the same server.
 
 ## Limits
 

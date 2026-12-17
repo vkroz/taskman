@@ -13,7 +13,7 @@
 # buildx; cloud-build builds the committed files of taskman/ with Cloud Build. The
 # steps:
 #
-# 1. Update the schema job and run it: taskman db upgrade creates or upgrades the
+# 1. Update the schema job and run it: taskmanctl db upgrade creates or upgrades the
 #    schema. When it fails, the deployment stops: the job has the new image, and the
 #    service keeps its current image.
 # 2. Deploy the service. It is public: Cloud Run does not check IAM for callers, and

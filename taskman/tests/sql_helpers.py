@@ -6,13 +6,22 @@ import json
 from typer.testing import CliRunner
 
 from taskman.cli import app
+from taskman.ctl import app as ctl_app
 
 runner = CliRunner()
+
+# The commands of `taskmanctl`; every other command belongs to `taskman`.
+CTL_COMMANDS = {"init", "start", "stop", "restart", "status", "logs", "db", "serve"}
+
+
+def app_for(args) -> object:
+    """The CLI app that has the command ``args[0]``."""
+    return ctl_app if args and str(args[0]) in CTL_COMMANDS else app
 
 
 def run(*args, input: str | None = None, code: int | None = 0) -> str:
     """Run a CLI command; check its exit code unless ``code`` is None. Returns stdout and stderr."""
-    result = runner.invoke(app, [str(a) for a in args], input=input)
+    result = runner.invoke(app_for(args), [str(a) for a in args], input=input)
     if code is not None:
         assert result.exit_code == code, result.output
     return result.output

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from taskman.cli import app
+from taskman.ctl import app
 from taskman.commands import init as module
 from taskman.storage.credentials import load_credentials, save_login
 
@@ -58,8 +58,8 @@ def test_init_starts_the_stack_saves_a_login_and_prints_the_ui_token(docker):
         "TASKMAN_BUILD_CONTEXT=https://github.com/vkroz/taskman.git#abc:taskman\nTASKMAN_PORT=8080\n")
     assert len((folder / "secrets/db_password").read_text().strip()) >= 24
     assert ["compose", "up", "--detach", "--build", "--wait"] in docker.calls
-    assert ["compose", "run", "--rm", "--no-deps", "server", "token", "create",
-            "--person", "ada@example.com", "--label", "taskman init"] in docker.calls
+    assert ["compose", "run", "--rm", "--no-deps", "--entrypoint", "taskman", "server", "token", "create",
+            "--person", "ada@example.com", "--label", "taskmanctl init"] in docker.calls
     assert load_credentials() == {"server": "http://127.0.0.1:8080", "tokens": {"http://127.0.0.1:8080": TOKEN}}
     assert "The Taskman server runs at http://127.0.0.1:8080." in result.output
     assert f"paste this token. It is shown only now:\n{TOKEN}" in result.output
@@ -83,7 +83,7 @@ def test_init_refuses_to_replace_the_login_to_another_server(docker):
     save_login("https://taskman.example.com", "tmn_other")
     result = run()
     assert result.exit_code == 1
-    assert "The CLI is logged in to https://taskman.example.com. To make it use the local server, run: taskman init --switch." in result.output
+    assert "The CLI is logged in to https://taskman.example.com. To make it use the local server, run: taskmanctl init --switch." in result.output
     assert docker.calls == []
     result = run("--switch")
     assert result.exit_code == 0, result.output
@@ -96,7 +96,7 @@ def test_init_names_another_port_when_its_port_is_in_use(docker, monkeypatch):
     monkeypatch.setattr(module, "port_free", lambda port: False)
     result = run()
     assert result.exit_code == 1
-    assert "Another program uses port 8080. Choose a free port, for example: taskman init --port 8081" in result.output
+    assert "Another program uses port 8080. Choose a free port, for example: taskmanctl init --port 8081" in result.output
     assert ["compose", "up", "--detach", "--build", "--wait"] not in docker.calls
 
 
@@ -181,4 +181,4 @@ def test_the_packaged_compose_file_publishes_the_port_of_init():
 
     text = resources.files("taskman.local").joinpath("compose.yaml").read_text()
     assert '"127.0.0.1:${TASKMAN_PORT:-8080}:8080"' in text
-    assert "build: ${TASKMAN_BUILD_CONTEXT:?run taskman init}" in text
+    assert "build: ${TASKMAN_BUILD_CONTEXT:?run taskmanctl init}" in text

@@ -1,4 +1,4 @@
-"""Browser smoke tests of the workspace page against a seeded ``taskman serve`` server.
+"""Browser smoke tests of the workspace page against a seeded ``taskmanctl serve`` server.
 
 Each test drives Chromium through Playwright. A session server serves read-only
 checks; tests that change data get their own server on a copy of the seed. The
@@ -67,7 +67,7 @@ def _free_port() -> int:
 
 
 class Server:
-    """``taskman serve`` on a SQLite database file, in its own process. ``token`` signs a browser in."""
+    """``taskmanctl serve`` on a SQLite database file, in its own process. ``token`` signs a browser in."""
 
     def __init__(self, db: Path, home: Path, token: str) -> None:
         self.port = _free_port()
@@ -78,7 +78,7 @@ class Server:
                         "Cookie": f"{SESSION_COOKIE}={token}"}
         env = {k: v for k, v in os.environ.items() if not k.startswith("TASKMAN_")}
         env.update(HOME=str(home), TASKMAN_BACKEND="sqlite", TASKMAN_DATABASE_URL=f"sqlite://{db}")
-        command = [str(Path(sys.executable).with_name("taskman")), "serve", "--port", str(self.port)]
+        command = [str(Path(sys.executable).with_name("taskmanctl")), "serve", "--port", str(self.port)]
         self.process = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.monotonic() + 20
         while True:
@@ -88,7 +88,7 @@ class Server:
             except OSError:
                 if time.monotonic() > deadline or self.process.poll() is not None:
                     self.stop()
-                    raise RuntimeError("taskman serve did not start")
+                    raise RuntimeError("taskmanctl serve did not start")
                 time.sleep(0.1)
 
     def sign_in(self, page) -> None:

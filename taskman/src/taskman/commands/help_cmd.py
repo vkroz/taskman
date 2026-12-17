@@ -22,12 +22,16 @@ STORAGE
 ================================================================================
 
   Taskman keeps work items in a SQL database: SQLite (the default) or
-  Postgres. Run `taskman db upgrade` once to create the schema, and again
+  Postgres. Run `taskmanctl db upgrade` once to create the schema, and again
   after you upgrade Taskman. It does nothing when the schema is current.
 
   With TASKMAN_SERVER_URL set, or after `taskman auth login`, commands work
   through a Taskman server and open no database. `taskman auth status`
   shows which one applies.
+
+  `taskmanctl` sets up and controls the local Taskman server in Docker:
+  init, start, stop, restart, status, logs and db upgrade. Agents do not
+  need it.
 
   Taskman does not read `tasks/` Markdown files. Such files are historical
   text from earlier versions.
@@ -197,7 +201,7 @@ ENVIRONMENT
                        token of `taskman auth login`. Where a network proxy
                        adds the token to each request to the server, set
                        TASKMAN_TOKEN=proxy-injected. The proxy replaces it.
-  PORT                 `taskman serve` only: the port to listen on.
+  PORT                 The server image only: the port to listen on.
                        Default: 8080.
 
   Taskman reads TASKMAN_SERVER_URL and TASKMAN_TOKEN from the environment

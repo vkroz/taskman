@@ -25,6 +25,7 @@ ui = [
 [project.scripts]
 taskman = "taskman.cli:main"
 tm = "taskman.cli:main"
+taskmanctl = "taskman.ctl:main"
 
 [build-system]
 requires = ["hatchling"]

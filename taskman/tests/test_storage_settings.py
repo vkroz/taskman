@@ -9,6 +9,7 @@ import pytest
 from typer.testing import CliRunner
 
 from taskman.cli import app
+from taskman.ctl import app as ctl_app
 from taskman.storage.settings import (
     StorageSettings,
     load_env_file,
@@ -205,7 +206,7 @@ def _command_names() -> list[str]:
     from typer.main import get_command
 
     group = get_command(app)
-    return sorted(name for name in group.commands if name not in ("help", "version", "install", "db", "token", "auth", "url"))
+    return sorted(name for name in group.commands if name not in ("help", "version", "install", "token", "auth"))
 
 
 @pytest.mark.parametrize(
@@ -216,9 +217,13 @@ def test_every_command_refuses_the_file_backend_settings(tmp_path, monkeypatch, 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv(variable, value)
     names = _command_names()
-    assert {"list", "new", "close", "serve", "comment"} <= set(names)
-    for args in [[name] for name in names] + [["db", "upgrade"], ["token", "list"]]:
+    assert {"list", "new", "close", "comment"} <= set(names)
+    for args in [[name] for name in names] + [["token", "list"]]:
         result = runner.invoke(app, args)
+        assert result.exit_code == 2, (args, result.output)
+        assert expected in result.output and "TASKMAN_BACKEND=sqlite" in result.output, (args, result.output)
+    for args in (["db", "upgrade"], ["serve"]):
+        result = runner.invoke(ctl_app, args)
         assert result.exit_code == 2, (args, result.output)
         assert expected in result.output and "TASKMAN_BACKEND=sqlite" in result.output, (args, result.output)
     for args in (["help"], ["version"], ["--help"]):

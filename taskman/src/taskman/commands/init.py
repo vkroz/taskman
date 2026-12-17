@@ -102,15 +102,15 @@ def person_name() -> str:
 
 def check_docker(folder: Path) -> None:
     if not shutil.which("docker"):
-        raise InitError("Taskman runs its local server in Docker. Install Docker Desktop or Docker Engine, then run taskman init again.")
+        raise InitError("Taskman runs its local server in Docker. Install Docker Desktop or Docker Engine, then run taskmanctl init again.")
     try:
         docker(["info", "--format", "{{.ServerVersion}}"], folder, capture=True)
     except InitError as exc:
-        raise InitError("Docker is installed but does not answer. Start Docker, then run taskman init again.") from exc
+        raise InitError("Docker is installed but does not answer. Start Docker, then run taskmanctl init again.") from exc
     try:
         docker(["compose", "version"], folder, capture=True)
     except InitError as exc:
-        raise InitError("Docker Compose is missing. Install the Docker Compose plugin, then run taskman init again.") from exc
+        raise InitError("Docker Compose is missing. Install the Docker Compose plugin, then run taskmanctl init again.") from exc
 
 
 def check_port(port: int, folder: Path) -> None:
@@ -123,7 +123,7 @@ def check_port(port: int, folder: Path) -> None:
         published = ""
     if published.endswith(f":{port}"):
         return
-    raise InitError(f"Another program uses port {port}. Choose a free port, for example: taskman init --port {port + 1}")
+    raise InitError(f"Another program uses port {port}. Choose a free port, for example: taskmanctl init --port {port + 1}")
 
 
 def check_no_old_database(folder: Path, password: Path) -> None:
@@ -136,7 +136,7 @@ def check_no_old_database(folder: Path, password: Path) -> None:
     raise InitError(
         f"The Docker volume {volume} holds a Taskman database from an earlier setup, and its password is not in {password}. "
         f"To keep that data, copy its password file there, for example taskman/.secrets/db_password from the checkout "
-        f"where you ran docker compose, then run taskman init again. To delete that data instead, run: "
+        f"where you ran docker compose, then run taskmanctl init again. To delete that data instead, run: "
         f"docker volume rm {volume}"
     )
 
@@ -154,7 +154,7 @@ def init(
         current = load_credentials().get("server")
         if current and current != url and not switch:
             raise InitError(
-                f"The CLI is logged in to {current}. To make it use the local server, run: taskman init --switch. "
+                f"The CLI is logged in to {current}. To make it use the local server, run: taskmanctl init --switch. "
                 f"The login to {current} stays saved."
             )
         context = build_context()
@@ -186,8 +186,8 @@ def init(
                 token = ""
         new_token = not token
         if new_token:
-            output = docker(["compose", "run", "--rm", "--no-deps", "server", "token", "create",
-                             "--person", person_name(), "--label", "taskman init"], folder, capture=True)
+            output = docker(["compose", "run", "--rm", "--no-deps", "--entrypoint", "taskman", "server", "token", "create",
+                             "--person", person_name(), "--label", "taskmanctl init"], folder, capture=True)
             found = TOKEN_PATTERN.search(output)
             if not found:
                 raise InitError("The server did not return a token.")

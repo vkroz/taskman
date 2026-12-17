@@ -34,14 +34,14 @@ The script:
 1. Checks the settings of browser login in your configuration file. It stops before any change when they are incomplete.
 2. Stops when the checkout has uncommitted changes: the image tag names one commit.
 3. Builds the image of [`taskman/Dockerfile`](../taskman/Dockerfile) for `linux/amd64`, also on an arm64 Mac, and pushes it to `REGION-docker.pkg.dev/PROJECT_ID/REPOSITORY/IMAGE_NAME`, tagged with the commit.
-4. Updates the Cloud Run job `UPGRADE_JOB` with the image digest and runs it: `taskman db upgrade`. The script waits for it.
+4. Updates the Cloud Run job `UPGRADE_JOB` with the image digest and runs it: `taskmanctl db upgrade`. The script waits for it.
 5. Deploys the Cloud Run service `SERVICE` with the same digest.
 
 A failure at any step stops the deployment. A failed build changes nothing in Google Cloud. A failed schema upgrade leaves the new image on the job only: the service keeps its previous image. The server listens only after it connects to the database and finds the current schema. Thus `gcloud run deploy` fails when the new revision cannot start, and the previous revision continues to serve.
 
 Pull requests to this repository run the checks of [`ci.yml`](../.github/workflows/ci.yml). Deploy a commit only after its checks pass.
 
-The service runs `taskman serve` on port 8080, with 1 CPU (central processing unit), 512 MiB (mebibytes) of memory, 0 to 3 instances and a request timeout of 120 seconds. Each instance keeps one database connection. When the connection breaks, for example after a Cloud SQL restart, the next call opens a new connection. A connection that drops with no signal is found within 5 seconds. The first `/readyz` after such a drop can fail one probe. `/readyz` answers 503 only while the database is away. A liveness probe calls `/readyz` every 30 seconds, and after 3 failures Cloud Run replaces the instance.
+The service runs `taskmanctl serve` on port 8080, with 1 CPU (central processing unit), 512 MiB (mebibytes) of memory, 0 to 3 instances and a request timeout of 120 seconds. Each instance keeps one database connection. When the connection breaks, for example after a Cloud SQL restart, the next call opens a new connection. A connection that drops with no signal is found within 5 seconds. The first `/readyz` after such a drop can fail one probe. `/readyz` answers 503 only while the database is away. A liveness probe calls `/readyz` every 30 seconds, and after 3 failures Cloud Run replaces the instance.
 
 ## Deploy from a development environment
 
@@ -492,7 +492,7 @@ The same image runs on another platform that gives:
 - One container from the image, with environment variables.
 - Secrets as files or as environment variables. Taskman reads both.
 - PostgreSQL 16, through a connection URL (Uniform Resource Locator) or a unix socket.
-- A one-time task that runs `taskman db upgrade` before a new image serves traffic.
+- A one-time task that runs `taskmanctl db upgrade` before a new image serves traffic.
 - HTTPS (Hypertext Transfer Protocol Secure) in front of the server.
 
 The repository has no deployment scripts for AWS (Amazon Web Services) yet. The table shows the equivalent services on AWS. The Taskman maintainers have not tested the AWS path.

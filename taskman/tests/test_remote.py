@@ -388,8 +388,8 @@ def test_token_create_reports_wrong_input(sqlite_env):
 
 def test_server_commands_need_a_database(tmp_path, monkeypatch):
     monkeypatch.setenv("TASKMAN_DATABASE_URL", f"sqlite://{tmp_path / 'missing.db'}")
-    assert "taskman db upgrade" in run("token", "list", code=2)
-    assert "taskman db upgrade" in run("serve", code=2)
+    assert "taskmanctl db upgrade" in run("token", "list", code=2)
+    assert "taskmanctl db upgrade" in run("serve", code=2)
     monkeypatch.setenv("PORT", "eighty")
     assert "PORT must be a number" in run("serve", code=2)
 
@@ -468,7 +468,7 @@ def test_serve_reports_an_address_it_cannot_use(sqlite_env, monkeypatch):
 
 def test_serve_listens_on_the_port_variable_and_stops_on_sigterm(sqlite_env):
     environment = {**os.environ, "PYTHONPATH": SRC, "PORT": "0"}
-    process = subprocess.Popen([sys.executable, "-m", "taskman.cli", "serve"], env=environment,
+    process = subprocess.Popen([sys.executable, "-m", "taskman.ctl", "serve"], env=environment,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         first = process.stdout.readline()

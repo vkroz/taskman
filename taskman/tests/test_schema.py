@@ -6,7 +6,7 @@ import multiprocessing
 import pytest
 from typer.testing import CliRunner
 
-from taskman.cli import app
+from taskman.ctl import app
 from taskman.storage.schema import CURRENT_VERSION, MIGRATIONS, Migration, database_version, upgrade
 from taskman.storage.settings import StorageSettings
 from taskman.storage.sql import connect, transaction
@@ -82,7 +82,7 @@ def test_a_version_below_the_highest_is_applied_when_missing(db, sql_settings, m
     merged = MIGRATIONS + (earlier, later)
     monkeypatch.setattr(sql_store, "MIGRATIONS", merged)
     monkeypatch.setattr(sql_store, "CURRENT_VERSION", later.version)
-    with pytest.raises(StorageConfigError, match=f"lacks version {earlier.version}. Run: taskman db upgrade"):
+    with pytest.raises(StorageConfigError, match=f"lacks version {earlier.version}. Run: taskmanctl db upgrade"):
         sql_store.open_sql_store(sql_settings)
     assert upgrade(conn, dialect, merged) == [earlier.version]
     assert "earlier_probe" in _tables(conn, dialect)

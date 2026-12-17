@@ -1,0 +1,187 @@
+"""`taskmanctl` controls the local Docker stack of `taskmanctl init`; `taskman` has no server-control commands."""
+import json
+
+import pytest
+from typer.main import get_command
+from typer.testing import CliRunner
+
+from taskman.cli import app as taskman_app
+from taskman.commands import init as setup
+from taskman.commands import stack
+from taskman.ctl import app
+
+UP_DB = ["compose", "up", "--detach", "--wait", "db"]
+UP_SERVER = ["compose", "up", "--detach", "--wait", "--no-deps", "server"]
+
+
+class FakeDocker:
+    """Records docker calls. ``states`` is what `docker compose ps` reports."""
+
+    def __init__(self):
+        self.calls: list[list[str]] = []
+        self.states: dict[str, tuple[str, str]] = {}
+        self.published = ""
+
+    def __call__(self, args, cwd, capture=False):
+        self.calls.append(args)
+        if args[:2] == ["compose", "ps"]:
+            return "\n".join(json.dumps({"Service": name, "State": state, "Health": health})
+                             for name, (state, health) in self.states.items())
+        if args[:2] == ["compose", "port"]:
+            return self.published
+        return ""
+
+    def compose(self) -> list[list[str]]:
+        """The calls that change or read the stack, without the checks of Docker itself."""
+        return [call for call in self.calls if call[0] == "compose" and call[1] not in ("version", "port")]
+
+
+@pytest.fixture
+def docker(monkeypatch):
+    fake = FakeDocker()
+    monkeypatch.setattr(setup, "docker", fake)
+    monkeypatch.setattr(setup.shutil, "which", lambda cmd: f"/usr/bin/{cmd}")
+    monkeypatch.setattr(setup, "port_free", lambda port: True)
+    monkeypatch.setattr(stack, "answers", lambda port: fake.states.get("server", ("", ""))[0] == "running")
+    return fake
+
+
+@pytest.fixture
+def stack_folder():
+    """A stack as `taskmanctl init` leaves it."""
+    folder = setup.server_dir()
+    folder.mkdir(parents=True)
+    (folder / "compose.yaml").write_text("services: {}\n")
+    (folder / ".env").write_text("TASKMAN_BUILD_CONTEXT=/src/taskman\nTASKMAN_PORT=8090\n")
+    return folder
+
+
+def run(*args):
+    return CliRunner().invoke(app, list(args))
+
+
+def test_taskmanctl_lists_the_server_commands():
+    names = set(get_command(app).commands)
+    assert {"init", "start", "stop", "restart", "status", "logs", "db"} <= names
+    help_text = run("--help").output
+    for name in ("init", "start", "stop", "restart", "status", "logs", "db"):
+        assert f" {name} " in help_text
+    # The server image runs the hidden `serve`; people use `start`.
+    assert " serve " not in help_text
+
+
+def test_taskman_has_no_server_commands():
+    names = set(get_command(taskman_app).commands)
+    assert not names & {"init", "serve", "url", "db", "start", "stop", "restart", "status", "logs"}
+
+
+def test_start_runs_the_database_and_the_server_but_not_the_upgrade(docker, stack_folder):
+    result = run("start")
+    assert result.exit_code == 0, result.output
+    assert docker.compose() == [["compose", "ps", "--all", "--format", "json"], UP_DB, UP_SERVER]
+    assert not any("upgrade" in call for call in docker.calls)
+    assert "The local Taskman server runs at http://127.0.0.1:8090." in result.output
+
+
+def test_start_says_so_when_the_server_already_runs(docker, stack_folder):
+    docker.states = {"db": ("running", "healthy"), "server": ("running", "healthy")}
+    result = run("start")
+    assert result.exit_code == 0, result.output
+    assert "already runs at http://127.0.0.1:8090" in result.output
+    assert UP_SERVER not in docker.calls
+
+
+def test_start_in_the_foreground_stays_attached_to_the_server(docker, stack_folder):
+    result = run("start", "--foreground")
+    assert result.exit_code == 0, result.output
+    assert docker.compose()[-2:] == [UP_DB, ["compose", "up", "--no-deps", "server"]]
+    assert "Press Ctrl+C to stop it." in result.output
+
+
+def test_start_on_another_port_writes_it_for_the_next_start(docker, stack_folder):
+    result = run("start", "--port", "8095")
+    assert result.exit_code == 0, result.output
+    assert "TASKMAN_PORT=8095" in (stack_folder / ".env").read_text()
+    assert "TASKMAN_BUILD_CONTEXT=/src/taskman" in (stack_folder / ".env").read_text()
+    assert "run taskman auth login --server http://127.0.0.1:8095" in result.output
+
+
+def test_start_refuses_a_port_that_another_program_holds(docker, stack_folder, monkeypatch):
+    monkeypatch.setattr(setup, "port_free", lambda port: False)
+    result = run("start")
+    assert result.exit_code == 1
+    assert "Another program uses port 8090." in result.output
+    assert UP_DB not in docker.calls
+
+
+@pytest.mark.parametrize("command", [["start"], ["stop"], ["restart"], ["status"], ["logs"]])
+def test_every_command_needs_the_stack_of_init(docker, command):
+    result = run(*command)
+    assert result.exit_code == 1
+    assert "The local Taskman server is not set up. Run: taskmanctl init" in result.output
+    assert docker.calls == []
+
+
+def test_every_command_needs_docker(docker, stack_folder, monkeypatch):
+    def stopped(args, cwd, capture=False):
+        raise setup.InitError("docker info failed.")
+
+    monkeypatch.setattr(setup, "docker", stopped)
+    for command in ("start", "stop", "status", "logs"):
+        result = run(command)
+        assert result.exit_code == 1, command
+        assert "Docker is installed but does not answer." in result.output, command
+
+
+def test_stop_keeps_the_containers_and_the_volumes(docker, stack_folder):
+    result = run("stop")
+    assert result.exit_code == 0, result.output
+    assert docker.compose() == [["compose", "stop"]]
+    assert "Its database stays." in result.output
+
+
+def test_restart_stops_and_starts_on_the_same_port(docker, stack_folder):
+    result = run("restart")
+    assert result.exit_code == 0, result.output
+    assert docker.compose() == [["compose", "stop"], ["compose", "ps", "--all", "--format", "json"], UP_DB, UP_SERVER]
+    assert "runs at http://127.0.0.1:8090" in result.output
+
+
+def test_status_of_a_running_server_prints_the_ui_address(docker, stack_folder):
+    docker.states = {"db": ("running", "healthy"), "server": ("running", "healthy")}
+    result = run("status")
+    assert result.exit_code == 0, result.output
+    assert result.output == ("db: running (healthy)\nserver: running (healthy)\n"
+                             "Server: answers at http://127.0.0.1:8090/readyz\nWorkspace UI: http://127.0.0.1:8090\n")
+
+
+def test_status_of_a_stopped_server_exits_1(docker, stack_folder):
+    docker.states = {"db": ("exited", ""), "server": ("exited", "")}
+    result = run("status")
+    assert result.exit_code == 1
+    assert "server: exited\n" in result.output
+    assert "Server: does not answer at http://127.0.0.1:8090/readyz" in result.output
+    assert "Workspace UI: http://127.0.0.1:8090" in result.output
+
+
+def test_status_reads_the_array_of_an_older_compose(docker, stack_folder, monkeypatch):
+    rows = [{"Service": "db", "State": "running", "Health": ""}, {"Service": "server", "State": "running", "Health": ""}]
+    monkeypatch.setattr(setup, "docker", lambda args, cwd, capture=False: json.dumps(rows) if args[1] == "ps" else "")
+    assert "server: running\n" in run("status").output
+
+
+def test_status_of_containers_that_were_never_created(docker, stack_folder):
+    result = run("status")
+    assert result.exit_code == 1
+    assert "db: not created\nserver: not created\n" in result.output
+
+
+def test_logs_prints_the_server_log(docker, stack_folder):
+    assert run("logs").exit_code == 0
+    assert run("logs", "--follow", "--tail", "50").exit_code == 0
+    assert docker.compose() == [["compose", "logs", "--tail", "all", "server"],
+                                ["compose", "logs", "--tail", "50", "--follow", "server"]]
+
+
+def test_answers_is_false_without_a_server():
+    assert stack.answers(1) is False

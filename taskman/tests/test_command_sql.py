@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 from taskman.cli import app
 from taskman.storage.sql_store import default_actor
 from tests import sql_helpers
+from tests.sql_helpers import app_for
 
 runner = CliRunner()
 
@@ -26,7 +27,7 @@ def _env(monkeypatch, tmp_path, name="taskman.db") -> None:
 
 
 def run(*args, input=None, code=0):
-    result = runner.invoke(app, [str(a) for a in args], input=input)
+    result = runner.invoke(app_for(args), [str(a) for a in args], input=input)
     assert result.exit_code == code, result.output
     # Typer colors its usage errors when GITHUB_ACTIONS or FORCE_COLOR is set.
     return re.sub(r"\x1b\[[0-9;]*m", "", result.output)
@@ -53,7 +54,7 @@ def _comment(item, kind, text="text", result=None, actor="pytest"):
 
 def test_commands_need_the_schema(tmp_path, monkeypatch):
     _env(monkeypatch, tmp_path)
-    assert "taskman init" in run("list", code=2)
+    assert "taskmanctl init" in run("list", code=2)
     run("db", "upgrade")
     assert run("list").strip() == "(no items)"
 
@@ -315,7 +316,7 @@ def test_close_and_convert_name_children_by_key(cli):
 
 def test_command_help_needs_no_database(tmp_path, monkeypatch):
     _env(monkeypatch, tmp_path)
-    for command in ("depend", "label", "list", "new", "url"):
+    for command in ("depend", "label", "list", "new"):
         assert "Usage" in run(command, "--help")
     assert not (tmp_path / "taskman.db").exists()
 
@@ -326,7 +327,7 @@ def test_a_missing_database_is_reported_and_not_created(tmp_path, monkeypatch):
         output = run(*args, code=2)
         assert f"No Taskman server is set, and there is no local database at {tmp_path / 'taskman.db'}." in output, args
         assert "run `taskman auth login --server URL`, or set TASKMAN_SERVER_URL and TASKMAN_TOKEN" in output, args
-        assert "To start a local Taskman server in Docker, run `taskman init`." in output, args
+        assert "To start a local Taskman server in Docker, run `taskmanctl init`." in output, args
     assert not (tmp_path / "taskman.db").exists()
     # The server's own commands cannot use a server, so they name only the database.
     output = run("token", "list", code=2)

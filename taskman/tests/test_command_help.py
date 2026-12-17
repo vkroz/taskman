@@ -18,7 +18,7 @@ def _help() -> str:
 
 def test_help_documents_sql_storage_and_keys() -> None:
     text = _help()
-    assert "STORAGE" in text and "taskman db upgrade" in text
+    assert "STORAGE" in text and "taskmanctl db upgrade" in text
     assert "TM-42" in text and "--project KEY" in text
 
 

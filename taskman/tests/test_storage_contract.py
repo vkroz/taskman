@@ -787,7 +787,7 @@ def test_failed_operation_leaves_the_database_unchanged(store, sql_only):
 
 
 def test_store_refuses_a_database_without_the_current_schema(empty_settings, sql_only):
-    with pytest.raises(StorageConfigError, match="taskman db upgrade"):
+    with pytest.raises(StorageConfigError, match="taskmanctl db upgrade"):
         open_sql_store(empty_settings, actor="pytest")
     conn, dialect = connect(empty_settings)
     try:
