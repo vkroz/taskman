@@ -136,3 +136,82 @@ def test_a_refused_token_names_the_tokens_page(two_persons, monkeypatch):
     monkeypatch.setenv("TASKMAN_TOKEN", "tmn_wrong")
     error = invoke("config", "token", "list", code=2).stderr
     assert "refused the token" in error and f"{server.url}/tokens" in error
+
+
+# ---- administrators: the tokens of all people --------------------------------
+
+
+@pytest.fixture
+def admin_cli(sqlite_env, monkeypatch):
+    """A server whose administrator is Vlad, who is logged in through the current context, and Ada, who is not."""
+    monkeypatch.setenv("TASKMAN_ADMINS", "vlad")
+    running = RunningServer(sqlite_env)
+    other_id, other = create_token(running.store, "Ada", "build-vm", days=90)
+    invoke("config", "set-context", "work", "--server", running.url)
+    result = runner.invoke(app, ["auth", "login", "--with-token"], input=running.token + "\n")
+    assert result.exit_code == 0, result.stderr
+    yield running, other_id, other
+    running.stop()
+
+
+def test_config_token_admin_lists_each_person_and_token_without_values(admin_cli):
+    server, other_id, other = admin_cli
+    server.store.conn.execute("INSERT INTO persons (name, created_at) VALUES ('Bo', '2026-12-01T00:00:00+00:00')")
+    people = json.loads(invoke("config", "token", "list", "--all", "--json").stdout)
+    assert people == RemoteStore(server.url, server.token).all_tokens()
+    assert [(entry["person"], [row["id"] for row in entry["tokens"]]) for entry in people] == [
+        ("Ada", [other_id]), ("Bo", []), ("Vlad", [server.token_id])]
+    listing = invoke("config", "token", "list", "--all").stdout
+    lines = listing.splitlines()
+    assert lines[0].startswith(f"{other_id}  Ada  build-vm  personal access token  created 20")
+    assert lines[1] == "-  Bo  (no tokens)"
+    assert lines[2].startswith(f"{server.token_id}  Vlad  -  personal access token")
+    for secret in (server.token, other):
+        assert secret not in listing and secret not in json.dumps(people)
+
+
+def test_config_token_admin_issues_a_token_for_a_person_and_prints_it_one_time(admin_cli):
+    server, _, _ = admin_cli
+    created = invoke("config", "token", "create", "ci", "--person", "Ada")
+    token = created.stdout.strip()
+    assert created.stdout.count("\n") == 1 and token.startswith("tmn_")
+    assert "for Ada (ci)" in created.stderr and "not shown again" in created.stderr and token not in created.stderr
+    assert RemoteStore(server.url, token).whoami() == "Ada"
+    row = list_tokens(server.store, "Ada")[-1]
+    assert (row["label"], row["kind"]) == ("ci", "personal_access_token")
+    assert datetime.fromisoformat(row["expires_at"]) - datetime.fromisoformat(row["created_at"]) == timedelta(days=90)
+    assert token not in invoke("config", "token", "list", "--all", "--json").stdout
+    # Without a name, and for a new person.
+    new = invoke("config", "token", "create", "--person", "ben@example.com")
+    assert RemoteStore(server.url, new.stdout.strip()).whoami() == "ben@example.com"
+    assert list_tokens(server.store, "ben@example.com")[0]["label"] == ""
+
+
+def test_config_token_admin_revokes_the_token_of_any_person(admin_cli):
+    server, other_id, other = admin_cli
+    assert invoke("config", "token", "revoke", other_id, "--any-person").stdout == f"Revoked token {other_id}.\n"
+    with pytest.raises(StorageConfigError, match="refused the token"):
+        RemoteStore(server.url, other).whoami()
+    again = invoke("config", "token", "revoke", other_id, "--any-person", code=1)
+    assert again.stderr == f"Error: no active token has the ID {other_id}.\n"
+    # Without --any-person, the token of another person stays someone else's.
+    _, third = create_token(server.store, "Ada", "laptop", days=90)
+    third_id = list_tokens(server.store, "Ada")[-1]["id"]
+    assert "no active token of yours" in invoke("config", "token", "revoke", third_id, code=1).stderr
+
+
+def test_config_token_admin_functions_refuse_a_person_who_is_no_administrator(admin_cli, monkeypatch):
+    server, _, other = admin_cli
+    monkeypatch.setenv("TASKMAN_TOKEN", other)
+    before = [row | {"last_used_at": None} for row in list_tokens(server.store)]
+    message = "Error: Only an administrator can manage the tokens of other people.\n"
+    for args in (["list", "--all"], ["create", "x", "--person", "Eve"], ["revoke", server.token_id, "--any-person"]):
+        result = invoke("config", "token", *args, code=1)
+        assert (result.stdout, result.stderr) == ("", message)
+    assert [row | {"last_used_at": None} for row in list_tokens(server.store)] == before
+
+
+def test_config_token_admin_create_needs_a_name_or_a_person(admin_cli):
+    result = invoke("config", "token", "create", code=2)
+    assert "Name the token" in result.stderr
+    assert "a person name has 1 to 60 characters" in invoke("config", "token", "create", "--person", " ", code=1).stderr

@@ -6,7 +6,9 @@ shows the shared state of a work item. The context commands follow ``kubectl
 config``. They never log in and never contact a server.
 
 ``config token`` lists, creates and revokes the person's own tokens on the
-server of the current context, through the server's API.
+server of the current context, through the server's API. With ``--all``,
+``--person`` and ``--any-person``, an administrator of the server manages the
+tokens of all people.
 """
 from __future__ import annotations
 
@@ -29,7 +31,9 @@ config_app = typer.Typer(
     no_args_is_help=True,
 )
 token_app = typer.Typer(
-    help="List, create and revoke your own tokens on the server of the current context.", no_args_is_help=True,
+    help="List, create and revoke your own tokens on the server of the current context. "
+         "An administrator of the server also manages the tokens of other people.",
+    no_args_is_help=True,
 )
 config_app.add_typer(token_app, name="token")
 
@@ -167,9 +171,33 @@ def _when(value: str | None, missing: str) -> str:
     return datetime.fromisoformat(value).strftime("%Y-%m-%d %H:%M UTC") if value else missing
 
 
+def _token_line(row: dict[str, Any], person: str | None = None) -> str:
+    revoked = f"revoked {_when(row['revoked_at'], '')}" if row["revoked_at"] else "not revoked"
+    kind = KIND_NAMES.get(row.get("kind"), row.get("kind") or "-")
+    owner = f"{person}  " if person is not None else ""
+    return (f"{row['id']}  {owner}{row['label'] or '-'}  {kind}  created {_when(row['created_at'], '-')}  "
+            f"last used {_when(row['last_used_at'], 'never')}  expires {_when(row['expires_at'], 'never')}  {revoked}")
+
+
 @token_app.command("list")
-def token_list(as_json: bool = typer.Option(False, "--json", help="Emit the fields of the server API as JSON.")) -> None:
+def token_list(
+    as_json: bool = typer.Option(False, "--json", help="Emit the fields of the server API as JSON."),
+    all_people: bool = typer.Option(False, "--all", help="Administrators only: each person and each of their tokens."),
+) -> None:
     """List your tokens on the server of the current context. Never shows a token's value."""
+    if all_people:
+        people = _on_server(_remote().all_tokens)
+        if as_json:
+            typer.echo(json.dumps(people, indent=2))
+            return
+        for entry in people:
+            if not entry["tokens"]:
+                typer.echo(f"-  {entry['person']}  (no tokens)")
+            for row in entry["tokens"]:
+                typer.echo(_token_line(row, entry["person"]))
+        if not people:
+            typer.echo("(no people)")
+        return
     tokens = _on_server(_remote().tokens)
     if as_json:
         typer.echo(json.dumps(tokens, indent=2))
@@ -177,24 +205,35 @@ def token_list(as_json: bool = typer.Option(False, "--json", help="Emit the fiel
     if not tokens:
         typer.echo("(no tokens)")
     for row in tokens:
-        revoked = f"revoked {_when(row['revoked_at'], '')}" if row["revoked_at"] else "not revoked"
-        kind = KIND_NAMES.get(row.get("kind"), row.get("kind") or "-")
-        typer.echo(f"{row['id']}  {row['label'] or '-'}  {kind}  created {_when(row['created_at'], '-')}  "
-                   f"last used {_when(row['last_used_at'], 'never')}  expires {_when(row['expires_at'], 'never')}  "
-                   f"{revoked}")
+        typer.echo(_token_line(row))
 
 
 @token_app.command("create")
-def token_create(name: str = typer.Argument(..., help="Name of the token: 1 to 60 characters.")) -> None:
+def token_create(
+    name: str | None = typer.Argument(None, help="Name of the token: 1 to 60 characters. Optional with --person."),
+    person: str | None = typer.Option(None, "--person", help="Administrators only: make the token for this person. "
+                                      "A new name adds the person."),
+) -> None:
     """Create a personal access token that expires after 90 days. Prints only the token, one time."""
-    created = _on_server(lambda: _remote().create_token(name))
-    typer.echo(f"Token {created['id']} ({created['label']}) expires {_when(created['expires_at'], 'never')}. "
+    if person is None:
+        if name is None:
+            _fail("Name the token, for example: taskman config token create laptop", 2)
+        created = _on_server(lambda: _remote().create_token(name))
+        owner = ""
+    else:
+        created = _on_server(lambda: _remote().issue_token(person, name or ""))
+        owner = f" for {created['person']}"
+    typer.echo(f"Token {created['id']}{owner} ({created['label'] or '-'}) expires {_when(created['expires_at'], 'never')}. "
                "Store it now; it is not shown again. On another computer: taskman auth login --with-token", err=True)
     typer.echo(created["token"])
 
 
 @token_app.command("revoke")
-def token_revoke(token_id: int = typer.Argument(..., help="Token ID from `taskman config token list`.")) -> None:
+def token_revoke(
+    token_id: int = typer.Argument(..., help="Token ID from `taskman config token list`."),
+    any_person: bool = typer.Option(False, "--any-person", help="Administrators only: revoke the token of any person."),
+) -> None:
     """Revoke one of your tokens. The next call with it is refused."""
-    _on_server(lambda: _remote().revoke_token(token_id))
+    remote = _remote()
+    _on_server(lambda: remote.revoke_any_token(token_id) if any_person else remote.revoke_token(token_id))
     typer.echo(f"Revoked token {token_id}.")
