@@ -330,7 +330,7 @@ def test_a_missing_database_is_reported_and_not_created(tmp_path, monkeypatch):
         assert "To start a local Taskman server in Docker, run `taskmanctl init`." in output, args
     assert not (tmp_path / "taskman.db").exists()
     # The server's own commands cannot use a server, so they name only the database.
-    output = run("token", "list", code=2)
+    output = run("token", "create", "--person", "Ada", code=2)
     assert "There is no Taskman database" in output and "auth login" not in output
     run("db", "upgrade")
     assert run("list").strip() == "(no items)"

@@ -218,7 +218,7 @@ def test_every_command_refuses_the_file_backend_settings(tmp_path, monkeypatch, 
     monkeypatch.setenv(variable, value)
     names = _command_names()
     assert {"list", "new", "close", "comment"} <= set(names)
-    for args in [[name] for name in names] + [["token", "list"]]:
+    for args in [[name] for name in names] + [["token", "create", "--person", "Ada"]]:
         result = runner.invoke(app, args)
         assert result.exit_code == 2, (args, result.output)
         assert expected in result.output and "TASKMAN_BACKEND=sqlite" in result.output, (args, result.output)

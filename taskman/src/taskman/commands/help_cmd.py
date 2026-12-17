@@ -236,17 +236,29 @@ ENVIRONMENT
   login file keeps a `server` key equal to the current server, for earlier
   CLIs.
 
-  A token is valid for 90 days. Against a server, `taskman token list` shows
-  your own tokens (ID, label, created, expires, last used, revoked) and
-  `taskman token revoke ID` revokes one of them, also the token in use. The
-  server's /auth/token page shows the same list, with a revoke button for
-  each token. Nobody sees or revokes another person's tokens through the
-  server, and no command or page shows a token's value again. With
-  `--database`, or with no server set, `taskman token list` and `taskman
-  token revoke` use the database directly: an operator lists and revokes the
-  tokens of every person. `taskman token create` uses only the database. With
-  a server set, it needs `--database`; without it, it names the server's
-  /auth/token page.
+  TOKENS. Each token has a kind. `taskman auth login` through the browser
+  makes a machine login: its name is the --label or the host name, and it
+  does not expire. It is valid until you revoke it or run `taskman auth
+  logout`. A new login to the same server revokes the machine login that it
+  replaces. A personal access token expires after 90 days; you make one on
+  purpose. A browser session of the workspace UI expires after 30 days.
+
+    taskman config token list [--json]   your tokens on the server of the
+                                         current context: ID, name, kind,
+                                         created, last used, expires, revoked
+    taskman config token create NAME     a personal access token; prints only
+                                         the token, one time
+    taskman config token revoke ID       the next call with the token fails
+
+  The Tokens page of the workspace UI (SERVER/tokens, also in the account
+  menu) shows the same list, makes personal access tokens and revokes
+  tokens. On a machine without a browser, make a personal access token there
+  or with `taskman config token create`, then run `taskman auth login
+  --with-token` on that machine. Nobody sees or revokes another person's
+  tokens through the server, and no command or page shows a token's value
+  again. `taskman token create --person NAME` writes a personal access token
+  into the database of the storage settings, on the machine of the server.
+  With a server set, it needs `--database`.
 
   Browser login on the server needs TASKMAN_GOOGLE_CLIENT_ID,
   TASKMAN_GOOGLE_CLIENT_SECRET (or _FILE), TASKMAN_PUBLIC_URL, and

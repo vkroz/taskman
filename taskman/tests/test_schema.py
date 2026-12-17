@@ -434,7 +434,7 @@ def test_upgrade_from_version_8_adds_pull_requests_and_keeps_every_row(db):
     upgrade(conn, dialect, MIGRATIONS[:8])
     rows = _rows(conn)
 
-    assert upgrade(conn, dialect) == [9]
+    assert upgrade(conn, dialect, MIGRATIONS[:9]) == [9]
 
     assert _rows(conn) == rows
     with transaction(conn, dialect):
@@ -443,3 +443,30 @@ def test_upgrade_from_version_8_adds_pull_requests_and_keeps_every_row(db):
     with pytest.raises(Exception):
         with transaction(conn, dialect):
             conn.execute(q("INSERT INTO pull_requests (item_id, url) VALUES (?, ?)"), (item, "https://github.com/o/r/pull/1"))
+
+
+def test_upgrade_from_version_9_gives_each_token_a_kind_and_keeps_its_expiry(db):
+    conn, dialect = db
+    q = dialect.sql
+    now, later = "2026-12-01T00:00:00+00:00", "2027-03-01T00:00:00+00:00"
+    assert upgrade(conn, dialect, MIGRATIONS[:9]) == list(range(1, 10))
+    with transaction(conn, dialect):
+        conn.execute(q("INSERT INTO persons (name, created_at) VALUES (?, ?)"), ("ada@example.com", now))
+        person = conn.execute("SELECT id FROM persons").fetchone()[0]
+        for label, expires in (("browser", later), ("web page", later), ("ada-laptop", later), ("", None)):
+            conn.execute(q("INSERT INTO tokens (person_id, token_hash, label, created_at, expires_at) "
+                           "VALUES (?, ?, ?, ?, ?)"), (person, f"hash-{label}", label, now, expires))
+
+    assert upgrade(conn, dialect) == [10]
+
+    rows = conn.execute("SELECT label, kind, expires_at FROM tokens ORDER BY id").fetchall()
+    assert [tuple(row) for row in rows] == [
+        ("browser", "browser_session", later),
+        ("web page", "personal_access_token", later),
+        ("ada-laptop", "personal_access_token", later),
+        ("", "personal_access_token", None),
+    ]
+    with pytest.raises(Exception):
+        with transaction(conn, dialect):
+            conn.execute(q("INSERT INTO tokens (person_id, token_hash, created_at, kind) VALUES (?, ?, ?, ?)"),
+                         (person, "hash-other", now, "other"))

@@ -91,7 +91,8 @@ def test_a_person_lists_only_their_own_tokens_without_values(server):
     status, answer = call(server, "GET", "/api/v1/tokens")
     assert status == 200
     assert [row["id"] for row in answer["tokens"]] == [server.token_id, second_id]
-    assert set(answer["tokens"][1]) == {"id", "label", "created_at", "expires_at", "last_used_at", "revoked_at"}
+    assert set(answer["tokens"][1]) == {"id", "label", "kind", "created_at", "expires_at", "last_used_at", "revoked_at"}
+    assert answer["tokens"][1]["kind"] == "personal_access_token"
     assert answer["tokens"][1]["label"] == "laptop" and answer["tokens"][1]["revoked_at"] is None
     assert answer["tokens"][0]["last_used_at"] and answer["tokens"][0]["expires_at"] is None
     text = json.dumps(answer)
@@ -127,11 +128,40 @@ def test_nobody_revokes_the_token_of_another_person(server):
     # Another person's token and a token that does not exist get the same answer.
     assert (status, answer["error"]["message"]) == (404, f"no active token of yours has the ID {other_id}")
     assert unknown[0] == 404 and unknown[1]["error"]["message"] == "no active token of yours has the ID 999999"
-    assert call(server, "GET", "/api/v1/whoami", token=other) == (200, {"person": "Ada"})
+    assert call(server, "GET", "/api/v1/whoami", token=other)[1]["person"] == "Ada"
     assert list_tokens(server.store, "Ada")[0]["revoked_at"] is None
     assert call(server, "POST", f"/api/v1/tokens/{other_id}/revoke", {}, token=None)[0] == 401
     assert call(server, "POST", f"/api/v1/tokens/{other_id}/revoke", {}, token="tmn_wrong")[0] == 401
     assert call(server, "POST", "/api/v1/tokens/x/revoke", {})[0] == 404
+
+
+def test_a_person_creates_a_personal_access_token_that_expires_after_90_days(server):
+    status, answer = call(server, "POST", "/api/v1/tokens", {"name": "  build-vm  "})
+    assert status == 200
+    token = answer.pop("token")
+    assert token.startswith("tmn_")
+    assert (answer["label"], answer["kind"], answer["revoked_at"]) == ("build-vm", "personal_access_token", None)
+    life = datetime.fromisoformat(answer["expires_at"]) - datetime.fromisoformat(answer["created_at"])
+    assert life == timedelta(days=90)
+    # The new token stands for the caller, and the list never gives its value again.
+    assert call(server, "GET", "/api/v1/whoami", token=token)[1]["person"] == "Vlad"
+    listed = call(server, "GET", "/api/v1/tokens")[1]["tokens"]
+    assert listed[-1] | {"last_used_at": None} == answer and listed[-1]["last_used_at"] and token not in json.dumps(listed)
+
+
+@pytest.mark.parametrize("payload", [{}, {"name": ""}, {"name": "   "}, {"name": "x" * 61}, {"name": 7}])
+def test_a_token_needs_a_name_of_1_to_60_characters(server, payload):
+    status, answer = call(server, "POST", "/api/v1/tokens", payload)
+    assert status == 400 and answer["error"]["message"] == "a token name has 1 to 60 characters"
+    assert [row["id"] for row in list_tokens(server.store)] == [server.token_id]
+
+
+def test_a_token_is_created_only_with_a_valid_token(server):
+    for token in (None, "tmn_wrong"):
+        assert call(server, "POST", "/api/v1/tokens", {"name": "x"}, token=token)[0] == 401
+    revoke_token(server.store, server.token_id)
+    assert call(server, "POST", "/api/v1/tokens", {"name": "x"})[0] == 401
+    assert [row["id"] for row in list_tokens(server.store)] == [server.token_id]
 
 
 # ---- reads ----------------------------------------------------------------
@@ -147,8 +177,11 @@ def test_reads_return_items_order_projects_document_and_activity(server):
     assert call(server, "GET", f"/api/v1/items/{key}/activity")[1]["activity"][0]["field"] == "created"
 
 
-def test_whoami_names_the_person_of_the_token(server):
-    assert call(server, "GET", "/api/v1/whoami") == (200, {"person": "Vlad"})
+def test_whoami_names_the_person_and_the_kind_of_the_token(server):
+    assert call(server, "GET", "/api/v1/whoami") == (
+        200, {"person": "Vlad", "token": {"id": server.token_id, "kind": "personal_access_token"}})
+    machine_id, machine = create_token(server.store, "Vlad", "laptop", kind="machine_login")
+    assert call(server, "GET", "/api/v1/whoami", token=machine)[1]["token"] == {"id": machine_id, "kind": "machine_login"}
     assert call(server, "GET", "/api/v1/whoami", token=None)[0] == 401
 
 

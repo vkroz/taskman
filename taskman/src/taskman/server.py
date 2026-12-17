@@ -5,12 +5,13 @@ token (``Authorization: Bearer ...``); the person of the token is the author
 of every change. Changes arrive as whole operations and run here, under the
 store lock, so the lifecycle rules are checked next to the data.
 
-The server also hosts the workspace UI at ``/`` and ``/items/KEY``. A
-browser signs in at ``/auth/web``, with Google or with a token, and keeps a
-session cookie that holds a token of its own.
+The server also hosts the workspace UI at ``/`` and ``/items/KEY``, and its
+Tokens page at ``/tokens``. A browser signs in at ``/auth/web``, with Google or
+with a token, and keeps a session cookie that holds a token of its own.
 """
 from __future__ import annotations
 
+import html
 import inspect
 import json
 import os
@@ -28,9 +29,11 @@ from taskman import lifecycle
 from taskman.commands.ui import PAGE_PATH, UI_ERRORS, UI_POSTS, read_json, render_page, ui_post, ui_show
 from taskman.model.ordering import reorder_item
 from taskman.login import (
-    LOGIN_TIME, SESSION_DAYS, LoginError, Logins, error_page, local_path, sign_in_page, signed_out_page, token_error_page,
+    LOGIN_TIME, SESSION_DAYS, TOKEN_DAYS, LoginError, Logins, error_page, local_path, sign_in_page, signed_out_page,
 )
-from taskman.storage.accounts import create_token, list_tokens, person_for_token, revoke_own_token, revoke_token
+from taskman.storage.accounts import (
+    BROWSER_SESSION, create_token, list_tokens, person_for_token, revoke_own_token, revoke_token, token_info,
+)
 from taskman.storage.sql_store import SqlStore
 from taskman.storage.store import Item, StorageError, item_data
 
@@ -38,7 +41,11 @@ API = "/api/v1"
 MAX_REQUEST_BYTES = 1024 * 1024
 _ACTOR_LIMIT = 35
 _TOKEN_REVOKE = re.compile(r"^/api/v1/tokens/(\d{1,18})/revoke$")
-_TOKEN_FIELDS = ("id", "label", "created_at", "expires_at", "last_used_at", "revoked_at")
+_TOKEN_FIELDS = ("id", "label", "kind", "created_at", "expires_at", "last_used_at", "revoked_at")
+# The Tokens page of the workspace UI.
+TOKENS_PATH = "/tokens"
+# The requests of the Tokens page. They use the browser session, as the other workspace requests do.
+_TOKEN_POSTS = ("/api/tokens/create", "/api/tokens/revoke")
 # The cookie of a browser session of the web UI. It holds a token labeled "browser".
 SESSION_COOKIE = "taskman_session"
 # The cookie that binds a Google sign-in of the web UI to the browser that started it.
@@ -111,6 +118,21 @@ def _arguments(operation: Callable, given: Any) -> dict[str, Any]:
 def own_tokens(store: SqlStore, person: str) -> list[dict[str, Any]]:
     """The tokens of ``person``, without their secrets and without the person's name."""
     return [{field: row[field] for field in _TOKEN_FIELDS} for row in list_tokens(store, person)]
+
+
+def new_token(store: SqlStore, person: str, name: Any) -> dict[str, Any]:
+    """A new personal access token of ``person`` that expires 90 days later: its fields and, one time, its value."""
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60:
+        raise _Refused(400, "request", "a token name has 1 to 60 characters")
+    token_id, token = create_token(store, person, name, TOKEN_DAYS)
+    row = next(row for row in own_tokens(store, person) if row["id"] == token_id)
+    return row | {"token": token}
+
+
+def _token_id(value: Any) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise _Refused(400, "request", "name a token by its ID")
+    return value
 
 
 def author_name(person: str, actor: Any) -> str:
@@ -234,38 +256,21 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             try:
                 if logins is None:
                     raise LoginError(404, "Browser login is not set up on this server. Use a personal access token.")
-                if path in ("/auth/cli", "/auth/token"):
-                    self._send_page(302, "", logins.start(path[len("/auth/"):], query))
+                if path == "/auth/cli":
+                    self._send_page(302, "", logins.start("cli", query))
                 elif path == "/auth/callback":
                     kind, result = logins.finish(query, self._cookies().get(LOGIN_COOKIE, ""))
                     if kind == "redirect":
                         self._send_page(302, "", result)
-                    elif kind == "session":
+                    else:
                         token, next_page = result
                         self._send_page(302, "", next_page, self._cookie(token))
-                    else:
-                        self._send_page(200, result)
                 else:
                     raise LoginError(404, f"Not found: {path}")
             except LoginError as exc:
                 self._send_page(exc.status, error_page(exc.message))
             except Exception:  # noqa: BLE001 - the browser gets a page, never a traceback
                 self._send_page(500, error_page("The Taskman server failed."))
-
-        def _revoke_page(self) -> None:
-            """Revoke a token from the token page. The form carries the page key of the person's sign-in."""
-            try:
-                if logins is None:
-                    raise LoginError(404, "Browser login is not set up on this server. Use a personal access token.")
-                try:
-                    form = dict(parse_qsl(self._raw_body().decode("utf-8", "replace")))
-                except _Refused as exc:
-                    raise LoginError(exc.status, "The form is empty or too large.") from None
-                self._send_page(*logins.revoke(form))
-            except LoginError as exc:
-                self._send_page(exc.status, token_error_page(exc.message))
-            except Exception:  # noqa: BLE001 - the browser gets a page, never a traceback
-                self._send_page(500, token_error_page("The Taskman server failed."))
 
         def _exchange(self) -> tuple[int, dict[str, Any]]:
             if logins is None:
@@ -338,11 +343,13 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
 
         def _workspace(self) -> None:
             """The workspace page for a signed-in person. Others go to the sign-in first and come back."""
-            if self._session() is None:
+            session = self._session()
+            if session is None:
                 self._send_page(302, "", "/auth/web?next=" + quote(self.path, safe=""))
                 return
-            # data-session shows Sign out on the page.
-            body = render_page().replace("<body>", "<body data-session>", 1).encode("utf-8")
+            # data-session shows the account menu, with the person and Sign out.
+            person = html.escape(session[0], quote=True)
+            body = render_page().replace("<body>", f'<body data-session data-person="{person}">', 1).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -362,16 +369,50 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
                 return ui_show(store, url.path[len("/api/show/"):], parse_qs(url.query).get("etag", [None])[0],
                                self._address())
 
-        def _ui_post(self) -> tuple[int, dict[str, Any]]:
-            # A cookie goes with each request of the browser. The header and the origin prove that the page
-            # of this server sends the request, not another site.
+        def _page_request(self) -> None:
+            """Refuse a POST that does not come from the Taskman page of this server.
+
+            A cookie goes with each request of the browser. The header and the origin prove that the page
+            of this server sends the request, not another site.
+            """
             if self.headers.get("X-Taskman") != "1" or not self._same_origin():
                 raise _Refused(403, "origin", "Only requests from the Taskman page of this server are accepted.")
+
+        def _ui_post(self) -> tuple[int, dict[str, Any]]:
+            self._page_request()
             person = self._session_person()
             data = read_json(self.headers, self.rfile)
             with store.lock():
                 store.actor = person
                 return ui_post(store, urlsplit(self.path).path, data)
+
+        def _session_tokens(self) -> tuple[int, dict[str, Any]]:
+            """``GET /api/tokens``: the tokens of the person of the browser session, and the ID of the session token."""
+            session = self._session()
+            if session is None:
+                raise _Refused(401, "session", "Your sign-in ended. Reload the page to sign in again.")
+            person, token = session
+            return 200, {"person": person, "tokens": own_tokens(store, person),
+                         "current": (token_info(store, token) or {}).get("id")}
+
+        def _session_token_post(self) -> tuple[int, dict[str, Any]]:
+            """Create or revoke a token of the person of the browser session, from the Tokens page."""
+            self._page_request()
+            session = self._session()
+            if session is None:
+                raise _Refused(401, "session", "Your sign-in ended. Reload the page to sign in again.")
+            person, token = session
+            try:
+                data = read_json(self.headers, self.rfile)
+            except ValueError as exc:
+                raise _Refused(400, "request", str(exc)) from None
+            if urlsplit(self.path).path == "/api/tokens/create":
+                return 200, new_token(store, person, data.get("name"))
+            token_id = _token_id(data.get("id"))
+            if not revoke_token(store, token_id, person):
+                raise _Refused(404, "missing", f"No active token of yours has the ID {token_id}.")
+            # Revoking the token of this browser session signs the browser out.
+            return 200, {"revoked": token_id, "signed_out": token_id == (token_info(store, token) or {}).get("id")}
 
         def _web_sign_in(self) -> None:
             """``GET /auth/web``: sign in with Google, or with a token when the server has no Google sign-in."""
@@ -412,7 +453,7 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
                                     referrer="same-origin")
                     return
                 # The session has a token of its own: Sign out revokes it and leaves the pasted token working.
-                _, session = create_token(store, person, "browser", SESSION_DAYS)
+                _, session = create_token(store, person, "browser", SESSION_DAYS, BROWSER_SESSION)
                 self._send_page(302, "", next_page, self._cookie(session))
             except LoginError as exc:
                 self._send_page(exc.status, error_page(exc.message))
@@ -436,14 +477,21 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             if url.path == "/auth/web":
                 self._web_sign_in()
                 return
+            if url.path == "/auth/token":
+                # The token page of earlier versions: old links and notes reach the Tokens page.
+                self._send_page(302, "", TOKENS_PATH)
+                return
             if url.path.startswith("/auth/"):
                 self._login_page(url.path, dict(parse_qsl(url.query)))
                 return
-            if url.path == "/" or PAGE_PATH.match(url.path):
+            if url.path in ("/", TOKENS_PATH) or PAGE_PATH.match(url.path):
                 self._workspace()
                 return
             if url.path.startswith("/api/show/"):
                 self._ui(self._show)
+                return
+            if url.path == "/api/tokens":
+                self._ui(self._session_tokens)
                 return
             self._answer(self._get)
 
@@ -461,7 +509,8 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
                 raise _Refused(404, "missing", f"Not found: {path}")
             person = self._person()
             if path == API + "/whoami":
-                return 200, {"person": person}
+                # The ID and kind of the calling token: `taskman auth login` revokes a machine login that it replaces.
+                return 200, {"person": person, "token": token_info(store, self._token())}
             if path == API + "/tokens":
                 return 200, {"tokens": own_tokens(store, person)}
             parts = [unquote(part) for part in path[len(API) + 1:].split("/")]
@@ -494,14 +543,14 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
 
         def do_POST(self) -> None:  # noqa: N802
             path = urlsplit(self.path).path
-            if path == "/auth/token/revoke":
-                self._revoke_page()
-            elif path == "/auth/web":
+            if path == "/auth/web":
                 self._token_sign_in()
             elif path == "/auth/logout":
                 self._sign_out()
             elif path in UI_POSTS:
                 self._ui(self._ui_post)
+            elif path in _TOKEN_POSTS:
+                self._ui(self._session_token_post)
             else:
                 self._answer(self._post)
 
@@ -513,6 +562,8 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
                 self._person()
                 revoke_own_token(store, self._token())
                 return 200, {}
+            if path == API + "/tokens":
+                return 200, new_token(store, self._person(), self._body().get("name"))
             revoke = _TOKEN_REVOKE.match(path)
             if revoke:
                 # Another person's token counts as no token, so its ID tells the caller nothing.

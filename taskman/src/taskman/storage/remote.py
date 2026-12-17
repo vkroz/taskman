@@ -22,6 +22,10 @@ from taskman.storage.store import Item, StorageConfigError, StorageError, item_f
 _NO_RAW_WRITES = "A Taskman server accepts changes as operations only, not as direct writes."
 
 
+class TokenRefused(StorageConfigError):
+    """The server refused the token: it is unknown, expired or revoked."""
+
+
 def server_url(environ: Mapping[str, str] = os.environ) -> str:
     """The server of ``TASKMAN_SERVER_URL`` or of the current context, or an empty string for direct database use."""
     url = environ.get("TASKMAN_SERVER_URL", "").strip() or load_config(environ).current_server()
@@ -121,9 +125,17 @@ class RemoteStore:
         """Revoke the token of this store on the server."""
         self._request("POST", "/api/v1/logout", {})
 
+    def token_info(self) -> dict[str, Any] | None:
+        """The ID and the kind of this store's token, as the server records them."""
+        return self._request("GET", "/api/v1/whoami").get("token")
+
     def tokens(self) -> list[dict[str, Any]]:
         """The tokens of the person of this store's token, without their values."""
         return self._request("GET", "/api/v1/tokens")["tokens"]
+
+    def create_token(self, name: str) -> dict[str, Any]:
+        """A new personal access token of the person, valid for 90 days: its fields and, one time, its value."""
+        return self._request("POST", "/api/v1/tokens", {"name": name})
 
     def revoke_token(self, token_id: int) -> None:
         """Revoke one of the person's own tokens. Another person's token is refused as missing."""
@@ -198,9 +210,10 @@ def _raise_reported(status: int, body: bytes, url: str) -> None:
     except (ValueError, KeyError, TypeError):
         raise StorageConfigError(f"{url} answered with HTTP status {status}.") from None
     if status == 401:
-        raise StorageConfigError(
+        raise TokenRefused(
             f"The Taskman server at {url} refused the token: it is unknown, expired or revoked. "
-            f"Set TASKMAN_TOKEN to a new token, or run: taskman auth login --server {url}"
+            f"Run: taskman auth login --server {url}, or make a token on the Tokens page {url}/tokens "
+            "and set TASKMAN_TOKEN to it"
         )
     if kind == "lifecycle":
         raise LifecycleError(message, usage=bool(error.get("usage")))

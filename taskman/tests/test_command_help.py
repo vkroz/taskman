@@ -62,11 +62,17 @@ def test_help_documents_server_mode_and_the_proxy_token() -> None:
 
 def test_help_documents_self_service_tokens() -> None:
     text = " ".join(_help().split())
-    assert "A token is valid for 90 days." in text
-    assert "`taskman token list` shows your own tokens (ID, label, created, expires, last used, revoked)" in text
-    assert "`taskman token revoke ID` revokes one of them, also the token in use." in text
-    assert "/auth/token page shows the same list" in text and "Nobody sees or revokes another person's tokens" in text
-    assert "With `--database`, or with no server set" in text
+    assert "makes a machine login: its name is the --label or the host name, and it does not expire." in text
+    assert "A new login to the same server revokes the machine login that it replaces." in text
+    assert "A personal access token expires after 90 days" in text
+    for command in ("taskman config token list [--json]", "taskman config token create NAME",
+                    "taskman config token revoke ID"):
+        assert command in text
+    assert "The Tokens page of the workspace UI (SERVER/tokens, also in the account menu)" in text
+    assert "Nobody sees or revokes another person's tokens" in text
+    assert "token list" not in text.replace("config token list", "")
+    assert "token revoke" not in text.replace("config token revoke", "")
+    assert "/auth/token" not in text and "valid for 90 days" not in text
 
 
 def test_help_lists_the_query_and_edit_commands() -> None:

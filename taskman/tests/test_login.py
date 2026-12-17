@@ -1,4 +1,4 @@
-"""Browser login with Google, personal access tokens on a web page, and the `taskman auth` commands.
+"""Browser login with Google, the redirect of the old token page, and the `taskman auth` commands.
 
 A fake Google answers the server's code exchange, so no test reaches the internet.
 """
@@ -137,11 +137,15 @@ def test_cli_login_returns_a_token_for_the_verified_email(login_server, google):
 
     status, answer = post(f"{login_server.url}/auth/exchange", {"code": returned["code"], "verifier": verifier})
     assert status == 200 and answer["person"] == "ada@example.com"
-    assert [(row["person"], row["label"]) for row in list_tokens(login_server.store)][-1] == ("ada@example.com", "laptop")
+    # A machine login, named by the label of `--label` or the host name, that does not expire.
+    created = list_tokens(login_server.store)[-1]
+    assert (created["person"], created["label"], created["kind"], created["expires_at"]) == (
+        "ada@example.com", "laptop", "machine_login", None)
     request = urllib.request.Request(f"{login_server.url}/api/v1/whoami")
     request.add_header("Authorization", f"Bearer {answer['token']}")
     with urllib.request.urlopen(request, timeout=10) as response:
-        assert json.loads(response.read()) == {"person": "ada@example.com"}
+        assert json.loads(response.read()) == {"person": "ada@example.com",
+                                               "token": {"id": created["id"], "kind": "machine_login"}}
 
     status, again = post(f"{login_server.url}/auth/exchange", {"code": returned["code"], "verifier": verifier})
     assert status == 400 and "already used" in again["error"]["message"]
@@ -268,7 +272,7 @@ def test_a_new_login_removes_anonymous_rows_after_one_hour_and_signed_in_rows_af
     _add_login(logins_db, "signed in past the hour", hour - tick, hour, ada)
     _add_login(logins_db, "signed in at the day", day, day, ada)
     _add_login(logins_db, "signed in past the day", day - tick, day, ada)
-    logins_db.start("token", {})
+    logins_db.start("web", {})
     rows = logins_db._q("SELECT state_hash FROM logins WHERE nonce = 'n' ORDER BY state_hash").fetchall()
     assert [row[0] for row in rows] == [
         "failed at the hour", "signed in at the day", "signed in past the hour", "unfinished at the hour",
@@ -302,23 +306,17 @@ def _age_logins(server, minutes: int) -> None:
 @pytest.mark.parametrize("answer", [{"error": "access_denied"}, {"code": "bogus"}, {}])
 def test_a_sign_in_that_ends_without_a_person_is_gone_after_one_hour(login_server, answer):
     # Anyone can take the state from the Location header and end the sign-in with an error.
-    status, headers, _ = get(f"{login_server.url}/auth/token")
-    state = parse_qs(urlsplit(headers["Location"]).query)["state"][0]
+    state = parse_qs(urlsplit(start_cli_login(login_server)).query)["state"][0]
     assert callback(login_server, {"state": state, **answer})[0] in (400, 500, 502)
     _age_logins(login_server, 61)
-    get(f"{login_server.url}/auth/token")
+    start_cli_login(login_server, port=50001)
     assert login_server.store.conn.execute("SELECT COUNT(*) FROM logins").fetchone()[0] == 1
 
 
-@pytest.mark.parametrize("kind", ["token", "cli"])
-def test_a_signed_in_login_stays_one_day(login_server, google, kind):
-    if kind == "token":
-        authorize = get(f"{login_server.url}/auth/token")[1]["Location"]
-        assert callback(login_server, google.sign_in(authorize))[0] == 200
-    else:
-        assert callback(login_server, google.sign_in(start_cli_login(login_server)))[0] == 302
+def test_a_signed_in_login_stays_one_day(login_server, google):
+    assert callback(login_server, google.sign_in(start_cli_login(login_server)))[0] == 302
     _age_logins(login_server, 23 * 60)
-    get(f"{login_server.url}/auth/token")
+    start_cli_login(login_server, port=50001)
     rows = login_server.store.conn.execute("SELECT person FROM logins ORDER BY id").fetchall()
     assert [row[0] for row in rows] == ["ada@example.com", None]
 
@@ -441,28 +439,6 @@ def test_a_wrong_login_address_is_refused(login_server, query):
     assert status == 400 and "Location" not in headers
 
 
-def test_the_token_page_shows_a_personal_access_token_one_time(login_server, google):
-    status, headers, _ = get(f"{login_server.url}/auth/token?label=build-vm")
-    assert status == 302
-    status, headers, body = callback(login_server, google.sign_in(headers["Location"]))
-    assert status == 200 and "tmn_" in body and "ada@example.com" in body and "Ctrl+C" not in body
-    assert headers["Cache-Control"] == "no-store" and headers["Referrer-Policy"] == "no-referrer"
-    assert "default-src 'none'" in headers["Content-Security-Policy"]
-    assert list_tokens(login_server.store)[-1]["label"] == "build-vm"
-
-
-def token_page(server, google, email: str = "ada@example.com") -> str:
-    """The token page after a sign-in on /auth/token."""
-    _, headers, _ = get(f"{server.url}/auth/token")
-    status, _, body = callback(server, google.sign_in(headers["Location"], email=email))
-    assert status == 200, body
-    return body
-
-
-def page_key(body: str) -> str:
-    return re.search(r'name="page" value="([^"]+)"', body).group(1)
-
-
 def post_form(url: str, form: dict[str, str]) -> tuple[int, dict, str]:
     request = urllib.request.Request(url, data=urlencode(form).encode(), method="POST")
     request.add_header("Content-Type", "application/x-www-form-urlencoded")
@@ -483,104 +459,48 @@ def whoami(server, token: str) -> int:
         return exc.code
 
 
-def test_the_token_page_lists_only_the_tokens_of_the_person_without_values(login_server, google):
+@pytest.mark.parametrize("with_login", [True, False])
+def test_the_old_token_page_sends_the_browser_to_the_tokens_page(sqlite_env, google, with_login):
+    running = RunningServer(sqlite_env, login=settings() if with_login else None, post_form=google.post_form)
+    try:
+        status, headers, _ = get(f"{running.url}/auth/token?label=build-vm")
+        assert (status, headers["Location"]) == (302, "/tokens")
+        # Without a browser session, the Tokens page goes to the sign-in and comes back.
+        status, headers, _ = get(f"{running.url}/tokens")
+        assert (status, headers["Location"]) == (302, "/auth/web?next=%2Ftokens")
+        # The server writes no login of the token page.
+        assert running.store.conn.execute("SELECT COUNT(*) FROM logins").fetchone()[0] == 0
+    finally:
+        running.stop()
+
+
+@pytest.mark.parametrize("with_login", [True, False])
+def test_the_revoke_form_of_the_old_token_page_is_gone(sqlite_env, google, with_login):
     from taskman.storage.accounts import create_token
 
-    laptop_id, laptop = create_token(login_server.store, "ada@example.com", "laptop", days=90)
-    _, other = create_token(login_server.store, "bob@team.example", "bob-vm", days=90)
-    body = token_page(login_server, google)
-    rows = list_tokens(login_server.store, "ada@example.com")
-    assert [row["id"] for row in rows] == [laptop_id, rows[1]["id"]]
-    for row in rows:
-        assert f'<tr><td>{row["id"]}</td><td>{row["label"]}</td><td>20' in body
-        assert f'name="token" value="{row["id"]}"' in body
-        # TASKMAN-35: each Revoke button names its token for a screen reader.
-        assert f'aria-label="Revoke token {row["id"]} ({row["label"]})">Revoke</button>' in body
-    assert "<th>Created</th><th>Expires</th><th>Last used</th><th>Revoked</th>" in body
-    hashes = [row[0] for row in login_server.store.conn.execute("SELECT token_hash FROM tokens").fetchall()]
-    for secret in [laptop, other, *hashes]:
-        assert secret not in body
-    assert "bob" not in body and 'action="/auth/token/revoke"' in body
-    # The page key is not the stored fingerprint of the login.
-    assert page_key(body) not in str(login_server.store.conn.execute("SELECT * FROM logins").fetchall())
+    running = RunningServer(sqlite_env, login=settings() if with_login else None, post_form=google.post_form)
+    try:
+        token_id, token = create_token(running.store, "ada@example.com", "laptop", days=90)
+        status, _, _ = post_form(f"{running.url}/auth/token/revoke", {"page": "x", "token": str(token_id)})
+        assert status == 404
+        assert whoami(running, token) == 200
+    finally:
+        running.stop()
 
 
-def test_the_token_page_revokes_a_token_of_the_person(login_server, google):
-    from taskman.storage.accounts import create_token
-
-    laptop_id, laptop = create_token(login_server.store, "ada@example.com", "laptop", days=90)
-    body = token_page(login_server, google)
-    new_token = re.search(r"<code>(tmn_[^<]+)</code>", body).group(1)
-    status, headers, after = post_form(f"{login_server.url}/auth/token/revoke",
-                                       {"page": page_key(body), "token": str(laptop_id)})
-    assert status == 200 and f"Revoked token {laptop_id}." in after
-    assert headers["Cache-Control"] == "no-store" and "default-src 'none'" in headers["Content-Security-Policy"]
-    assert whoami(login_server, laptop) == 401 and whoami(login_server, new_token) == 200
-    assert new_token not in after and f'name="token" value="{laptop_id}"' not in after
-    assert list_tokens(login_server.store, "ada@example.com")[0]["revoked_at"]
-    # A second click on the same button changes nothing and says so.
-    status, _, again = post_form(f"{login_server.url}/auth/token/revoke",
-                                 {"page": page_key(body), "token": str(laptop_id)})
-    assert status == 404 and f"No active token of yours has the ID {laptop_id}." in again
-    # The token that the page itself created can be revoked too.
-    new_id = list_tokens(login_server.store, "ada@example.com")[-1]["id"]
-    assert post_form(f"{login_server.url}/auth/token/revoke", {"page": page_key(body), "token": str(new_id)})[0] == 200
-    assert whoami(login_server, new_token) == 401
-
-
-def test_the_token_page_cannot_revoke_the_token_of_another_person(login_server, google):
-    from taskman.storage.accounts import create_token
-
-    other_id, other = create_token(login_server.store, "bob@team.example", "bob-vm", days=90)
-    body = token_page(login_server, google)
-    status, _, after = post_form(f"{login_server.url}/auth/token/revoke", {"page": page_key(body), "token": str(other_id)})
-    assert status == 404 and f"No active token of yours has the ID {other_id}." in after and "bob" not in after
-    assert whoami(login_server, other) == 200
-
-
-@pytest.mark.parametrize("form", [{}, {"token": "1"}, {"page": "forged", "token": "1"}])
-def test_a_revoke_without_the_key_of_a_signed_in_page_is_refused(login_server, google, form):
-    """Another site can post the form, but it cannot know the page key: nothing is revoked."""
-    token_page(login_server, google)
-    status, _, body = post_form(f"{login_server.url}/auth/token/revoke", form)
-    assert status in (400, 403) and "No token revoked" in body
-    assert all(row["revoked_at"] is None for row in list_tokens(login_server.store))
-
-
-def test_a_revoke_with_a_cli_login_code_is_refused(login_server, google):
-    """The exchange code of a CLI login is no page key, and a page key is no exchange code."""
-    _, headers, _ = callback(login_server, google.sign_in(start_cli_login(login_server)))
-    code = parse_qs(urlsplit(headers["Location"]).query)["code"][0]
-    assert post_form(f"{login_server.url}/auth/token/revoke", {"page": code, "token": "1"})[0] == 403
-    key = page_key(token_page(login_server, google))
-    status, answer = post(f"{login_server.url}/auth/exchange", {"code": key, "verifier": "v" * 50})
-    assert status == 400 and "unknown or already used" in answer["error"]["message"]
-    assert list_tokens(login_server.store)[0]["revoked_at"] is None
-
-
-def test_the_token_page_revokes_for_ten_minutes_after_the_sign_in(login_server, google):
-    body = token_page(login_server, google)
-    old = (datetime.now(timezone.utc) - timedelta(minutes=11)).isoformat()
-    login_server.store.conn.execute("UPDATE logins SET finished_at = ?", (old,))
-    token_id = list_tokens(login_server.store)[-1]["id"]
-    status, _, after = post_form(f"{login_server.url}/auth/token/revoke", {"page": page_key(body), "token": str(token_id)})
-    assert status == 403 and "more than 10 minutes old" in after
-    assert list_tokens(login_server.store)[-1]["revoked_at"] is None
-
-
-def test_a_revoke_form_without_a_token_id_is_refused(login_server, google):
-    key = page_key(token_page(login_server, google))
-    for token in ("", "x", "-1", "1" * 19):
-        status, _, body = post_form(f"{login_server.url}/auth/token/revoke", {"page": key, "token": token})
-        assert status == 400 and "names no token" in body, token
+def test_a_sign_in_of_the_old_token_page_gives_no_token(login_server, google):
+    """A sign-in that an earlier version started on /auth/token ends without a token."""
+    authorize = login_server.logins.start("token", {})
+    before = list_tokens(login_server.store)
+    status, headers, body = callback(login_server, google.sign_in(authorize))
+    assert status == 400 and "unknown or already used" in body and "Location" not in headers
+    assert list_tokens(login_server.store) == before
 
 
 def test_login_pages_without_login_settings(server):
     status, _, body = get(f"{server.url}/auth/cli?port=50000")
     assert status == 404 and "not set up" in body
     assert post(f"{server.url}/auth/exchange", {"code": "x", "verifier": "y"})[0] == 404
-    status, _, body = post_form(f"{server.url}/auth/token/revoke", {"page": "x", "token": "1"})
-    assert status == 404 and "not set up" in body
 
 
 def test_a_failure_inside_login_gives_a_page_without_details(login_server, monkeypatch):
@@ -655,6 +575,67 @@ def test_auth_login_through_the_browser_then_commands_use_the_server(login_serve
     key = new("After login")
     assert show(key)["frontmatter"]["created_by"] == "ada@example.com"
     assert f"as ada@example.com (context local). Token from {path}" in run("auth", "status")
+
+
+def test_a_new_login_revokes_the_machine_login_that_it_replaces(login_server, google, monkeypatch):
+    monkeypatch.setattr("webbrowser.open", _browser(login_server, google))
+    run("auth", "login", "--server", login_server.url)
+    first = load_credentials()["tokens"][login_server.url]
+    output = run("auth", "login", "--server", login_server.url)
+    second = load_credentials()["tokens"][login_server.url]
+    assert "Warning" not in output and first != second
+    assert whoami(login_server, first) == 401 and whoami(login_server, second) == 200
+    machine = [row for row in list_tokens(login_server.store, "ada@example.com") if row["kind"] == "machine_login"]
+    assert [bool(row["revoked_at"]) for row in machine] == [True, False]
+
+
+def test_a_new_login_keeps_a_replaced_personal_access_token(login_server, google, monkeypatch):
+    from taskman.storage.accounts import create_token
+
+    _, personal = create_token(login_server.store, "ada@example.com", "build-vm", days=90)
+    run("auth", "login", "--server", login_server.url, "--with-token", input=personal + "\n")
+    monkeypatch.setattr("webbrowser.open", _browser(login_server, google))
+    output = run("auth", "login", "--server", login_server.url)
+    assert "Warning" not in output and load_credentials()["tokens"][login_server.url] != personal
+    assert whoami(login_server, personal) == 200
+
+
+def test_a_login_with_the_saved_token_again_keeps_it(login_server, google, monkeypatch):
+    monkeypatch.setattr("webbrowser.open", _browser(login_server, google))
+    run("auth", "login", "--server", login_server.url)
+    machine = load_credentials()["tokens"][login_server.url]
+    run("auth", "login", "--server", login_server.url, "--with-token", input=machine + "\n")
+    assert whoami(login_server, machine) == 200
+
+
+def test_a_login_completes_with_a_warning_when_the_server_cannot_revoke_the_replaced_login(
+        login_server, google, monkeypatch):
+    from taskman.storage.remote import RemoteStore
+    from taskman.storage.store import StorageError
+
+    monkeypatch.setattr("webbrowser.open", _browser(login_server, google))
+    run("auth", "login", "--server", login_server.url)
+    first = load_credentials()["tokens"][login_server.url]
+
+    def refuse(self):
+        raise StorageError("the server failed")
+
+    monkeypatch.setattr(RemoteStore, "logout", refuse)
+    output = run("auth", "login", "--server", login_server.url)
+    assert "Warning: the server did not revoke the machine login that this login replaces: the server failed" in output
+    assert f"Logged in to {login_server.url} as ada@example.com." in output
+    assert load_credentials()["tokens"][login_server.url] != first and whoami(login_server, first) == 200
+
+
+def test_a_replaced_token_that_the_server_refuses_needs_no_warning(login_server, google, monkeypatch):
+    monkeypatch.setattr("webbrowser.open", _browser(login_server, google))
+    run("auth", "login", "--server", login_server.url)
+    run("auth", "logout")
+    from taskman.storage.credentials import save_token
+
+    save_token(login_server.url, "tmn_revoked_or_unknown")
+    output = run("auth", "login", "--server", login_server.url)
+    assert "Warning" not in output and f"Logged in to {login_server.url}" in output
 
 
 def test_auth_login_with_a_token_from_standard_input(server):

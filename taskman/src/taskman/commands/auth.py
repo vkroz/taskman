@@ -1,7 +1,9 @@
 """`auth` commands — log in to a Taskman server, log out, and show the login.
 
-``login`` opens a browser by default. On a machine without a browser,
-``login --with-token`` reads a personal access token from standard input.
+``login`` opens a browser by default and gets a machine login, a token that
+does not expire. On a machine without a browser, ``login --with-token`` reads a
+personal access token from standard input. A new login revokes the machine
+login that it replaces.
 The token goes to the CLI's login file; no command prints it. ``login`` logs
 in to the server of the current context (``taskman config``), or to
 ``--server`` and the context of that address, which becomes current.
@@ -23,7 +25,8 @@ import typer
 from taskman.login import challenge_for, page
 from taskman.storage.config import Context, load_config, name_for_address, save_config
 from taskman.storage.credentials import credentials_path, forget_token, save_token, saved_token
-from taskman.storage.remote import RemoteStore, check_server_url, remote_settings, server_url
+from taskman.storage.accounts import MACHINE_LOGIN
+from taskman.storage.remote import RemoteStore, TokenRefused, check_server_url, remote_settings, server_url
 from taskman.storage.settings import storage_settings
 from taskman.storage.store import StorageConfigError, StorageError
 
@@ -86,6 +89,24 @@ def browser_login(url: str, label: str, open_browser: bool = True) -> str:
     return RemoteStore(url, "").exchange(answer["code"], verifier)["token"]
 
 
+def revoke_replaced(url: str, old: str, new: str) -> None:
+    """Revoke ``old``, the saved token that ``new`` replaces, when it is a machine login.
+
+    A personal access token stays valid: the person made it on purpose. A token that the server already
+    refuses needs nothing. Any other failure leaves the login complete and prints a warning.
+    """
+    if not old or old == new:
+        return
+    try:
+        replaced = RemoteStore(url, old)
+        if (replaced.token_info() or {}).get("kind") == MACHINE_LOGIN:
+            replaced.logout()
+    except TokenRefused:
+        return
+    except (StorageConfigError, StorageError) as exc:
+        typer.echo(f"Warning: the server did not revoke the machine login that this login replaces: {exc}", err=True)
+
+
 @auth_app.command("login")
 def login(
     server: str | None = typer.Option(None, "--server", help="Server address. Default: the server of the current context. The context of this address becomes current."),
@@ -117,6 +138,7 @@ def login(
         else:
             token = browser_login(url, (label or socket.gethostname())[:60], open_browser=not no_browser)
         person = RemoteStore(url, token).whoami()
+        replaced = saved_token(url)
         save_token(url, token)
         if name:
             config.contexts[name] = Context(backend="taskman", server=url)
@@ -126,6 +148,7 @@ def login(
         _fail(str(exc), 2)
     except StorageError as exc:
         _fail(str(exc))
+    revoke_replaced(url, replaced, token)
     typer.echo(f"Logged in to {url} as {person}." + (f" The current context is {name}." if name else ""))
 
 

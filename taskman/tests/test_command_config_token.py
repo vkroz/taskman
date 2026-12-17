@@ -1,0 +1,128 @@
+"""`taskman config token list|create|revoke`: a person's own tokens on the server of the current context."""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta
+
+import pytest
+from typer.testing import CliRunner
+
+from taskman.cli import app
+from taskman.storage.accounts import create_token, list_tokens
+from taskman.storage.credentials import save_token
+from taskman.storage.remote import RemoteStore
+from taskman.storage.schema import upgrade
+from taskman.storage.settings import StorageSettings
+from taskman.storage.sql import connect
+from taskman.storage.store import StorageConfigError
+from tests.conftest import RunningServer
+
+runner = CliRunner()
+
+
+def invoke(*args, code: int = 0):
+    result = runner.invoke(app, [str(arg) for arg in args])
+    assert result.exit_code == code, (result.stdout, result.stderr)
+    return result
+
+
+@pytest.fixture
+def two_persons(sqlite_env):
+    """A server with Vlad, who is logged in through the current context, and Ada."""
+    running = RunningServer(sqlite_env)
+    other_id, other = create_token(running.store, "Ada", "build-vm", days=90)
+    invoke("config", "set-context", "work", "--server", running.url)
+    result = runner.invoke(app, ["auth", "login", "--with-token"], input=running.token + "\n")
+    assert result.exit_code == 0, result.stderr
+    yield running, other_id, other
+    running.stop()
+
+
+def test_create_prints_one_token_and_list_shows_it_as_a_personal_access_token(two_persons):
+    server, _, other = two_persons
+    created = invoke("config", "token", "create", "ci runner")
+    assert created.stdout.count("\n") == 1
+    token = created.stdout.strip()
+    assert token.startswith("tmn_") and "not shown again" in created.stderr and token not in created.stderr
+    assert RemoteStore(server.url, token).whoami() == "Vlad"
+
+    rows = json.loads(invoke("config", "token", "list", "--json").stdout)
+    assert rows == RemoteStore(server.url, server.token).tokens()
+    new = rows[-1]
+    assert (new["label"], new["kind"], new["revoked_at"]) == ("ci runner", "personal_access_token", None)
+    life = datetime.fromisoformat(new["expires_at"]) - datetime.fromisoformat(new["created_at"])
+    assert life == timedelta(days=90)
+    assert [row["id"] for row in rows] == [server.token_id, new["id"]]
+
+    listing = invoke("config", "token", "list").stdout
+    line = listing.splitlines()[-1]
+    assert line.startswith(f"{new['id']}  ci runner  personal access token  created 20") and line.endswith("not revoked")
+    for secret in (server.token, token, other):
+        assert secret not in listing and secret not in json.dumps(rows)
+    assert "Ada" not in listing and "build-vm" not in listing
+
+
+def test_revoke_stops_a_token_and_the_list_shows_when(two_persons):
+    server, _, _ = two_persons
+    token = invoke("config", "token", "create", "short-lived").stdout.strip()
+    token_id = list_tokens(server.store, "Vlad")[-1]["id"]
+    assert invoke("config", "token", "revoke", token_id).stdout == f"Revoked token {token_id}.\n"
+    with pytest.raises(StorageConfigError, match="refused the token"):
+        RemoteStore(server.url, token).whoami()
+    assert " revoked 20" in invoke("config", "token", "list").stdout.splitlines()[-1]
+    again = invoke("config", "token", "revoke", token_id, code=1)
+    assert again.stderr == f"Error: no active token of yours has the ID {token_id}.\n"
+
+
+def test_the_token_of_another_person_gets_the_message_of_an_unknown_id(two_persons):
+    server, other_id, other = two_persons
+    other_error = invoke("config", "token", "revoke", other_id, code=1).stderr
+    unknown_error = invoke("config", "token", "revoke", 999999, code=1).stderr
+    assert other_error == f"Error: no active token of yours has the ID {other_id}.\n"
+    assert unknown_error == other_error.replace(str(other_id), "999999")
+    assert RemoteStore(server.url, other).whoami() == "Ada"
+
+
+def test_the_commands_use_the_server_of_the_current_context(two_persons, tmp_path):
+    server, _, _ = two_persons
+
+    settings = StorageSettings("sqlite", sqlite_path=tmp_path / "second.db")
+    conn, dialect = connect(settings)
+    upgrade(conn, dialect)
+    conn.close()
+    second = RunningServer(settings, person="Bea")
+    try:
+        invoke("config", "set-context", "home", "--server", second.url)
+        invoke("config", "use-context", "home")
+        assert runner.invoke(app, ["auth", "login", "--with-token"], input=second.token + "\n").exit_code == 0
+        invoke("config", "token", "create", "on-home")
+        assert [row["label"] for row in list_tokens(second.store, "Bea")] == ["", "on-home"]
+        assert "on-home" not in json.dumps(list_tokens(server.store))
+        invoke("config", "use-context", "work")
+        assert [row["label"] for row in json.loads(invoke("config", "token", "list", "--json").stdout)] == [""]
+    finally:
+        second.stop()
+
+
+@pytest.mark.parametrize("name", ["", "   ", "x" * 61])
+def test_create_needs_a_name_of_1_to_60_characters(two_persons, name):
+    server, _, _ = two_persons
+    result = invoke("config", "token", "create", name, code=1)
+    assert result.stdout == "" and result.stderr == "Error: a token name has 1 to 60 characters\n"
+    assert len(list_tokens(server.store, "Vlad")) == 1
+
+
+def test_the_commands_need_a_current_context_and_a_login():
+    for args in (["list"], ["create", "x"], ["revoke", "1"]):
+        assert "No current context" in invoke("config", "token", *args, code=2).stderr
+    invoke("config", "set-context", "work", "--server", "http://127.0.0.1:1")
+    assert "Not logged in to http://127.0.0.1:1" in invoke("config", "token", "list", code=2).stderr
+    save_token("http://127.0.0.1:1", "tmn_x")
+    assert "Cannot reach the Taskman server" in invoke("config", "token", "list", code=2).stderr
+
+
+def test_a_refused_token_names_the_tokens_page(two_persons, monkeypatch):
+    server, _, _ = two_persons
+    monkeypatch.setenv("TASKMAN_TOKEN", "tmn_wrong")
+    error = invoke("config", "token", "list", code=2).stderr
+    assert "refused the token" in error and f"{server.url}/tokens" in error
