@@ -1,7 +1,8 @@
 #!/bin/sh
 # Refuse to push a branch whose name breaks the branch naming rule of AGENTS.md:
 # feat/<slug>, bugfix/<slug> or chore/<slug>, where <slug> uses lowercase
-# letters, digits, "-", "_" and ".". Tags and branch deletions are not checked.
+# letters, digits, "-", "_" and ".". A direct push to staging is allowed.
+# Tags and branch deletions are not checked.
 # Turn the hook on once per clone: git config core.hooksPath .githooks
 
 status=0
@@ -15,9 +16,9 @@ while read -r _ local_sha remote_ref _; do
 	*) continue ;; # deletion
 	esac
 	branch=${remote_ref#refs/heads/}
-	if ! printf '%s\n' "$branch" | grep -Eq '^(feat|bugfix|chore)/[a-z0-9][a-z0-9._-]*$'; then
+	if ! printf '%s\n' "$branch" | grep -Eq '^((feat|bugfix|chore)/[a-z0-9][a-z0-9._-]*|staging)$'; then
 		echo "pre-push: refused branch '$branch'." >&2
-		echo "pre-push: name it feat/<slug>, bugfix/<slug> or chore/<slug> (see AGENTS.md)." >&2
+		echo "pre-push: name it feat/<slug>, bugfix/<slug>, chore/<slug> or staging (see AGENTS.md)." >&2
 		echo "pre-push: rename with: git branch -m <type>/<slug>" >&2
 		status=1
 	fi
