@@ -21,13 +21,25 @@ syntax, run `taskman <command> --help`. For the command list, run
 STORAGE
 ================================================================================
 
-  Taskman keeps work items in a SQL database: SQLite (the default) or
-  Postgres. Run `taskman db upgrade` once to create the schema, and again
-  after you upgrade Taskman. It does nothing when the schema is current.
+  The `taskman` CLI works only through a Taskman server. The server keeps
+  the work items and checks every rule. The CLI never opens a database.
+  Commands use the server of TASKMAN_SERVER_URL, else the server of the
+  current context (`taskman config`). `taskman auth status` shows which one
+  applies.
 
-  With TASKMAN_SERVER_URL set, or after `taskman auth login`, commands work
-  through a Taskman server and open no database. `taskman auth status`
-  shows which one applies.
+  With no server set, every work-item command exits with code 2. Set a
+  server in one of these ways:
+
+    taskman config set-context NAME --server URL, then taskman auth login
+    taskman auth login --server URL       add the context and log in
+    taskmanctl init                       start a local server in Docker
+
+  `taskmanctl` sets up and controls the Taskman server on its machine:
+  init, start, stop, restart, status, logs, db upgrade and token. Only
+  `taskmanctl` opens the server's database. Administrators run it; agents
+  use `taskman` only and never run `taskmanctl`. An administrator runs
+  `taskmanctl db upgrade` when a Taskman release changes the schema. An
+  agent that gets a schema error stops and reports it to the person.
 
   Taskman does not read `tasks/` Markdown files. Such files are historical
   text from earlier versions.
@@ -62,8 +74,7 @@ ITEMS AND KEYS
 
   Each change to a field writes an activity entry with its author and time.
   The author is the --actor value. Without it, the author is the person of
-  the token on a server, or the git user.name with a local database. On a
-  server, --actor NAME gives the author `NAME for <person>`.
+  the token. --actor NAME gives the author `NAME for <person>`.
 
 ================================================================================
 LIFECYCLE
@@ -168,79 +179,85 @@ INVARIANTS
 ENVIRONMENT
 ================================================================================
 
-  Taskman reads these variables from the environment and from a .env file
-  at the repository root. A variable in the environment wins over .env.
-  Taskman ignores a .env file that git tracks. Keep .env out of git.
-
-  TASKMAN_BACKEND      sqlite (default) or postgres.
-  TASKMAN_DATABASE_URL sqlite: sqlite:///absolute/path.db (or sqlite://~/...).
-                       Default: ~/.local/share/taskman/taskman.db.
-                       postgres: postgresql://user@host:port/dbname.
-  TASKMAN_DB_SOCKET    postgres without a URL: the directory of the unix
-                       socket, for example /cloudsql/project:region:instance.
-  TASKMAN_DB_NAME      postgres without a URL: the database name.
-  TASKMAN_DB_USER      postgres without a URL: the database user.
-  TASKMAN_DB_PASSWORD  postgres: the password. Optional.
-  TASKMAN_DB_PASSWORD_FILE
-                       postgres: a file that holds the password, for example
-                       a mounted secret. Surrounding whitespace is removed.
-                       Set this or TASKMAN_DB_PASSWORD, not both.
-
-  The postgres backend needs the `postgres` extra.
+  `taskman` reads these variables from the environment only, never from a
+  .env file: a repository file must not send a token to a host.
 
   TASKMAN_SERVER_URL   The address of a Taskman server, for example
-                       https://taskman.example.com. When set, every command
-                       works through the server and opens no database.
-                       https:// is required unless the server runs on this
-                       computer.
+                       https://taskman.example.com. It wins over the current
+                       context. https:// is required unless the server runs
+                       on this computer.
   TASKMAN_TOKEN        The token for that server. Without it, Taskman uses the
                        token of `taskman auth login`. Where a network proxy
                        adds the token to each request to the server, set
                        TASKMAN_TOKEN=proxy-injected. The proxy replaces it.
-  PORT                 `taskman serve` only: the port to listen on.
-                       Default: 8080.
 
-  Taskman reads TASKMAN_SERVER_URL and TASKMAN_TOKEN from the environment
-  only, never from .env: a repository file must not send a token to a host.
+  The settings of the server, for example its database, belong to
+  `taskmanctl` and the server. README.md describes them for operators.
 
-  `taskman auth login --server URL` signs in through a browser and saves the
-  server and a token in ~/.config/taskman/credentials.json. Later commands
-  use that server. `--with-token` reads a personal access token from stdin
-  instead. `taskman auth status` and `taskman auth logout` manage the login.
+  CONTEXTS. A context is a named Taskman server: a name, a backend kind
+  (only `taskman`) and a server address. It is not `taskman context KEY`,
+  which shows the state of a work item. ~/.config/taskman/config.toml
+  ($XDG_CONFIG_HOME/taskman/ when set) holds the contexts and the name of the
+  current one, never a token. Commands use the server of the current context.
 
-  A token is valid for 90 days. Against a server, `taskman token list` shows
-  your own tokens (ID, label, created, expires, last used, revoked) and
-  `taskman token revoke ID` revokes one of them, also the token in use. The
-  server's /auth/token page shows the same list, with a revoke button for
-  each token. Nobody sees or revokes another person's tokens through the
-  server, and no command or page shows a token's value again. With
-  `--database`, or with no server set, `taskman token list` and `taskman
-  token revoke` use the database directly: an operator lists and revokes the
-  tokens of every person. `taskman token create` uses only the database. With
-  a server set, it needs `--database`; without it, it names the server's
-  /auth/token page.
+    taskman config set-context NAME --server URL   add or change a context
+    taskman config use-context NAME                make NAME current
+    taskman config get-contexts                    list them; * is current
+    taskman config current-context                 print the current name
+    taskman config delete-context NAME             remove one; its token stays
 
-  Browser login on the server needs TASKMAN_GOOGLE_CLIENT_ID,
-  TASKMAN_GOOGLE_CLIENT_SECRET (or _FILE), TASKMAN_PUBLIC_URL, and
-  TASKMAN_ALLOWED_EMAILS (addresses) or TASKMAN_ALLOWED_DOMAINS (Google
-  Workspace organizations: every member may sign in).
+  `taskman auth login --server URL` signs in through a browser, saves a
+  token for that server in ~/.config/taskman/credentials.json, and makes the
+  context of that server current. It uses the first context with that
+  server, else it adds one: `local` for a server on this computer, else the
+  host name, plus `-PORT` when the address names a port. `taskman auth login`
+  with no `--server` logs in to the current context. `--with-token` reads a
+  personal access token from stdin instead of the browser. `taskman auth
+  status` prints `Logged in to URL as PERSON (context NAME).` `taskman auth
+  logout` revokes and removes the token of the current server; the context
+  stays. A login file from before contexts becomes one current context in
+  config.toml at the first command; the login file does not change. The
+  login file keeps a `server` key equal to the current server, for earlier
+  CLIs.
 
-  Examples (.env):
+  TOKENS. Each token has a kind. `taskman auth login` through the browser
+  makes a machine login: its name is the --label or the host name, and it
+  does not expire. It is valid until you revoke it or run `taskman auth
+  logout`. A new login to the same server revokes the machine login that it
+  replaces. A personal access token expires after 90 days; you make one on
+  purpose. A browser session of the workspace UI expires after 30 days.
 
-    # SQLite, one shared file for all repositories (no settings needed)
-    TASKMAN_BACKEND=sqlite
+    taskman config token list [--json]   your tokens on the server of the
+                                         current context: ID, name, kind,
+                                         created, last used, expires, revoked
+    taskman config token create NAME     a personal access token; prints only
+                                         the token, one time
+    taskman config token revoke ID       the next call with the token fails
 
-    # Local Postgres
-    TASKMAN_BACKEND=postgres
-    TASKMAN_DATABASE_URL=postgresql://taskman@localhost:5432/taskman
-    TASKMAN_DB_PASSWORD=change-me
+  The Tokens page of the workspace UI (SERVER/tokens, also in the account
+  menu) shows the same list, makes personal access tokens and revokes
+  tokens. On a machine without a browser, make a personal access token there
+  or with `taskman config token create`, then run `taskman auth login
+  --with-token` on that machine. No command or page shows a token's value
+  again.
 
-    # Cloud SQL through its unix socket (Cloud Run)
-    TASKMAN_BACKEND=postgres
-    TASKMAN_DB_SOCKET=/cloudsql/project:region:instance
-    TASKMAN_DB_NAME=taskman
-    TASKMAN_DB_USER=taskman
-    TASKMAN_DB_PASSWORD=<Cloud Run sets it from Secret Manager>
+  ADMINISTRATORS. Only the administrators that the server names see and
+  revoke the tokens of other people, on the Admin page (SERVER/admin) or
+  with these commands. Other people get an authorization error (exit code 1).
+
+    taskman config token list --all              each person and their tokens
+    taskman config token create [NAME] --person PERSON
+                                                 a 90-day personal access token
+                                                 for PERSON; a new name adds
+                                                 the person
+    taskman config token revoke ID --any-person  revoke the token of anyone
+
+  On the machine of the server, an operator runs `taskmanctl token create
+  --person NAME`, `taskmanctl token list` and `taskmanctl token revoke ID`.
+  They open the server's database directly and reach the tokens of every
+  person, for example before the server has an administrator. On the
+  computer of the local server of `taskmanctl init`, they do not open the
+  database in Docker: use `taskman config token create` there.
 """
 
 

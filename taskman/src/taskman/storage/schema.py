@@ -272,6 +272,17 @@ MIGRATIONS: tuple[Migration, ...] = (
             """,
         ),
     ),
+    Migration(
+        10,
+        "token kinds",
+        (
+            # A browser session has the label "browser". The database cannot tell a machine login from a
+            # personal access token, so every other token becomes a personal access token and keeps its expiry.
+            "ALTER TABLE tokens ADD COLUMN kind TEXT NOT NULL DEFAULT 'personal_access_token' "
+            "CHECK (kind IN ('machine_login', 'personal_access_token', 'browser_session'))",
+            "UPDATE tokens SET kind = 'browser_session' WHERE label = 'browser'",
+        ),
+    ),
 )
 
 CURRENT_VERSION = MIGRATIONS[-1].version

@@ -1,7 +1,8 @@
 # Taskman server image. Build context: this directory (taskman/).
 # All settings come from environment variables and mounted secret files.
-# Default command: the server on 0.0.0.0:$PORT (8080 when PORT is not set).
-# Other commands: pass them as arguments, for example `db upgrade`.
+# Entry point: taskmanctl. Default command: the server on 0.0.0.0:$PORT (8080
+# when PORT is not set). Other commands: pass them as arguments, for example
+# `db upgrade`. For a taskman command, use --entrypoint taskman.
 
 FROM python:3.12.16-slim AS build
 
@@ -36,5 +37,5 @@ WORKDIR /app
 USER taskman
 EXPOSE 8080
 
-ENTRYPOINT ["taskman"]
+ENTRYPOINT ["taskmanctl"]
 CMD ["serve", "--host", "0.0.0.0"]

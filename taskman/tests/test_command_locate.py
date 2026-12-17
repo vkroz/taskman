@@ -73,10 +73,10 @@ def test_a_link_of_another_server_is_refused(remote_env, checkout):
     assert "the link names the server https://taskman.example.com, but this CLI works with" in output
 
 
-def test_a_link_without_a_server_set_is_refused(sqlite_env, checkout):
-    key = new("Task")
-    output = run("locate", f"https://taskman.example.com/items/{key}", code=1)
-    assert "this CLI uses a local database" in output
+def test_a_link_without_a_server_set_is_refused(sqlite_db, checkout):
+    output = run("locate", "https://taskman.example.com/items/TM-1", code=2)
+    assert output.startswith("Error: No Taskman server is set.")
+    assert "The link names the server https://taskman.example.com: run `taskman auth login --server" in output
 
 
 def test_an_unknown_key_is_not_found(env, checkout):

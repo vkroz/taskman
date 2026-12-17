@@ -1,4 +1,4 @@
-"""Browser smoke tests of the workspace page against a seeded ``taskman serve`` server.
+"""Browser smoke tests of the workspace page against a seeded ``taskmanctl serve`` server.
 
 Each test drives Chromium through Playwright. A session server serves read-only
 checks; tests that change data get their own server on a copy of the seed. The
@@ -67,7 +67,7 @@ def _free_port() -> int:
 
 
 class Server:
-    """``taskman serve`` on a SQLite database file, in its own process. ``token`` signs a browser in."""
+    """``taskmanctl serve`` on a SQLite database file, in its own process. ``token`` signs a browser in."""
 
     def __init__(self, db: Path, home: Path, token: str) -> None:
         self.port = _free_port()
@@ -78,7 +78,7 @@ class Server:
                         "Cookie": f"{SESSION_COOKIE}={token}"}
         env = {k: v for k, v in os.environ.items() if not k.startswith("TASKMAN_")}
         env.update(HOME=str(home), TASKMAN_BACKEND="sqlite", TASKMAN_DATABASE_URL=f"sqlite://{db}")
-        command = [str(Path(sys.executable).with_name("taskman")), "serve", "--port", str(self.port)]
+        command = [str(Path(sys.executable).with_name("taskmanctl")), "serve", "--port", str(self.port)]
         self.process = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.monotonic() + 20
         while True:
@@ -88,7 +88,7 @@ class Server:
             except OSError:
                 if time.monotonic() > deadline or self.process.poll() is not None:
                     self.stop()
-                    raise RuntimeError("taskman serve did not start")
+                    raise RuntimeError("taskmanctl serve did not start")
                 time.sleep(0.1)
 
     def sign_in(self, page) -> None:
@@ -2696,49 +2696,244 @@ def test_bugfix_is_created_filtered_and_takes_no_sub_items(rw, desktop):
     expect(desktop.locator("dialog[open] textarea[name=text]")).to_be_focused()
 
 
-# ---- 18. token page of the server ----
-# The server's /auth/token page shares this module's browser: one Playwright per test session.
+# ---- 18. account menu and Tokens page ----
+# These tests run the server in this process, so they can read its database.
 
 
-def test_a_person_revokes_an_own_token_on_the_token_page(sqlite_env, chromium):
-    """The page has a strict Content-Security-Policy and sends no referrer; a real browser still posts its form."""
-    from taskman.storage.accounts import create_token, list_tokens
-    from tests.conftest import RunningServer
-    from tests.test_login import FakeGoogle, get, settings
+def _sign_in_with_token(page, server, path):
+    """Open ``path`` without a session; the sign-in form takes the server's token and returns to ``path``."""
+    page.goto(f"{server.url}{path}")
+    page.fill("input[name=token]", server.token)
+    page.get_by_role("button", name="Sign in").click()
+    expect(page).to_have_url(f"{server.url}{path}")
 
-    google = FakeGoogle()
-    server = RunningServer(sqlite_env, login=settings(), post_form=google.post_form)
-    context = chromium.new_context()
+
+def _status(server, token: str) -> int:
+    request = urllib.request.Request(f"{server.url}/api/v1/whoami", headers={"Authorization": f"Bearer {token}"})
     try:
-        laptop_id, laptop = create_token(server.store, "ada@example.com", "laptop", days=90)
-        _, headers, _ = get(f"{server.url}/auth/token")
-        query = google.sign_in(headers["Location"])
-        page = context.new_page()
-        messages: list[str] = []
-        page.on("console", lambda message: messages.append(message.text))
-        page.goto(f"{server.url}/auth/callback?state={query['state']}&code={query['code']}")
-        laptop_row = page.locator("tr", has=page.locator("td", has_text="laptop"))
-        # TASKMAN-35: the accessible name of the button names its token.
-        laptop_row.get_by_role("button", name=f"Revoke token {laptop_id} (laptop)", exact=True).click()
-        page.get_by_text(f"Revoked token {laptop_id}.").wait_for()
-        assert laptop_row.get_by_role("button").count() == 0
-        request = urllib.request.Request(f"{server.url}/api/v1/whoami", headers={"Authorization": f"Bearer {laptop}"})
-        with pytest.raises(urllib.error.HTTPError) as refused:
-            urllib.request.urlopen(request, timeout=10)
-        assert refused.value.code == 401
-        assert list_tokens(server.store, "ada@example.com")[-1]["revoked_at"] is None
-        assert not [text for text in messages if "Content Security Policy" in text]
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status
+    except urllib.error.HTTPError as exc:
+        return exc.code
+
+
+@pytest.fixture
+def token_server(sqlite_db):
+    from tests.conftest import RunningServer
+
+    server = RunningServer(sqlite_db)
+    yield server
+    server.stop()
+
+
+def _token_row(page, name):
+    return page.locator("#tokens-page tbody tr", has=page.locator("td", has_text=name))
+
+
+@pytest.mark.parametrize("viewport", ["desktop", "mobile"])
+def test_the_account_menu_shows_the_person_tokens_and_sign_out(chromium, token_server, viewport):
+    from taskman.storage.accounts import list_tokens
+
+    context, page = _page(chromium, DESKTOP if viewport == "desktop" else MOBILE)
+    try:
+        _sign_in_with_token(page, token_server, "/")
+        account = page.locator("#account" if viewport == "desktop" else "#account-m")
+        expect(account).to_be_visible()
+        expect(page.locator("#account" if viewport == "mobile" else "#account-m")).to_be_hidden()
+        if viewport == "desktop":
+            expect(account).to_contain_text("Vlad")
+        account.click()
+        menu = page.get_by_role("menu", name="Account")
+        expect(menu).to_contain_text("Signed in as Vlad")
+        expect(menu.get_by_role("menuitem")).to_have_text(["Tokens", "Sign out"])
+        menu.get_by_role("menuitem", name="Tokens").click()
+        expect(page).to_have_url(f"{token_server.url}/tokens")
+        expect(page.locator("#view-title")).to_have_text("Tokens")
+        expect(page.locator("#tokens-page table")).to_be_visible()
+        page.click("#back-to-list")
+        expect(page).to_have_url(f"{token_server.url}/")
+        account.click()
+        page.get_by_role("menu", name="Account").get_by_role("menuitem", name="Tokens").click()
+        expect(page).to_have_url(f"{token_server.url}/tokens")
+        account.click()
+        page.get_by_role("menu", name="Account").get_by_role("menuitem", name="Sign out").click()
+        expect(page.get_by_role("heading", name="Signed out")).to_be_visible()
+        sessions = [row for row in list_tokens(token_server.store) if row["kind"] == "browser_session"]
+        assert len(sessions) == 1 and sessions[0]["revoked_at"]
+        page.goto(f"{token_server.url}/tokens")
+        expect(page.locator("input[name=token]")).to_be_visible()
+        assert not page.errors
     finally:
         context.close()
-        server.stop()
 
 
-def test_the_server_hosts_the_page_behind_a_token_sign_in(chromium, sqlite_env):
+def test_the_tokens_page_lists_only_your_tokens_and_marks_this_browser(chromium, token_server):
+    from taskman.storage.accounts import create_token
+
+    _, laptop = create_token(token_server.store, "Vlad", "laptop", kind="machine_login")
+    _, other = create_token(token_server.store, "Ada", "build-vm", days=90)
+    context, page = _page(chromium, DESKTOP)
+    try:
+        _sign_in_with_token(page, token_server, "/tokens")
+        rows = page.locator("#tokens-page tbody tr")
+        expect(rows).to_have_count(3)
+        expect(page.locator("#tokens-page thead th")).to_have_text(
+            ["Name", "Kind", "Created", "Last used", "Expires", "Revoked", ""])
+        expect(_token_row(page, "laptop").locator("td").nth(1)).to_have_text("Machine login")
+        expect(_token_row(page, "laptop").locator("td").nth(3)).to_have_text("never")
+        expect(_token_row(page, "laptop").locator("td").nth(4)).to_have_text("never")
+        session = _token_row(page, "This browser")
+        expect(session.locator("td").nth(0)).to_have_text("browserThis browser")
+        expect(session.locator("td").nth(1)).to_have_text("Browser session")
+        expect(rows.nth(0).locator("td").nth(1)).to_have_text("Personal access token")
+        content = page.content()
+        for secret in (token_server.token, laptop, other, "build-vm", "Ada"):
+            assert secret not in content
+        # The view of a sidebar entry opens the list.
+        page.locator('#view-nav [data-view="done"]').click()
+        expect(page).to_have_url(f"{token_server.url}/?view=done")
+        assert not page.errors
+    finally:
+        context.close()
+
+
+def test_a_new_token_shows_its_value_one_time_with_a_copy_button(chromium, token_server):
+    from datetime import datetime, timedelta
+
+    from taskman.storage.accounts import list_tokens
+
+    context, page = _page(chromium, DESKTOP)
+    try:
+        _sign_in_with_token(page, token_server, "/tokens")
+        _copied(page)
+        page.click("#new-token")
+        dialog = page.locator("dialog[open]")
+        dialog.locator("input[name=name]").fill("ci runner")
+        dialog.get_by_role("button", name="Create token").click()
+        value = page.locator("#new-token-value")
+        expect(value).to_have_text(re.compile(r"^tmn_"))
+        token = value.inner_text()
+        expect(page.locator("dialog[open]")).to_contain_text("taskman auth login --with-token")
+        page.locator("#copy-token").click()
+        expect(page.locator("dialog[open]")).to_contain_text("Copied the token")
+        assert page.evaluate("window.copied") == [token]
+        assert _status(token_server, token) == 200
+        row = list_tokens(token_server.store, "Vlad")[-1]
+        assert (row["label"], row["kind"]) == ("ci runner", "personal_access_token")
+        life = datetime.fromisoformat(row["expires_at"]) - datetime.fromisoformat(row["created_at"])
+        assert life == timedelta(days=90)
+        page.locator("dialog[open]").get_by_role("button", name="Done").click()
+        # The dialog, and the value in it, leave the page when it closes.
+        expect(page.locator("#new-token-value")).to_have_count(0)
+        expect(_token_row(page, "ci runner")).to_be_visible()
+        assert token not in page.content()
+        page.reload()
+        expect(_token_row(page, "ci runner")).to_be_visible()
+        assert token not in page.content()
+        assert not page.errors
+    finally:
+        context.close()
+
+
+def test_a_name_of_1_to_60_characters_is_needed_for_a_new_token(chromium, token_server):
+    from taskman.storage.accounts import list_tokens
+
+    context, page = _page(chromium, DESKTOP)
+    try:
+        _sign_in_with_token(page, token_server, "/tokens")
+        page.click("#new-token")
+        page.locator("dialog[open]").get_by_role("button", name="Create token").click()
+        expect(page.locator("dialog[open] .dlg-error")).to_have_text("Enter a name of 1–60 characters")
+        assert [row["kind"] for row in list_tokens(token_server.store, "Vlad")] == [
+            "personal_access_token", "browser_session"]
+    finally:
+        context.close()
+
+
+def test_revoke_works_more_than_ten_minutes_after_the_sign_in(chromium, token_server):
+    from taskman.storage.accounts import create_token
+
+    _, laptop = create_token(token_server.store, "Vlad", "laptop", kind="machine_login")
+    context, page = _page(chromium, DESKTOP)
+    try:
+        page.clock.install()
+        _sign_in_with_token(page, token_server, "/tokens")
+        page.clock.fast_forward("11:00")
+        _token_row(page, "laptop").get_by_role("button", name="Revoke laptop").click()
+        page.locator("dialog[open]").get_by_role("button", name="Revoke").click()
+        expect(_token_row(page, "laptop").get_by_role("button")).to_have_count(0)
+        expect(_token_row(page, "laptop").locator("td").nth(5)).not_to_have_text("—")
+        assert _status(token_server, laptop) == 401
+        # The token of this browser session: revoking it signs the browser out.
+        _token_row(page, "This browser").get_by_role("button", name="Revoke browser").click()
+        expect(page.locator("dialog[open]")).to_contain_text("signs this browser out")
+        page.locator("dialog[open]").get_by_role("button", name="Revoke").click()
+        expect(page.get_by_role("heading", name="Signed out")).to_be_visible()
+        page.goto(f"{token_server.url}/tokens")
+        expect(page.locator("input[name=token]")).to_be_visible()
+        assert _status(token_server, token_server.token) == 200
+        assert not page.errors
+    finally:
+        context.close()
+
+
+def test_the_tokens_page_signs_in_with_google_and_returns(chromium, sqlite_db):
+    """On a server with Google sign-in, /auth/token and /tokens go through Google and back to the Tokens page."""
+    import threading
+    from dataclasses import replace
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from taskman.login import Logins
+    from taskman.server import make_server
+    from taskman.storage.sql_store import open_sql_store
+    from tests.test_login import PROVIDER, FakeGoogle, settings
+
+    google = FakeGoogle()
+    # Google returns to the public address, so the server listens on the port of that address.
+    base = f"http://127.0.0.1:{_free_port()}"
+
+    class SignIn(BaseHTTPRequestHandler):
+        """The sign-in page of the fake Google: it signs the person in at once and returns to the server."""
+
+        def do_GET(self) -> None:  # noqa: N802
+            query = google.sign_in(base_google + self.path)
+            self.send_response(302)
+            self.send_header("Location", f"{base}/auth/callback?" + "&".join(f"{k}={v}" for k, v in query.items()))
+            self.end_headers()
+
+        def log_message(self, *args) -> None:
+            return
+
+    fake = ThreadingHTTPServer(("127.0.0.1", 0), SignIn)
+    base_google = f"http://127.0.0.1:{fake.server_port}"
+    threading.Thread(target=fake.serve_forever, daemon=True).start()
+    store = open_sql_store(sqlite_db, actor="server")
+    login = settings(base, provider=replace(PROVIDER, authorize_url=f"{base_google}/auth"))
+    http = make_server("127.0.0.1", int(base.rsplit(":", 1)[1]), store, log=False,
+                       logins=Logins(store, login, google.post_form))
+    threading.Thread(target=http.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    context, page = _page(chromium, DESKTOP)
+    try:
+        page.goto(f"{base}/auth/token")
+        expect(page).to_have_url(f"{base}/tokens")
+        expect(page.locator("#tokens-page table")).to_be_visible()
+        expect(page.locator("#account")).to_contain_text("ada@example.com")
+        expect(_token_row(page, "This browser").locator("td").nth(1)).to_have_text("Browser session")
+        assert not page.errors
+    finally:
+        context.close()
+        for running in (http, fake):
+            running.shutdown()
+            running.server_close()
+        store.close()
+
+
+def test_the_server_hosts_the_page_behind_a_token_sign_in(chromium, sqlite_db):
     """Copy link opens the item on the server; the browser signs in with a token, works and signs out."""
     from taskman.storage.accounts import list_tokens, revoke_token
     from tests.conftest import RunningServer
 
-    server = RunningServer(sqlite_env)
+    server = RunningServer(sqlite_db)
     context, page = _page(chromium, DESKTOP)
     try:
         messages: list[str] = []
@@ -2750,7 +2945,7 @@ def test_the_server_hosts_the_page_behind_a_token_sign_in(chromium, sqlite_env):
         page.fill("input[name=token]", server.token)
         page.get_by_role("button", name="Sign in").click()
         expect(page.locator("#preview")).to_contain_text("Hosted item")
-        expect(page.locator("#sign-out")).to_be_visible()
+        expect(page.locator("#account")).to_be_visible()
         # An ended session shows a message and keeps the page, so no open editor loses its text.
         browser_token = next(row["id"] for row in list_tokens(server.store) if row["label"] == "browser")
         revoke_token(server.store, browser_token)
@@ -2759,10 +2954,10 @@ def test_the_server_hosts_the_page_behind_a_token_sign_in(chromium, sqlite_env):
         page.fill("input[name=token]", server.token)
         page.get_by_role("button", name="Sign in").click()
         expect(page.locator("#preview")).to_contain_text("Hosted item")
-        # Phones see the Sign out of the bar below the top bar, with the list; the sidebar is hidden there.
+        # Phones see the account menu in the bar below the top bar, with the list; the sidebar is hidden there.
         page.keyboard.press("Escape")
         page.set_viewport_size(MOBILE["viewport"])
-        expect(page.locator("#sign-out-m")).to_be_visible()
+        expect(page.locator("#account-m")).to_be_visible()
         page.set_viewport_size(DESKTOP["viewport"])
         # Sign out removes a kept create draft, so the next person on this tab is not offered it.
         page.click("#new")
@@ -2770,7 +2965,8 @@ def test_the_server_hosts_the_page_behind_a_token_sign_in(chromium, sqlite_env):
         page.keyboard.press("Escape")
         discard_changes(page)
         assert stored_draft(page) is not None
-        page.locator("#sign-out").get_by_role("button", name="Sign out").click()
+        page.click("#account")
+        page.get_by_role("menuitem", name="Sign out").click()
         expect(page.get_by_role("heading", name="Signed out")).to_be_visible()
         assert stored_draft(page) is None
         page.goto(f"{server.url}/")
@@ -2780,3 +2976,119 @@ def test_the_server_hosts_the_page_behind_a_token_sign_in(chromium, sqlite_env):
     finally:
         context.close()
         server.stop()
+
+
+# ---- 19. Admin page ----
+
+
+@pytest.fixture
+def admin_server(sqlite_db, monkeypatch):
+    """A server whose administrator is Vlad. Ada, who is no administrator, has a token."""
+    from taskman.storage.accounts import create_token
+    from tests.conftest import RunningServer
+
+    monkeypatch.setenv("TASKMAN_ADMINS", "vlad")
+    server = RunningServer(sqlite_db)
+    server.ada_id, server.ada = create_token(server.store, "Ada", "build-vm", days=90)
+    yield server
+    server.stop()
+
+
+def _admin_row(page, text):
+    return page.locator("#tokens-page tbody tr", has=page.locator("td", has_text=text))
+
+
+@pytest.mark.parametrize("viewport", ["desktop", "mobile"])
+def test_an_administrator_opens_the_admin_page_from_the_account_menu(chromium, admin_server, viewport):
+    context, page = _page(chromium, DESKTOP if viewport == "desktop" else MOBILE)
+    try:
+        _sign_in_with_token(page, admin_server, "/")
+        page.locator("#account" if viewport == "desktop" else "#account-m").click()
+        menu = page.get_by_role("menu", name="Account")
+        expect(menu.get_by_role("menuitem")).to_have_text(["Tokens", "Admin", "Sign out"])
+        menu.get_by_role("menuitem", name="Admin").click()
+        expect(page).to_have_url(f"{admin_server.url}/admin")
+        expect(page.locator("#view-title")).to_have_text("Admin")
+        expect(page.locator("#tokens-page thead th")).to_have_text(
+            ["Person", "Name", "Kind", "Created", "Last used", "Expires", "Revoked", ""])
+        expect(_admin_row(page, "build-vm").locator("td").nth(0)).to_have_text("Ada")
+        expect(_admin_row(page, "This browser").locator("td").nth(0)).to_have_text("Vlad")
+        content = page.content()
+        for secret in (admin_server.token, admin_server.ada):
+            assert secret not in content
+        assert not page.errors
+    finally:
+        context.close()
+
+
+def test_an_administrator_issues_a_token_and_sees_it_one_time(chromium, admin_server):
+    from datetime import datetime, timedelta
+
+    from taskman.storage.accounts import list_tokens
+
+    context, page = _page(chromium, DESKTOP)
+    try:
+        _sign_in_with_token(page, admin_server, "/admin")
+        _copied(page)
+        page.click("#issue-token")
+        dialog = page.locator("dialog[open]")
+        dialog.get_by_role("button", name="Issue token").click()
+        expect(dialog.locator(".dlg-error")).to_have_text("Enter a person name of 1–60 characters")
+        dialog.locator("input[name=person]").fill("ben@example.com")
+        dialog.locator("input[name=label]").fill("ci")
+        dialog.get_by_role("button", name="Issue token").click()
+        value = page.locator("#new-token-value")
+        expect(value).to_have_text(re.compile(r"^tmn_"))
+        token = value.inner_text()
+        expect(page.locator("dialog[open]")).to_contain_text("Copy the token for ben@example.com")
+        expect(page.locator("dialog[open]")).to_contain_text("Taskman does not show it again")
+        page.locator("#copy-token").click()
+        assert page.evaluate("window.copied") == [token]
+        assert _status(admin_server, token) == 200
+        row = list_tokens(admin_server.store, "ben@example.com")[-1]
+        assert (row["label"], row["kind"]) == ("ci", "personal_access_token")
+        assert datetime.fromisoformat(row["expires_at"]) - datetime.fromisoformat(row["created_at"]) == timedelta(days=90)
+        page.locator("dialog[open]").get_by_role("button", name="Done").click()
+        expect(page.locator("#new-token-value")).to_have_count(0)
+        expect(_admin_row(page, "ben@example.com")).to_be_visible()
+        page.reload()
+        expect(_admin_row(page, "ben@example.com")).to_be_visible()
+        assert token not in page.content()
+        assert not page.errors
+    finally:
+        context.close()
+
+
+def test_an_administrator_revokes_the_token_of_another_person(chromium, admin_server):
+    context, page = _page(chromium, DESKTOP)
+    try:
+        _sign_in_with_token(page, admin_server, "/admin")
+        _admin_row(page, "build-vm").get_by_role("button", name="Revoke build-vm of Ada").click()
+        page.locator("dialog[open]").get_by_role("button", name="Revoke").click()
+        expect(_admin_row(page, "build-vm").get_by_role("button")).to_have_count(0)
+        expect(_admin_row(page, "build-vm").locator("td").nth(6)).not_to_have_text("—")
+        assert _status(admin_server, admin_server.ada) == 401
+        assert _status(admin_server, admin_server.token) == 200
+        assert not page.errors
+    finally:
+        context.close()
+
+
+def test_a_person_who_is_no_administrator_sees_no_admin_link_and_no_data(chromium, admin_server):
+    context, page = _page(chromium, DESKTOP)
+    requests: list[str] = []
+    page.on("request", lambda request: requests.append(request.url))
+    try:
+        page.goto(f"{admin_server.url}/admin")
+        page.fill("input[name=token]", admin_server.ada)
+        page.get_by_role("button", name="Sign in").click()
+        expect(page).to_have_url(f"{admin_server.url}/admin")
+        expect(page.locator("#admin-only")).to_have_text(re.compile("The Admin page is for administrators"))
+        expect(page.locator("#tokens-page table")).to_have_count(0)
+        assert "Vlad" not in page.locator("#tokens-page").inner_text()
+        assert not [url for url in requests if "/api/admin/" in url]
+        page.click("#account")
+        expect(page.get_by_role("menu", name="Account").get_by_role("menuitem")).to_have_text(["Tokens", "Sign out"])
+        assert not page.errors
+    finally:
+        context.close()

@@ -69,7 +69,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Smoke test
-        # The CLI starts; the server refuses to start without database settings.
+        # taskmanctl, the entry point, starts; the server refuses to start without database settings.
         run: |
           docker run --rm taskman:ci --help
           status=0

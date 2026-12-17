@@ -25,7 +25,7 @@ def test_show_parent_item(sqlite_env) -> None:
 def test_show_json_output(sqlite_env) -> None:
     key = sql.new("Json Test", "feat")
     data = sql.show(key)
-    assert data["path"] == f"sqlite:{key}"
+    assert data["path"] == f"server:{key}"
     assert data["frontmatter"]["title"] == "Json Test"
     assert data["frontmatter"]["type"] == "feat"
     assert data["body"].startswith("# Json Test")

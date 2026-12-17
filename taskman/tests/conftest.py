@@ -30,10 +30,11 @@ def _isolated_home(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture
-def sqlite_env(tmp_path, monkeypatch) -> StorageSettings:
-    """An upgraded SQLite database in ``tmp_path``, selected through the environment.
+def sqlite_db(tmp_path, monkeypatch) -> StorageSettings:
+    """An upgraded SQLite database in ``tmp_path``, for tests of the store, the schema and the server.
 
-    Use with the helpers in ``tests/sql_helpers.py``.
+    No ``TASKMAN_`` variable of the person running the tests stays set. The CLI does not use this database:
+    use ``sqlite_env`` for CLI tests.
     """
     from taskman.storage.schema import upgrade
     from taskman.storage.sql import connect
@@ -127,9 +128,9 @@ class RunningServer:
 
 
 @pytest.fixture
-def server(sqlite_env):
-    """A running server over the SQLite database of ``sqlite_env``."""
-    running = RunningServer(sqlite_env)
+def server(sqlite_db):
+    """A running server over the SQLite database of ``sqlite_db``."""
+    running = RunningServer(sqlite_db)
     yield running
     running.stop()
 
@@ -140,3 +141,24 @@ def remote_env(server, monkeypatch):
     monkeypatch.setenv("TASKMAN_SERVER_URL", server.url)
     monkeypatch.setenv("TASKMAN_TOKEN", server.token)
     return server
+
+
+@pytest.fixture
+def sqlite_env(sqlite_db, remote_env) -> StorageSettings:
+    """The CLI works through an in-process server over an upgraded SQLite database, as the person Vlad.
+
+    Returns the settings of the database, so a test can also read it directly.
+    Use with the helpers in ``tests/sql_helpers.py``.
+    """
+    return sqlite_db
+
+
+def write_old_login(url: str, token: str) -> None:
+    """A login file of the format before contexts: one ``server`` key and a token for each server."""
+    import json
+
+    from taskman.storage.credentials import credentials_path
+
+    path = credentials_path()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.write_text(json.dumps({"server": url, "tokens": {url: token}}), encoding="utf-8")

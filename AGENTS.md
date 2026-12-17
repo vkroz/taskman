@@ -34,7 +34,7 @@ uv run pytest tests/test_model_names.py -q
 uv run taskman --help           # exercise the local CLI entry point
 ```
 
-`taskman validate` checks the dependency graph of the configured database. Test plugin changes by installing the checkout through `taskman install` and starting fresh sessions in both hosts, as described in `README.md`.
+`taskman validate` checks the dependency graph of the work items on the configured server. Test plugin changes by installing the checkout through `taskman install` and starting fresh sessions in both hosts, as described in `README.md`.
 
 ## Coding Style & Naming Conventions
 

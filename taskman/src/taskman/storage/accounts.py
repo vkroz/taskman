@@ -3,6 +3,11 @@
 A token is a secret string that stands for one person. The database keeps
 only a SHA-256 fingerprint of it, so a copy of the database holds no usable
 token.
+
+Each token has a kind. ``taskman auth login`` makes a machine login, which
+does not expire. A person makes a personal access token on purpose, on the
+Tokens page or with ``taskman config token create``. A browser that signs in
+to the workspace UI gets a browser session.
 """
 from __future__ import annotations
 
@@ -15,6 +20,11 @@ from taskman.storage.sql_store import SqlStore
 from taskman.storage.store import StorageError
 
 TOKEN_PREFIX = "tmn_"
+MACHINE_LOGIN, PERSONAL_ACCESS_TOKEN, BROWSER_SESSION = "machine_login", "personal_access_token", "browser_session"
+KINDS = (MACHINE_LOGIN, PERSONAL_ACCESS_TOKEN, BROWSER_SESSION)
+# The kind of a token in text for people.
+KIND_NAMES = {MACHINE_LOGIN: "machine login", PERSONAL_ACCESS_TOKEN: "personal access token",
+              BROWSER_SESSION: "browser session"}
 _TOUCH_AFTER = timedelta(minutes=1)
 
 
@@ -26,14 +36,17 @@ def _q(store: SqlStore, statement: str, params: tuple = ()) -> Any:
     return store.conn.execute(store.dialect.sql(statement), params)
 
 
-def create_token(store: SqlStore, person: str, label: str = "", days: int | None = None) -> tuple[int, str]:
+def create_token(store: SqlStore, person: str, label: str = "", days: int | None = None,
+                 kind: str = PERSONAL_ACCESS_TOKEN) -> tuple[int, str]:
     """Create a token for a person, adding the person when new. Returns the token ID and the token.
 
-    The token is returned here only; it cannot be read back later.
+    Without ``days`` the token does not expire. The token is returned here only; it cannot be read back later.
     """
     person = person.strip()
     if not 1 <= len(person) <= 60:
         raise StorageError("a person name has 1 to 60 characters")
+    if kind not in KINDS:
+        raise StorageError(f"unknown token kind: {kind}")
     if days is not None and days < 1:
         raise StorageError("a token is valid for 1 day or more")
     now = datetime.now(timezone.utc)
@@ -45,9 +58,9 @@ def create_token(store: SqlStore, person: str, label: str = "", days: int | None
         person_id = _q(store, "SELECT id FROM persons WHERE name = ?", (person,)).fetchone()[0]
         token_id = _q(
             store,
-            "INSERT INTO tokens (person_id, token_hash, label, created_at, expires_at) VALUES (?, ?, ?, ?, ?) "
+            "INSERT INTO tokens (person_id, token_hash, label, kind, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?) "
             "RETURNING id",
-            (person_id, _fingerprint(token), label.strip(), now.isoformat(), expires),
+            (person_id, _fingerprint(token), label.strip(), kind, now.isoformat(), expires),
         ).fetchone()[0]
     return token_id, token
 
@@ -78,12 +91,36 @@ def list_tokens(store: SqlStore, person: str | None = None) -> list[dict[str, An
     with store.lock():
         rows = _q(
             store,
-            "SELECT t.id, p.name, t.label, t.created_at, t.expires_at, t.last_used_at, t.revoked_at "
+            "SELECT t.id, p.name, t.label, t.kind, t.created_at, t.expires_at, t.last_used_at, t.revoked_at "
             f"FROM tokens t JOIN persons p ON p.id = t.person_id{where} ORDER BY t.id",
             params,
         ).fetchall()
-    fields = ("id", "person", "label", "created_at", "expires_at", "last_used_at", "revoked_at")
+    fields = ("id", "person", "label", "kind", "created_at", "expires_at", "last_used_at", "revoked_at")
     return [dict(zip(fields, row)) for row in rows]
+
+
+def list_people(store: SqlStore) -> list[dict[str, Any]]:
+    """Each person, by name, with each of their tokens without its secret, oldest first. Also a person with no token."""
+    with store.lock():
+        rows = _q(
+            store,
+            "SELECT p.name, t.id, t.label, t.kind, t.created_at, t.expires_at, t.last_used_at, t.revoked_at "
+            "FROM persons p LEFT JOIN tokens t ON t.person_id = p.id ORDER BY p.name, t.id",
+        ).fetchall()
+    fields = ("id", "label", "kind", "created_at", "expires_at", "last_used_at", "revoked_at")
+    people: dict[str, list[dict[str, Any]]] = {}
+    for name, *token in rows:
+        tokens = people.setdefault(name, [])
+        if token[0] is not None:
+            tokens.append(dict(zip(fields, token)))
+    return [{"person": name, "tokens": tokens} for name, tokens in people.items()]
+
+
+def token_info(store: SqlStore, token: str) -> dict[str, Any] | None:
+    """The ID and the kind of a token, or ``None`` for an unknown token."""
+    with store.lock():
+        row = _q(store, "SELECT id, kind FROM tokens WHERE token_hash = ?", (_fingerprint(token),)).fetchone()
+    return {"id": row[0], "kind": row[1]} if row else None
 
 
 def revoke_own_token(store: SqlStore, token: str) -> None:

@@ -1,1 +1,1 @@
-"""Files of the local Taskman stack that `taskman init` runs."""
+"""Files of the local Taskman stack that `taskmanctl init` runs."""

@@ -34,14 +34,14 @@ The script:
 1. Checks the settings of browser login in your configuration file. It stops before any change when they are incomplete.
 2. Stops when the checkout has uncommitted changes: the image tag names one commit.
 3. Builds the image of [`taskman/Dockerfile`](../taskman/Dockerfile) for `linux/amd64`, also on an arm64 Mac, and pushes it to `REGION-docker.pkg.dev/PROJECT_ID/REPOSITORY/IMAGE_NAME`, tagged with the commit.
-4. Updates the Cloud Run job `UPGRADE_JOB` with the image digest and runs it: `taskman db upgrade`. The script waits for it.
+4. Updates the Cloud Run job `UPGRADE_JOB` with the image digest and runs it: `taskmanctl db upgrade`. The script waits for it.
 5. Deploys the Cloud Run service `SERVICE` with the same digest.
 
 A failure at any step stops the deployment. A failed build changes nothing in Google Cloud. A failed schema upgrade leaves the new image on the job only: the service keeps its previous image. The server listens only after it connects to the database and finds the current schema. Thus `gcloud run deploy` fails when the new revision cannot start, and the previous revision continues to serve.
 
 Pull requests to this repository run the checks of [`ci.yml`](../.github/workflows/ci.yml). Deploy a commit only after its checks pass.
 
-The service runs `taskman serve` on port 8080, with 1 CPU (central processing unit), 512 MiB (mebibytes) of memory, 0 to 3 instances and a request timeout of 120 seconds. Each instance keeps one database connection. When the connection breaks, for example after a Cloud SQL restart, the next call opens a new connection. A connection that drops with no signal is found within 5 seconds. The first `/readyz` after such a drop can fail one probe. `/readyz` answers 503 only while the database is away. A liveness probe calls `/readyz` every 30 seconds, and after 3 failures Cloud Run replaces the instance.
+The service runs `taskmanctl serve` on port 8080, with 1 CPU (central processing unit), 512 MiB (mebibytes) of memory, 0 to 3 instances and a request timeout of 120 seconds. Each instance keeps one database connection. When the connection breaks, for example after a Cloud SQL restart, the next call opens a new connection. A connection that drops with no signal is found within 5 seconds. The first `/readyz` after such a drop can fail one probe. `/readyz` answers 503 only while the database is away. A liveness probe calls `/readyz` every 30 seconds, and after 3 failures Cloud Run replaces the instance.
 
 ## Deploy from a development environment
 
@@ -421,7 +421,7 @@ gcloud secrets versions disable <old version> --secret "$SECRET_GOOGLE_CLIENT" -
 
 Set `ALLOWED_DOMAINS`, `ALLOWED_EMAILS`, or both, in your configuration file, as comma-separated lists without spaces. `ALLOWED_DOMAINS` admits the members of a Google Workspace organization. A personal Gmail account has no Workspace domain: put its address in `ALLOWED_EMAILS`. To change who may sign in, change the lists and [apply the change](#change-the-configuration). `deploy.sh` stops before it changes anything when `GOOGLE_CLIENT_ID` is set and `PUBLIC_URL` is empty, or both lists are empty. To turn browser login off, empty `GOOGLE_CLIENT_ID` and apply the change.
 
-When browser login is on, anyone can open `/auth/token` and `/auth/cli` on the public service. Each request adds a row to the `logins` table under the database write lock, and Taskman does not limit the rate of these requests. Each new request deletes a row after 1 day when Google signed in a person who may use the server, and after 1 hour in all other cases, also when the sign-in returned with an error.
+When browser login is on, anyone can open `/auth/web` and `/auth/cli` on the public service. Each request adds a row to the `logins` table under the database write lock, and Taskman does not limit the rate of these requests. Each new request deletes a row after 1 day when Google signed in a person who may use the server, and after 1 hour in all other cases, also when the sign-in returned with an error.
 
 ### Fix a failed login
 
@@ -433,13 +433,19 @@ When a login fails, the Taskman page or the Google page names an OAuth error cod
 
 ## Use the server
 
-Each person logs in from a computer with a browser, as [First login from a computer](#first-login-from-a-computer) shows. On a machine without a browser, open `PUBLIC_URL/auth/token` on any computer and sign in. The page shows a personal access token one time. On the machine, run `taskman auth login --server <PUBLIC_URL> --with-token` and paste the token. To connect an agent cloud environment, follow [Connect an agent cloud environment](../README.md#connect-an-agent-cloud-environment) in the README. Without browser login, an operator creates the token, as "Run operator commands" shows.
+Each person logs in from a computer with a browser, as [First login from a computer](#first-login-from-a-computer) shows. On a machine without a browser, open the Tokens page `PUBLIC_URL/tokens` on any computer and sign in, then select **New token**. The page shows a personal access token one time. `taskman config token create NAME` on a computer that is logged in prints one too. On the machine, run `taskman auth login --server <PUBLIC_URL> --with-token` and paste the token. To connect an agent cloud environment, follow [Connect an agent cloud environment](../README.md#connect-an-agent-cloud-environment) in the README. Without browser login, an operator creates the token, as "Run operator commands" shows.
 
-Each person lists and revokes their own tokens with `taskman token list` and `taskman token revoke ID` against the server, or on the `/auth/token` page after the sign-in. [Manage your tokens](../README.md#manage-your-tokens) in the README gives the steps.
+Each person lists, creates and revokes their own tokens with `taskman config token list`, `taskman config token create NAME` and `taskman config token revoke ID`, or on the Tokens page. [Manage your tokens](../README.md#manage-your-tokens) in the README gives the steps.
+
+### Administrators
+
+An administrator manages the tokens of all people: on the Admin page `PUBLIC_URL/admin`, or with `taskman config token list --all`, `taskman config token create [NAME] --person PERSON` and `taskman config token revoke ID --any-person`. An administrator issues a personal access token for a person, valid for 90 days, and revokes any token. A token for a new name adds that person. Other people get an authorization error.
+
+Set `ADMINS` in your configuration file: a comma-separated list of person names, without spaces. For a person who signs in with Google, the name is the email address, for example `ADMINS=ana@example.com`. `deploy.sh` passes the list to the service as `TASKMAN_ADMINS`. The server compares the names without case. An empty `ADMINS` is allowed and means no administrator. To change the list, change `ADMINS` and [apply the change](#change-the-configuration): the server reads the list when it starts.
 
 ## Run operator commands
 
-`taskman token list --database`, `taskman token revoke --database` and `taskman token create --database` open the database directly and reach the tokens of every person. Without `--database`, `token list` and `token revoke` use the server of your login and reach only your own tokens. Run them on your computer through the [Cloud SQL Auth Proxy version 2](https://github.com/GoogleCloudPlatform/cloud-sql-proxy), with [uv](https://docs.astral.sh/uv/), a checkout of this repository and your configuration file. You need the roles Cloud SQL Client and Secret Manager Secret Accessor; the Owner role has them. The proxy uses your Application Default Credentials: run `gcloud auth application-default login` one time.
+`taskmanctl token create` opens the database directly and creates a personal access token for any person. `taskmanctl token list` and `taskmanctl token revoke ID` list and revoke the tokens of every person the same way. Use it when the server has no administrator yet, or in an emergency; an [administrator](#administrators) manages the tokens of other people through the server. Run it on your computer through the [Cloud SQL Auth Proxy version 2](https://github.com/GoogleCloudPlatform/cloud-sql-proxy), with [uv](https://docs.astral.sh/uv/), a checkout of this repository and your configuration file. You need the roles Cloud SQL Client and Secret Manager Secret Accessor; the Owner role has them. The proxy uses your Application Default Credentials: run `gcloud auth application-default login` one time.
 
 ```bash
 source ~/.config/taskman/gcp.env
@@ -448,10 +454,10 @@ export TASKMAN_BACKEND=postgres
 export TASKMAN_DATABASE_URL="postgresql://$DB_USER@127.0.0.1:15432/$DB_NAME"
 export TASKMAN_DB_PASSWORD="$(gcloud secrets versions access latest --secret "$SECRET_DB_PASSWORD" --project "$PROJECT_ID")"
 cd taskman
-uv run --extra postgres taskman token list --database
+uv run --extra postgres taskmanctl token create --person "ada@example.com"
 ```
 
-In the same terminal, `uv run --extra postgres taskman token revoke ID --database` stops a token of any person. `uv run --extra postgres taskman token create --person "ada@example.com" --database` creates a token in an emergency. When you are done:
+The last command creates a token in an emergency. When you are done:
 
 ```bash
 cd ..
@@ -492,7 +498,7 @@ The same image runs on another platform that gives:
 - One container from the image, with environment variables.
 - Secrets as files or as environment variables. Taskman reads both.
 - PostgreSQL 16, through a connection URL (Uniform Resource Locator) or a unix socket.
-- A one-time task that runs `taskman db upgrade` before a new image serves traffic.
+- A one-time task that runs `taskmanctl db upgrade` before a new image serves traffic.
 - HTTPS (Hypertext Transfer Protocol Secure) in front of the server.
 
 The repository has no deployment scripts for AWS (Amazon Web Services) yet. The table shows the equivalent services on AWS. The Taskman maintainers have not tested the AWS path.

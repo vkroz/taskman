@@ -9,6 +9,7 @@ import pytest
 from typer.testing import CliRunner
 
 from taskman.cli import app
+from taskman.ctl import app as ctl_app
 from taskman.storage.settings import (
     StorageSettings,
     load_env_file,
@@ -182,15 +183,21 @@ def test_no_error_or_repr_contains_a_secret_or_url(tmp_path):
 # ---- CLI -------------------------------------------------------------------
 
 
-def test_cli_reads_settings_from_env_file(tmp_path, monkeypatch):
+def test_taskmanctl_reads_settings_from_env_file_and_taskman_does_not(tmp_path, monkeypatch):
     (tmp_path / ".git").mkdir()
     (tmp_path / ".env").write_text("TASKMAN_BACKEND=nosuch\n")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("TASKMAN_BACKEND", raising=False)
-    result = runner.invoke(app, ["list"])
+    for key in list(os.environ):
+        if key.startswith("TASKMAN_") and key != "TASKMAN_TEST_DATABASE_URL":
+            monkeypatch.delenv(key)
+    result = runner.invoke(ctl_app, ["db", "upgrade"])
     os.environ.pop("TASKMAN_BACKEND", None)  # the CLI loaded it into this process
     assert result.exit_code == 2
     assert "Unknown storage backend 'nosuch'" in result.output
+    result = runner.invoke(app, ["list"])
+    os.environ.pop("TASKMAN_BACKEND", None)
+    assert result.exit_code == 2
+    assert result.output.startswith("Error: No Taskman server is set.") and "nosuch" not in result.output
 
 
 def test_help_works_with_wrong_settings(tmp_path, monkeypatch):
@@ -198,27 +205,34 @@ def test_help_works_with_wrong_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("TASKMAN_BACKEND", "nosuch")
     result = runner.invoke(app, ["help"])
     assert result.exit_code == 0
-    assert "TASKMAN_BACKEND" in result.output
+    assert "TASKMAN_SERVER_URL" in result.output
 
 
 def _command_names() -> list[str]:
     from typer.main import get_command
 
     group = get_command(app)
-    return sorted(name for name in group.commands if name not in ("help", "version", "install", "db", "token", "auth", "url"))
+    return sorted(name for name in group.commands if name not in ("help", "version", "install", "auth", "config"))
 
 
 @pytest.mark.parametrize(
     "variable, value, expected",
     [("TASKMAN_BACKEND", "file", "The file backend was removed"), ("TASKMAN_TASKS_DIR", "/tmp/tasks", "TASKMAN_TASKS_DIR is no longer used")],
 )
-def test_every_command_refuses_the_file_backend_settings(tmp_path, monkeypatch, variable, value, expected):
+def test_taskmanctl_refuses_the_file_backend_settings_and_taskman_ignores_them(tmp_path, monkeypatch, variable, value, expected):
     monkeypatch.chdir(tmp_path)
+    for key in list(os.environ):
+        if key.startswith("TASKMAN_") and key != "TASKMAN_TEST_DATABASE_URL":
+            monkeypatch.delenv(key)
     monkeypatch.setenv(variable, value)
     names = _command_names()
-    assert {"list", "new", "close", "serve", "comment"} <= set(names)
-    for args in [[name] for name in names] + [["db", "upgrade"], ["token", "list"]]:
+    assert {"list", "new", "close", "comment"} <= set(names)
+    for args in [[name] for name in names if name != "channel"]:
         result = runner.invoke(app, args)
+        # Without a server, each command stops at the server setting or at its own usage; never at the variable.
+        assert expected not in result.output and "TASKMAN_BACKEND" not in result.output, (args, result.output)
+    for args in (["db", "upgrade"], ["serve"], ["token", "create", "--person", "Ada"], ["token", "list"]):
+        result = runner.invoke(ctl_app, args)
         assert result.exit_code == 2, (args, result.output)
         assert expected in result.output and "TASKMAN_BACKEND=sqlite" in result.output, (args, result.output)
     for args in (["help"], ["version"], ["--help"]):

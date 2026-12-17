@@ -15,16 +15,20 @@ from contextlib import contextmanager
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-from taskman.storage.credentials import load_credentials, saved_token
+from taskman.storage.config import LOCAL_HOSTS, load_config
+from taskman.storage.credentials import saved_token
 from taskman.storage.store import Item, StorageConfigError, StorageError, item_from_data
 
-_LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 _NO_RAW_WRITES = "A Taskman server accepts changes as operations only, not as direct writes."
 
 
+class TokenRefused(StorageConfigError):
+    """The server refused the token: it is unknown, expired or revoked."""
+
+
 def server_url(environ: Mapping[str, str] = os.environ) -> str:
-    """The server of ``TASKMAN_SERVER_URL`` or of the last login, or an empty string for direct database use."""
-    url = environ.get("TASKMAN_SERVER_URL", "").strip() or str(load_credentials(environ).get("server") or "")
+    """The server of ``TASKMAN_SERVER_URL`` or of the current context, or an empty string when no server is set."""
+    url = environ.get("TASKMAN_SERVER_URL", "").strip() or load_config(environ).current_server()
     return url.strip().rstrip("/")
 
 
@@ -34,13 +38,13 @@ def check_server_url(url: str) -> str:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise StorageConfigError("The Taskman server address must start with http:// or https://.")
-    if parts.scheme == "http" and parts.hostname not in _LOCAL_HOSTS:
+    if parts.scheme == "http" and parts.hostname not in LOCAL_HOSTS:
         raise StorageConfigError("The Taskman server address must use https:// unless the server runs on this machine.")
     return url
 
 
 def remote_settings(environ: Mapping[str, str] = os.environ) -> tuple[str, str]:
-    """The server URL and the token: ``TASKMAN_TOKEN``, or the token of the last login to that server."""
+    """The server URL and the token: ``TASKMAN_TOKEN``, or the saved token of that server."""
     url = check_server_url(server_url(environ))
     token = environ.get("TASKMAN_TOKEN", "").strip() or saved_token(url, environ)
     if not token:
@@ -121,13 +125,37 @@ class RemoteStore:
         """Revoke the token of this store on the server."""
         self._request("POST", "/api/v1/logout", {})
 
+    def token_info(self) -> dict[str, Any] | None:
+        """The ID and the kind of this store's token, as the server records them."""
+        return self._request("GET", "/api/v1/whoami").get("token")
+
     def tokens(self) -> list[dict[str, Any]]:
         """The tokens of the person of this store's token, without their values."""
         return self._request("GET", "/api/v1/tokens")["tokens"]
 
+    def create_token(self, name: str) -> dict[str, Any]:
+        """A new personal access token of the person, valid for 90 days: its fields and, one time, its value."""
+        return self._request("POST", "/api/v1/tokens", {"name": name})
+
     def revoke_token(self, token_id: int) -> None:
         """Revoke one of the person's own tokens. Another person's token is refused as missing."""
         self._request("POST", f"/api/v1/tokens/{token_id}/revoke", {})
+
+    def is_admin(self) -> bool:
+        """Whether the person of this store's token is an administrator of the server."""
+        return bool(self._request("GET", "/api/v1/whoami").get("admin"))
+
+    def all_tokens(self) -> list[dict[str, Any]]:
+        """Administrators only: each person with their tokens, without their values."""
+        return self._request("GET", "/api/v1/admin/tokens")["people"]
+
+    def issue_token(self, person: str, label: str = "") -> dict[str, Any]:
+        """Administrators only: a new 90-day personal access token of ``person``: its fields and, one time, its value."""
+        return self._request("POST", "/api/v1/admin/tokens", {"person": person, "label": label})
+
+    def revoke_any_token(self, token_id: int) -> None:
+        """Administrators only: revoke the token of any person."""
+        self._request("POST", f"/api/v1/admin/tokens/{token_id}/revoke", {})
 
     def exchange(self, code: str, verifier: str) -> dict[str, str]:
         """Trade a one-time login code for a token. Needs no token."""
@@ -198,9 +226,10 @@ def _raise_reported(status: int, body: bytes, url: str) -> None:
     except (ValueError, KeyError, TypeError):
         raise StorageConfigError(f"{url} answered with HTTP status {status}.") from None
     if status == 401:
-        raise StorageConfigError(
+        raise TokenRefused(
             f"The Taskman server at {url} refused the token: it is unknown, expired or revoked. "
-            f"Set TASKMAN_TOKEN to a new token, or run: taskman auth login --server {url}"
+            f"Run: taskman auth login --server {url}, or make a token on the Tokens page {url}/tokens "
+            "and set TASKMAN_TOKEN to it"
         )
     if kind == "lifecycle":
         raise LifecycleError(message, usage=bool(error.get("usage")))

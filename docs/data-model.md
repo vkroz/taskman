@@ -50,7 +50,7 @@ A comment replaces a journal entry.
 | --- | --- |
 | kind | `decision`, `progress`, `handoff`, `summary`, `verification` or `review`. |
 | result | A `verification` comment has `pass`, `fail` or `blocked`. A `review` comment has `pass` or `fail`. Other comments have no result. |
-| author | 1 to 100 characters: the `--actor` value. Without it, the person of the token on a server, or the git `user.name` with a local database (decision M1). |
+| author | 1 to 100 characters: the `--actor` value. Without it, the person of the token (decision M1). |
 | text | Markdown text. It must not be empty. |
 | revision | The item revision when Taskman stored the comment. |
 | created | The time of the comment. |
@@ -70,21 +70,23 @@ Taskman writes one activity entry for each change to a work item.
 | item | The work item. |
 | field | The changed field: `created`, `title`, `description`, `status`, `draft`, `type`, `rank`, `assignee`, `labels`, `repositories`, `pull_requests` or `dependencies`. |
 | old value, new value | The values before and after the change. For `description`, Taskman stores the full old and new text. |
-| author | Who made the change: the `--actor` value. Without it, the person of the token on a server, or the git `user.name` with a local database (decision M1). |
+| author | Who made the change: the `--actor` value. Without it, the person of the token (decision M1). |
 | time | The time of the change. |
 
 A comment does not make an activity entry. The comment itself is the record.
 
 ### Person and token
 
-A Taskman server keeps these two entities. A CLI that opens a database directly does not use them.
+A Taskman server keeps these two entities. The CLI never opens the database; it sends a token with each call.
 
 | Entity | Fields |
 | --- | --- |
 | Person | A name of 1 to 60 characters, unique, and the time of creation. |
-| Token | The person, a SHA-256 fingerprint of the token, a label, and the times of creation, expiry, last use and revocation. The token text is not stored. |
+| Token | The person, a SHA-256 fingerprint of the token, a label (the name), a kind, and the times of creation, expiry, last use and revocation. The token text is not stored. |
 
-A person who signs in with Google has the email address as the name. The server also keeps a short-lived `logins` record for each browser login: hashes of its state and of its one-time code or token-page key, the checks of the login, and for a sign-in of the web UI the page to return to. It holds no token. Each new login deletes a record after 1 day when Google signed in a person who may use the server, and after 1 hour in all other cases, also when the sign-in returned with an error.
+The kind is `machine_login` (from `taskman auth login`; no expiry), `personal_access_token` (made on purpose; 90 days by default) or `browser_session` (a sign-in of the web UI; 30 days).
+
+A person who signs in with Google has the email address as the name. The server also keeps a short-lived `logins` record for each browser login: hashes of its state and of its one-time code, the checks of the login, and for a sign-in of the web UI the page to return to. It holds no token. Each new login deletes a record after 1 day when Google signed in a person who may use the server, and after 1 hour in all other cases, also when the sign-in returned with an error.
 
 On a server, the author of a change is the person of the token. When the caller gives `--actor NAME`, the author is `NAME for <person>`.
 
@@ -134,7 +136,7 @@ The JSON output of `show --json` and `context` keeps today's shape, so the plugi
 
 `context` also gives `activity` for the item.
 
-The location of an item is `<backend>:<key>`, for example `sqlite:TM-42`. The `path` field of JSON output gives the location. The text output of commands such as `new`, `move`, `update`, `convert`, `close` and `validate` gives the key. Error messages that list children list their keys.
+The location of an item in the CLI is `server:<key>`, for example `server:TM-42`. The `path` field of JSON output gives the location. The text output of commands such as `new`, `move`, `update`, `convert`, `close` and `validate` gives the key. Error messages that list children list their keys.
 
 `show` without `--json` prints the item as Markdown: a frontmatter block with the fields, then the description.
 
@@ -156,14 +158,14 @@ The location of an item is `<backend>:<key>`, for example `sqlite:TM-42`. The `p
 ## Out of scope
 
 - Custom workflow states, sprints, estimates and due dates.
-- Permissions. Each person with a valid token reads and changes every project.
+- Permissions. Each person with a valid token reads and changes every project. Only administrators (`TASKMAN_ADMINS`) manage the tokens of other people.
 - Attachments.
 - Changing or deleting comments.
 - Import from `tasks/` files. SQL storage starts empty (decision D4, confirmed on Nov 9, 2026).
 
 ## Decisions
 
-- **M1 Author of a change (agreed Nov 9, 2026).** Every command that changes an item accepts an optional `--actor NAME`. Without it, the author is the person of the token on a server, or the git `user.name` with a local database. The author goes into the activity entry and into comments.
+- **M1 Author of a change (agreed Nov 9, 2026).** Every command that changes an item accepts an optional `--actor NAME`. Without it, the author is the person of the token. The author goes into the activity entry and into comments.
 - **M2 Done items (agreed Nov 9, 2026).** The change of status to `done` is the last change to an item. After it, nothing changes: not fields, links, labels, assignee, rank or comments. Today the UI can still reorder done items; that stops.
 - **M3 `record` becomes `comment` (agreed Nov 9, 2026).** The new name matches the model. Feature 261109005 moved the plugin skills to `comment` and kept `record` as an alias for older plugin installs.
 - **M4 JSON shape (agreed Nov 9, 2026).** `show --json` and `context` keep today's keys, with comments in `frontmatter.journal`. A Jira-like shape (for example `fields` and `comments`) is not planned; feature 261109005 kept this shape.

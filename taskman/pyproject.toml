@@ -1,7 +1,7 @@
 [project]
 name = "taskman"
-version = "0.1.0"
-description = "Uniform recursive work-item management"
+version = "0.2.1210"
+description = "Taskman tracks tasks for AI agents and clarifies specs so work is unambiguous and executable."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -25,6 +25,7 @@ ui = [
 [project.scripts]
 taskman = "taskman.cli:main"
 tm = "taskman.cli:main"
+taskmanctl = "taskman.ctl:main"
 
 [build-system]
 requires = ["hatchling"]

@@ -5,9 +5,11 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from taskman.cli import app
+from taskman.ctl import app
 from taskman.commands import init as module
-from taskman.storage.credentials import load_credentials, save_login
+from taskman.storage.config import load_config
+from taskman.storage.credentials import load_credentials
+from tests.conftest import write_old_login
 
 TOKEN = "tmn_abcDEF123_-xyz"
 
@@ -55,12 +57,16 @@ def test_init_starts_the_stack_saves_a_login_and_prints_the_ui_token(docker):
     folder = module.server_dir()
     assert (folder / "compose.yaml").read_text().startswith("# Local Taskman stack")
     assert (folder / ".env").read_text() == (
-        "TASKMAN_BUILD_CONTEXT=https://github.com/vkroz/taskman.git#abc:taskman\nTASKMAN_PORT=8080\n")
+        "TASKMAN_BUILD_CONTEXT=https://github.com/vkroz/taskman.git#abc:taskman\nTASKMAN_PORT=8080\n"
+        "TASKMAN_ADMINS=ada@example.com\n")
     assert len((folder / "secrets/db_password").read_text().strip()) >= 24
     assert ["compose", "up", "--detach", "--build", "--wait"] in docker.calls
-    assert ["compose", "run", "--rm", "--no-deps", "server", "token", "create",
-            "--person", "ada@example.com", "--label", "taskman init"] in docker.calls
+    assert ["compose", "run", "--rm", "--no-deps", "--entrypoint", "taskmanctl", "server", "token", "create",
+            "--person", "ada@example.com", "--label", "taskmanctl init"] in docker.calls
     assert load_credentials() == {"server": "http://127.0.0.1:8080", "tokens": {"http://127.0.0.1:8080": TOKEN}}
+    config = load_config()
+    assert config.current == "local" and config.contexts["local"].server == "http://127.0.0.1:8080"
+    assert "The current context is local." in result.output
     assert "The Taskman server runs at http://127.0.0.1:8080." in result.output
     assert f"paste this token. It is shown only now:\n{TOKEN}" in result.output
 
@@ -79,24 +85,29 @@ def test_a_second_init_keeps_the_password_the_port_and_the_token(docker):
     assert TOKEN not in result.output
 
 
-def test_init_refuses_to_replace_the_login_to_another_server(docker):
-    save_login("https://taskman.example.com", "tmn_other")
+def test_init_refuses_to_replace_the_current_context_of_another_server(docker):
+    write_old_login("https://taskman.example.com", "tmn_other")
     result = run()
     assert result.exit_code == 1
-    assert "The CLI is logged in to https://taskman.example.com. To make it use the local server, run: taskman init --switch." in result.output
+    assert ("The current context taskman.example.com names https://taskman.example.com. "
+            "To make the context local current, run: taskmanctl init --switch.") in result.output
     assert docker.calls == []
+    assert "local" not in load_config().contexts
     result = run("--switch")
     assert result.exit_code == 0, result.output
     credentials = load_credentials()
     assert credentials["server"] == "http://127.0.0.1:8080"
     assert credentials["tokens"]["https://taskman.example.com"] == "tmn_other"
+    config = load_config()
+    assert config.current == "local" and config.contexts["local"].server == "http://127.0.0.1:8080"
+    assert config.contexts["taskman.example.com"].server == "https://taskman.example.com"
 
 
 def test_init_names_another_port_when_its_port_is_in_use(docker, monkeypatch):
     monkeypatch.setattr(module, "port_free", lambda port: False)
     result = run()
     assert result.exit_code == 1
-    assert "Another program uses port 8080. Choose a free port, for example: taskman init --port 8081" in result.output
+    assert "Another program uses port 8080. Choose a free port, for example: taskmanctl init --port 8081" in result.output
     assert ["compose", "up", "--detach", "--build", "--wait"] not in docker.calls
 
 
@@ -181,4 +192,77 @@ def test_the_packaged_compose_file_publishes_the_port_of_init():
 
     text = resources.files("taskman.local").joinpath("compose.yaml").read_text()
     assert '"127.0.0.1:${TASKMAN_PORT:-8080}:8080"' in text
-    assert "build: ${TASKMAN_BUILD_CONTEXT:?run taskman init}" in text
+    assert "build: ${TASKMAN_BUILD_CONTEXT:?run taskmanctl init}" in text
+
+
+def test_the_packaged_compose_file_gives_the_server_the_administrators_of_init():
+    from importlib import resources
+
+    from ruamel.yaml import YAML
+
+    stack = YAML(typ="safe").load(resources.files("taskman.local").joinpath("compose.yaml").read_text())
+    environment = stack["services"]["server"]["environment"]
+    assert environment["TASKMAN_ADMINS"] == "${TASKMAN_ADMINS:-}"
+    # The server keeps the database settings of the shared block.
+    assert environment["TASKMAN_DB_SOCKET"] == "/cloudsql/local"
+
+
+def _env():
+    return module.read_env(module.server_dir() / ".env")
+
+
+def test_init_writes_the_administrator_before_it_starts_the_stack(docker, monkeypatch):
+    written = []
+    original = docker.__call__
+
+    def up(args, cwd, capture=False):
+        if args[:2] == ["compose", "up"]:
+            written.append(_env().get("TASKMAN_ADMINS"))
+        return original(args, cwd, capture)
+
+    monkeypatch.setattr(module, "docker", up)
+    assert run().exit_code == 0
+    assert written == ["ada@example.com"]
+
+
+def test_init_adds_the_administrator_to_the_settings_of_an_earlier_init(docker):
+    folder = module.server_dir()
+    folder.mkdir(parents=True)
+    (folder / ".env").write_text("TASKMAN_BUILD_CONTEXT=/old\nTASKMAN_PORT=8080\n")
+    assert run().exit_code == 0
+    assert _env()["TASKMAN_ADMINS"] == "ada@example.com"
+
+
+@pytest.mark.parametrize("value", ["ops@example.com,ada@example.com", ""])
+def test_a_second_init_keeps_the_administrators_that_the_person_set(docker, value):
+    assert run().exit_code == 0
+    path = module.server_dir() / ".env"
+    path.write_text(path.read_text().replace("TASKMAN_ADMINS=ada@example.com", f"TASKMAN_ADMINS={value}"))
+    docker.published = "127.0.0.1:8080"
+    assert run().exit_code == 0
+    assert _env()["TASKMAN_ADMINS"] == value
+
+
+def test_init_on_another_port_moves_the_current_context_local_without_switch(docker):
+    write_old_login("http://127.0.0.1:8090", "tmn_old")
+    result = run("--port", "8095")
+    assert result.exit_code == 0, result.output
+    config = load_config()
+    assert config.current == "local" and config.contexts["local"].server == "http://127.0.0.1:8095"
+    assert load_credentials()["server"] == "http://127.0.0.1:8095"
+
+
+def test_init_refuses_to_replace_a_current_context_local_of_a_remote_server(docker):
+    from taskman.cli import app as taskman_app
+    result = CliRunner().invoke(taskman_app, ["config", "set-context", "local", "--server", "https://taskman.example.com"])
+    assert result.exit_code == 0, result.output
+    result = run()
+    assert result.exit_code == 1
+    assert ("The current context local names https://taskman.example.com. To change it to the local server, run: "
+            "taskmanctl init --switch.") in result.output
+    assert docker.calls == []
+    assert load_config().contexts["local"].server == "https://taskman.example.com"
+    result = run("--switch")
+    assert result.exit_code == 0, result.output
+    config = load_config()
+    assert config.current == "local" and config.contexts["local"].server == "http://127.0.0.1:8080"

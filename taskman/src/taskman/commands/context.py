@@ -37,7 +37,7 @@ def comment(
     body: str | None = typer.Option(None, "--body", help="The comment text. Give this or --body-file."),
     body_file: str | None = typer.Option(None, "--body-file", help="Evidence or context; - reads stdin."),
     result: str | None = typer.Option(None, "--result", help="Verification: pass, fail, or blocked. Review: pass or fail."),
-    actor: str | None = typer.Option(None, "--actor", help="Author of the comment. Default: the person of the token on a server, the git user.name with a local database."),
+    actor: str | None = typer.Option(None, "--actor", help="Author of the comment. Default: the person of the token."),
 ) -> None:
     """Add an attributed comment without replacing another agent's context. `record` is an alias."""
     if (body is None) == (body_file is None):

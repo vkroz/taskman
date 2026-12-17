@@ -21,7 +21,8 @@ from urllib.parse import unquote, urlsplit
 
 import typer
 
-from taskman.storage.credentials import load_credentials, save_login, saved_token
+from taskman.storage.config import Context, load_config, name_for_address, save_config
+from taskman.storage.credentials import save_token, saved_token
 from taskman.storage.remote import RemoteStore
 from taskman.storage.store import StorageConfigError, StorageError
 
@@ -73,7 +74,10 @@ def docker(args: list[str], cwd: Path, capture: bool = False) -> str:
 
 
 def port_free(port: int) -> bool:
+    """True when no program listens on the port of 127.0.0.1."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        # Closed connections of a stopped server wait in TIME_WAIT; they do not hold the port.
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             probe.bind(("127.0.0.1", port))
         except OSError:
@@ -102,15 +106,15 @@ def person_name() -> str:
 
 def check_docker(folder: Path) -> None:
     if not shutil.which("docker"):
-        raise InitError("Taskman runs its local server in Docker. Install Docker Desktop or Docker Engine, then run taskman init again.")
+        raise InitError("Taskman runs its local server in Docker. Install Docker Desktop or Docker Engine, then run taskmanctl init again.")
     try:
         docker(["info", "--format", "{{.ServerVersion}}"], folder, capture=True)
     except InitError as exc:
-        raise InitError("Docker is installed but does not answer. Start Docker, then run taskman init again.") from exc
+        raise InitError("Docker is installed but does not answer. Start Docker, then run taskmanctl init again.") from exc
     try:
         docker(["compose", "version"], folder, capture=True)
     except InitError as exc:
-        raise InitError("Docker Compose is missing. Install the Docker Compose plugin, then run taskman init again.") from exc
+        raise InitError("Docker Compose is missing. Install the Docker Compose plugin, then run taskmanctl init again.") from exc
 
 
 def check_port(port: int, folder: Path) -> None:
@@ -123,7 +127,7 @@ def check_port(port: int, folder: Path) -> None:
         published = ""
     if published.endswith(f":{port}"):
         return
-    raise InitError(f"Another program uses port {port}. Choose a free port, for example: taskman init --port {port + 1}")
+    raise InitError(f"Another program uses port {port}. Choose a free port, for example: taskmanctl init --port {port + 1}")
 
 
 def check_no_old_database(folder: Path, password: Path) -> None:
@@ -136,26 +140,34 @@ def check_no_old_database(folder: Path, password: Path) -> None:
     raise InitError(
         f"The Docker volume {volume} holds a Taskman database from an earlier setup, and its password is not in {password}. "
         f"To keep that data, copy its password file there, for example taskman/.secrets/db_password from the checkout "
-        f"where you ran docker compose, then run taskman init again. To delete that data instead, run: "
+        f"where you ran docker compose, then run taskmanctl init again. To delete that data instead, run: "
         f"docker volume rm {volume}"
     )
 
 
 def init(
     port: int | None = typer.Option(None, "--port", help=f"Port of the server on 127.0.0.1. Default: the port of the last init, or {DEFAULT_PORT}."),
-    switch: bool = typer.Option(False, "--switch", help="Make the CLI use the local server when it is logged in to another server. The other login stays saved."),
+    switch: bool = typer.Option(False, "--switch", help="Make the context local current when the current context names another server. The other context and its login stay saved."),
 ) -> None:
-    """Start the local Taskman server in Docker and log the CLI in to it. Run again to upgrade."""
+    """Start the local Taskman server in Docker and log the CLI in to it as the context local. Run again to upgrade."""
     folder = server_dir()
     try:
         settings = read_env(folder / ".env")
         port = port or int(settings.get("TASKMAN_PORT") or DEFAULT_PORT)
         url = f"http://127.0.0.1:{port}"
-        current = load_credentials().get("server")
-        if current and current != url and not switch:
+        config = load_config()
+        current = config.current_server()
+        # The context `local` names the one local server, also when its port changes.
+        local_moves = config.current == "local" and name_for_address(current or "") == "local"
+        if current and current != url and not local_moves and not switch:
+            if config.current == "local":
+                raise InitError(
+                    f"The current context local names {current}. To change it to the local server, run: "
+                    f"taskmanctl init --switch. The login of {current} stays saved."
+                )
             raise InitError(
-                f"The CLI is logged in to {current}. To make it use the local server, run: taskman init --switch. "
-                f"The login to {current} stays saved."
+                f"The current context {config.current} names {current}. To make the context local current, run: "
+                f"taskmanctl init --switch. The context {config.current} and its login stay saved."
             )
         context = build_context()
         folder.mkdir(parents=True, exist_ok=True)
@@ -164,7 +176,11 @@ def init(
 
         (folder / "compose.yaml").write_text(
             resources.files("taskman.local").joinpath("compose.yaml").read_text(encoding="utf-8"), encoding="utf-8")
-        (folder / ".env").write_text(f"TASKMAN_BUILD_CONTEXT={context}\nTASKMAN_PORT={port}\n", encoding="utf-8")
+        # The administrator of the local server is the local person. A value that the person set in .env stays,
+        # also an empty one.
+        admins = settings["TASKMAN_ADMINS"] if "TASKMAN_ADMINS" in settings else person_name()
+        (folder / ".env").write_text(
+            f"TASKMAN_BUILD_CONTEXT={context}\nTASKMAN_PORT={port}\nTASKMAN_ADMINS={admins}\n", encoding="utf-8")
         password = folder / "secrets" / "db_password"
         if not password.is_file():
             check_no_old_database(folder, password)
@@ -186,14 +202,17 @@ def init(
                 token = ""
         new_token = not token
         if new_token:
-            output = docker(["compose", "run", "--rm", "--no-deps", "server", "token", "create",
-                             "--person", person_name(), "--label", "taskman init"], folder, capture=True)
+            output = docker(["compose", "run", "--rm", "--no-deps", "--entrypoint", "taskmanctl", "server", "token", "create",
+                             "--person", person_name(), "--label", "taskmanctl init"], folder, capture=True)
             found = TOKEN_PATTERN.search(output)
             if not found:
                 raise InitError("The server did not return a token.")
             token = found.group(0)
             person = RemoteStore(url, token).whoami()
-        save_login(url, token)
+        save_token(url, token)
+        config.contexts["local"] = Context(backend="taskman", server=url)
+        config.current = "local"
+        save_config(config)
     except InitError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from None
@@ -201,7 +220,7 @@ def init(
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from None
 
-    typer.echo(f"The CLI is logged in to {url} as {person}.")
+    typer.echo(f"The CLI is logged in to {url} as {person}. The current context is local.")
     if new_token:
         typer.echo(f"To open the workspace UI, open {url} and paste this token. It is shown only now:\n{token}")
     else:

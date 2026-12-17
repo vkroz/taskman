@@ -92,6 +92,10 @@ def test_a_page_without_a_session_goes_to_the_sign_in_and_back(browser, path):
     assert parse_qs(urlsplit(headers["Location"]).query)["next"] == [path]
     status, headers, body = browser.get(headers["Location"])
     assert status == 200 and 'action="/auth/web"' in body and 'type="password"' in body
+    # The page names the ways to make a personal access token, and no removed command.
+    assert "Tokens page" in body and "taskman config token create NAME" in body and "token list" not in body
+    # On the local server of taskmanctl init, taskmanctl on the host does not open the database in Docker.
+    assert "taskmanctl" not in body
     # With "no-referrer", a browser sends the form with the Origin "null", and the server refuses it.
     assert headers["Referrer-Policy"] == "same-origin"
 
@@ -103,9 +107,10 @@ def test_a_token_starts_a_session_with_a_browser_token_of_its_own(server, browse
     assert "HttpOnly" in cookie and "SameSite=Lax" in cookie and "Path=/" in cookie
     assert "Secure" not in cookie  # plain http on 127.0.0.1
     assert browser.cookie and browser.cookie != server.token
-    assert [row["label"] for row in list_tokens(server.store, "Vlad")] == ["", "browser"]
+    assert [(row["label"], row["kind"]) for row in list_tokens(server.store, "Vlad")] == [
+        ("", "personal_access_token"), ("browser", "browser_session")]
     status, headers, body = browser.get("/items/TM-1")
-    assert status == 200 and "<body data-session>" in body and 'id="sign-out"' in body
+    assert status == 200 and '<body data-session data-person="Vlad">' in body and 'action="/auth/logout"' in body
     assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
     assert headers["Cache-Control"] == "no-store"
 
@@ -173,9 +178,9 @@ def test_the_page_creates_and_shows_work_as_the_signed_in_person(server, signed_
     assert server.store.get(key).metadata["journal"][-1]["actor"] == "Vlad"
 
 
-def test_copy_link_uses_the_public_address_when_it_is_set(sqlite_env, monkeypatch):
+def test_copy_link_uses_the_public_address_when_it_is_set(sqlite_db, monkeypatch):
     monkeypatch.setenv("TASKMAN_PUBLIC_URL", "https://taskman.example.com/")
-    running = RunningServer(sqlite_env)
+    running = RunningServer(sqlite_db)
     try:
         browser = Browser(running, "https")
         browser.sign_in(running.token)
@@ -233,13 +238,187 @@ def test_sign_out_from_another_site_is_refused(server, signed_in):
     assert all(not row["revoked_at"] for row in list_tokens(server.store))
 
 
+# ---- the Tokens page ----------------------------------------------------------
+
+
+def test_the_tokens_page_is_the_workspace_page_with_its_own_address(server, signed_in):
+    status, headers, _ = Browser(server).get("/tokens")
+    assert (status, headers["Location"]) == (302, "/auth/web?next=%2Ftokens")
+    status, headers, body = signed_in.get("/tokens")
+    assert status == 200 and '<body data-session data-person="Vlad">' in body
+    assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+    assert signed_in.get("/auth/token")[1]["Location"] == "/tokens"
+
+
+def test_the_tokens_page_lists_only_the_tokens_of_the_person_and_marks_this_browser(server, signed_in):
+    from taskman.storage.accounts import create_token
+
+    _, other = create_token(server.store, "Ada", "build-vm", days=90)
+    status, answer = signed_in.api("/api/tokens")
+    assert status == 200 and answer["person"] == "Vlad"
+    rows = answer["tokens"]
+    assert [(row["label"], row["kind"]) for row in rows] == [("", "personal_access_token"),
+                                                             ("browser", "browser_session")]
+    assert answer["current"] == rows[1]["id"]
+    text = json.dumps(answer)
+    for secret in (server.token, signed_in.cookie, other, "Ada", "build-vm"):
+        assert secret not in text
+
+
+def test_the_tokens_page_creates_a_personal_access_token(server, signed_in):
+    status, answer = signed_in.api("/api/tokens/create", {"name": "build-vm"})
+    assert status == 200 and answer["token"].startswith("tmn_")
+    assert (answer["label"], answer["kind"]) == ("build-vm", "personal_access_token")
+    # The value works for the API, and the list never gives it again.
+    status, _, body = signed_in.get("/api/v1/whoami", headers={"Authorization": f"Bearer {answer['token']}"})
+    assert status == 200 and json.loads(body)["person"] == "Vlad"
+    assert answer["token"] not in json.dumps(signed_in.api("/api/tokens")[1])
+    status, error = signed_in.api("/api/tokens/create", {"name": "x" * 61})
+    assert status == 400 and error["error"] == "a token name has 1 to 60 characters"
+
+
+def test_the_tokens_page_revokes_a_token_of_the_person_at_any_time(server, signed_in):
+    from datetime import datetime, timedelta, timezone
+
+    from taskman.storage.accounts import create_token
+
+    laptop_id, laptop = create_token(server.store, "Vlad", "laptop", days=90)
+    other_id, other = create_token(server.store, "Ada", "build-vm", days=90)
+    # No time limit: a session that signed in 11 minutes ago still revokes.
+    old = (datetime.now(timezone.utc) - timedelta(minutes=11)).isoformat()
+    server.store.conn.execute("UPDATE tokens SET created_at = ? WHERE label = 'browser'", (old,))
+    assert signed_in.api("/api/tokens/revoke", {"id": laptop_id}) == (200, {"revoked": laptop_id, "signed_out": False})
+    status, _, _ = signed_in.get("/api/v1/whoami", headers={"Authorization": f"Bearer {laptop}"})
+    assert status == 401
+    status, error = signed_in.api("/api/tokens/revoke", {"id": other_id})
+    unknown = signed_in.api("/api/tokens/revoke", {"id": 999999})
+    assert (status, error["error"]) == (404, f"No active token of yours has the ID {other_id}.")
+    assert unknown == (404, {"error": "No active token of yours has the ID 999999."})
+    assert not list_tokens(server.store, "Ada")[0]["revoked_at"]
+    assert signed_in.api("/api/tokens/revoke", {"id": "1"})[0] == 400
+
+
+def test_revoking_the_session_of_this_browser_signs_it_out(server, signed_in):
+    current = signed_in.api("/api/tokens")[1]["current"]
+    assert signed_in.api("/api/tokens/revoke", {"id": current}) == (200, {"revoked": current, "signed_out": True})
+    assert signed_in.get("/tokens")[0] == 302
+
+
+@pytest.mark.parametrize("headers, origin", [
+    ({"X-Taskman": ""}, "own"),
+    ({}, None),
+    ({}, "http://evil.example"),
+])
+def test_a_token_change_from_another_site_is_refused_and_changes_nothing(server, signed_in, headers, origin):
+    before = list_tokens(server.store)
+    status, answer = signed_in.api("/api/tokens/create", {"name": "forged"}, headers=headers, origin=origin)
+    assert status == 403 and "Taskman page" in answer["error"]
+    status, answer = signed_in.api("/api/tokens/revoke", {"id": server.token_id}, headers=headers, origin=origin)
+    assert status == 403
+    assert list_tokens(server.store) == before
+
+
+def test_a_token_change_without_a_session_is_refused_and_changes_nothing(server, browser):
+    before = list_tokens(server.store)
+    assert browser.api("/api/tokens")[0] == 401
+    status, answer = browser.api("/api/tokens/create", {"name": "x"})
+    assert status == 401 and "sign-in ended" in answer["error"]
+    assert browser.api("/api/tokens/revoke", {"id": server.token_id})[0] == 401
+    # A bearer token is no browser session.
+    bearer = {"Authorization": f"Bearer {server.token}"}
+    assert browser.api("/api/tokens/create", {"name": "x"}, headers=bearer)[0] == 401
+    assert list_tokens(server.store) == before
+
+
 def test_the_api_for_the_cli_is_unchanged(server, browser):
     status, _, body = browser.get("/api/v1/whoami", headers={"Authorization": f"Bearer {server.token}"})
-    assert status == 200 and json.loads(body) == {"person": "Vlad"}
+    assert status == 200 and json.loads(body)["person"] == "Vlad"
     status, _, body = browser.get("/healthz")
     assert status == 200
     status, _, body = browser.get("/nothing")
     assert status == 404 and json.loads(body)["error"]["kind"] == "missing"
+
+
+# ---- Admin page --------------------------------------------------------------
+
+
+@pytest.fixture
+def admin(sqlite_db, monkeypatch):
+    """A server whose administrator is Vlad, with Vlad signed in, and a token of Ada, who is no administrator."""
+    from taskman.storage.accounts import create_token
+
+    monkeypatch.setenv("TASKMAN_ADMINS", "vlad")
+    server = RunningServer(sqlite_db)
+    server.ada_id, server.ada = create_token(server.store, "Ada", "build-vm", days=90)
+    browser = Browser(server)
+    assert browser.sign_in(server.token)[0] == 302
+    yield server, browser
+    server.stop()
+
+
+def test_the_admin_page_marks_only_the_page_of_an_administrator(admin):
+    server, browser = admin
+    status, _, body = browser.get("/admin")
+    assert status == 200 and '<body data-session data-person="Vlad" data-admin>' in body
+    other = Browser(server)
+    other.sign_in(server.ada)
+    status, _, body = other.get("/admin")
+    assert status == 200 and '<body data-session data-person="Ada">' in body
+    assert "data-admin>" not in other.get("/")[2]
+    assert Browser(server).get("/admin")[1]["Location"] == "/auth/web?next=%2Fadmin"
+
+
+def test_the_admin_page_lists_people_issues_and_revokes(admin):
+    server, browser = admin
+    status, answer = browser.api("/api/admin/tokens")
+    assert status == 200
+    assert [entry["person"] for entry in answer["people"]] == ["Ada", "Vlad"]
+    assert answer["current"] == answer["people"][1]["tokens"][-1]["id"]
+    assert server.ada not in json.dumps(answer) and browser.cookie not in json.dumps(answer)
+    status, created = browser.api("/api/admin/tokens/create", {"person": "Ada", "label": "ci"})
+    assert status == 200 and (created["person"], created["label"]) == ("Ada", "ci")
+    assert created["token"] not in json.dumps(browser.api("/api/admin/tokens")[1])
+    assert browser.api("/api/admin/tokens/revoke", {"id": server.ada_id}) == (
+        200, {"revoked": server.ada_id, "signed_out": False})
+    assert browser.get("/api/v1/whoami", headers={"Authorization": f"Bearer {server.ada}"})[0] == 401
+    status, error = browser.api("/api/admin/tokens/revoke", {"id": server.ada_id})
+    assert (status, error["error"]) == (404, f"No active token has the ID {server.ada_id}.")
+    status, error = browser.api("/api/admin/tokens/create", {"person": ""})
+    assert (status, error["error"]) == (400, "a person name has 1 to 60 characters")
+    # Revoking the session of this browser signs it out.
+    current = browser.api("/api/admin/tokens")[1]["current"]
+    assert browser.api("/api/admin/tokens/revoke", {"id": current}) == (200, {"revoked": current, "signed_out": True})
+
+
+def test_the_admin_requests_of_a_person_who_is_no_administrator_get_403(admin):
+    server, _ = admin
+    other = Browser(server)
+    other.sign_in(server.ada)
+    unused = lambda: [row | {"last_used_at": None} for row in list_tokens(server.store)]  # noqa: E731
+    before = unused()
+    status, answer = other.api("/api/admin/tokens")
+    assert status == 403 and answer["error"] == "Only an administrator can manage the tokens of other people."
+    assert other.api("/api/admin/tokens/create", {"person": "Eve"})[0] == 403
+    assert other.api("/api/admin/tokens/revoke", {"id": server.token_id})[0] == 403
+    assert unused() == before
+    # Without a session.
+    assert Browser(server).api("/api/admin/tokens")[0] == 401
+    assert Browser(server).api("/api/admin/tokens/create", {"person": "Eve"})[0] == 401
+
+
+@pytest.mark.parametrize("headers, origin", [
+    ({"X-Taskman": ""}, "own"),
+    ({}, None),
+    ({}, "http://evil.example"),
+])
+def test_an_admin_change_from_another_site_is_refused_and_changes_nothing(admin, headers, origin):
+    server, browser = admin
+    before = list_tokens(server.store)
+    status, answer = browser.api("/api/admin/tokens/create", {"person": "Eve"}, headers=headers, origin=origin)
+    assert status == 403 and "Taskman page" in answer["error"]
+    status, answer = browser.api("/api/admin/tokens/revoke", {"id": server.ada_id}, headers=headers, origin=origin)
+    assert status == 403 and "Taskman page" in answer["error"]
+    assert list_tokens(server.store) == before
 
 
 # ---- sign-in with Google ----------------------------------------------------
@@ -251,8 +430,8 @@ def google():
 
 
 @pytest.fixture
-def login_server(sqlite_env, google):
-    running = RunningServer(sqlite_env, login=settings("https://taskman.example.com"), post_form=google.post_form)
+def login_server(sqlite_db, google):
+    running = RunningServer(sqlite_db, login=settings("https://taskman.example.com"), post_form=google.post_form)
     yield running
     running.stop()
 
@@ -266,9 +445,10 @@ def test_google_sign_in_returns_to_the_page_with_a_session(login_server, google)
     status, headers, _ = browser.get("/auth/callback?" + urlencode(query))
     assert (status, headers["Location"]) == (302, "/items/TM-1")
     assert "; Secure" in headers["Set-Cookie"]  # the public address is https
-    assert [row["label"] for row in list_tokens(login_server.store, "ada@example.com")] == ["browser"]
+    assert [(row["label"], row["kind"]) for row in list_tokens(login_server.store, "ada@example.com")] == [
+        ("browser", "browser_session")]
     status, _, body = browser.get("/items/TM-1")
-    assert status == 200 and "<body data-session>" in body
+    assert status == 200 and '<body data-session data-person="ada@example.com">' in body
     assert browser.api("/api/query", {})[1]["actor"] == "ada@example.com"
 
 
@@ -297,8 +477,8 @@ def test_a_malformed_return_path_goes_to_the_start_page(browser):
 
 
 @pytest.mark.parametrize("public_url", ["https://Taskman.Example.com", "https://taskman.example.com:443/"])
-def test_a_public_address_with_capitals_or_the_default_port_starts_google_at_once(sqlite_env, google, public_url):
-    running = RunningServer(sqlite_env, login=settings(public_url), post_form=google.post_form)
+def test_a_public_address_with_capitals_or_the_default_port_starts_google_at_once(sqlite_db, google, public_url):
+    running = RunningServer(sqlite_db, login=settings(public_url), post_form=google.post_form)
     try:
         _, headers, _ = Browser(running, "https", "taskman.example.com").get("/auth/web")
         assert headers["Location"].startswith("https://accounts.example/auth?")

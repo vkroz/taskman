@@ -16,7 +16,7 @@ import typer
 
 from taskman import lifecycle
 from taskman.storage.remote import server_url
-from taskman.storage.store import open_store
+from taskman.storage.store import NO_SERVER, open_store
 
 _LINK = re.compile(r"^(?P<server>https?://[^/]+)/items/(?P<key>[^/?#]+)/?$")
 
@@ -72,8 +72,9 @@ def locate(target: str = typer.Argument(..., help="An item key, or a link from C
     key = link["key"] if link else target
     if link:
         if not server:
-            _fail(f"the link names the server {link['server']}, but this CLI uses a local database. "
-                  f"Run `taskman auth login --server {link['server']}` or set TASKMAN_SERVER_URL.")
+            typer.echo(f"Error: {NO_SERVER} The link names the server {link['server']}: "
+                       f"run `taskman auth login --server {link['server']}`.", err=True)
+            raise typer.Exit(2)
         if _origin(link["server"]) != _origin(server):
             _fail(f"the link names the server {link['server']}, but this CLI works with {server}. "
                   "Use the link of this server, or log in to the other one.")

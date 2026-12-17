@@ -22,23 +22,18 @@ from taskman.commands.queries import dependents as _dependents
 from taskman.commands.queries import ready as _ready
 from taskman.commands.queries import waiting_on as _waiting_on
 from taskman.commands.search import search as _search
-from taskman.commands.serve import serve as _serve
-from taskman.commands.serve import token_app
 from taskman.commands.auth import auth_app
+from taskman.commands.config import config_app
 from taskman.commands.show import show as _show
-from taskman.commands.url import url as _url
 from taskman.commands.validate import validate as _validate
 from taskman.commands.context import activity, assign, comment, context, update, depend, discard, label, pr, repo, unassign
 from taskman.model.locking import mutating
 from taskman.storage.settings import load_env_file
 from taskman.storage.remote import remote_settings, server_url
-from taskman.storage.settings import storage_settings
 from taskman.storage.store import StorageConfigError, StorageError, begin_command, open_store
 from taskman.commands.channel import channel as _channel
 from taskman.commands.locate import locate as _locate
 from taskman.commands.install import install
-from taskman.commands.init import init as _init
-from taskman.commands.db import db_app
 from taskman.commands.collection import browse, edit, reorder
 
 app = typer.Typer(
@@ -48,17 +43,16 @@ app = typer.Typer(
 )
 
 
-# Commands that work without storage settings, so a wrong setting can be fixed.
-# `serve` and `token` open the server's database themselves and report their own errors.
-# `url` prints the server address and needs no token.
-_NO_STORAGE = {"help", "version", "install", "db", "serve", "token", "auth", "url"}
+# Commands that work without a server, so a wrong setting can be fixed.
+_NO_STORAGE = {"help", "version", "install", "auth", "config"}
 
 
 @app.callback()
 def _root(ctx: typer.Context) -> None:
     """Root callback. Forces typer multi-command mode so subcommands are
     dispatched, not collapsed into a single root command. Loads ``.env`` and
-    rejects wrong storage settings before a command runs.
+    rejects wrong server settings before a command runs. With no server set, a
+    command fails when it first opens the store, so ``--help`` still works.
     """
     load_env_file()
     if ctx.invoked_subcommand in _NO_STORAGE:
@@ -66,8 +60,6 @@ def _root(ctx: typer.Context) -> None:
     try:
         if server_url():
             remote_settings()
-        else:
-            storage_settings()
     except StorageConfigError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(2) from None
@@ -76,7 +68,7 @@ def _root(ctx: typer.Context) -> None:
 
 
 def _storage_errors(command):
-    """Report a database that cannot be opened (missing, wrong schema) as a settings error: exit 2.
+    """Report a settings error, for example no server set, as ``Error: ...``: exit 2.
 
     Report another storage error, for example an error answer of the server, as ``Error: ...``: exit 1.
     Report an unknown item key the same way in every command: ``Error: item not found: KEY``, exit 1.
@@ -121,7 +113,6 @@ app.command("activity")(_storage_errors(activity))
 app.command("depend")(_storage_errors(mutating(depend)))
 app.command("discard")(_storage_errors(mutating(discard)))
 app.command("install")(install)
-app.command("init")(_init)
 app.command("browse")(_storage_errors(browse))
 app.command("edit")(_storage_errors(mutating(edit)))
 app.command("reorder")(_storage_errors(mutating(reorder)))
@@ -129,16 +120,13 @@ app.command("validate")(_storage_errors(_validate))
 app.command("ready")(_storage_errors(_ready))
 app.command("waiting-on")(_storage_errors(_waiting_on))
 app.command("search")(_storage_errors(_search))
-app.command("url")(_url)
 app.command("help")(_help)
 app.command("channel")(_channel)
 app.command("locate")(_storage_errors(_locate))
 # --- auxiliary or temporary commands ---
 app.command("convert")(_storage_errors(mutating(_convert)))
-app.add_typer(db_app, name="db")
-app.command("serve")(_serve)
-app.add_typer(token_app, name="token")
 app.add_typer(auth_app, name="auth")
+app.add_typer(config_app, name="config")
 
 @app.command()
 def version() -> None:
