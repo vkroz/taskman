@@ -571,11 +571,11 @@ def test_detail_panel(ro, desktop):
     visit(desktop, ro, "/?item=RES-4")
     expect(desktop.locator("#preview .verdict")).to_contain_text("Not closable")
     status = desktop.locator('#preview .gate[data-check="verification"] .gate-status')
-    expect(status).to_have_text("Fail")
+    expect(status).to_have_text("failed")
     fail = desktop.evaluate("""() => { const p = document.createElement('span'); p.style.color = 'var(--fail)';
         document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; }""")
     assert status.evaluate("s => getComputedStyle(s).color") == fail
-    expect(desktop.locator('#preview .gate[data-check="summary"] .gate-status')).to_have_text("Missing")
+    expect(desktop.locator('#preview .gate[data-check="summary"] .gate-status')).to_have_text("not written yet")
     first = desktop.locator("#preview .timeline > *").first
     expect(first).to_have_attribute("data-result", "fail")
     entries = desktop.locator("#preview .timeline .entry")
@@ -584,7 +584,8 @@ def test_detail_panel(ro, desktop):
 
     visit(desktop, ro, "/?item=TM-12")
     finalized = desktop.locator('#preview .gate[data-check="finalized"]')
-    expect(finalized).to_have_text("Not finalized (draft)")
+    expect(finalized.locator(".gate-text")).to_have_text("Not finalized (draft)")
+    expect(finalized.locator(".gate-how")).to_have_text("A person finalizes the draft when it is ready.")
     assert finalized.locator("[data-ref]").count() == 0
 
     visit(desktop, ro, "/?item=TM-3")
@@ -1191,8 +1192,164 @@ def test_a_refused_finalize_reloads_the_failed_checks(chromium, rw, desktop, tmp
     expect(desktop.locator("#toasts")).to_contain_text("Not finalized: cannot finalize TM-13")
     expect(desktop.locator('#preview [data-card="ready"] .verdict')).to_have_text("Not ready · 1 check open")
     expect(desktop.locator("#finalize")).to_be_disabled()
-    expect(desktop.locator("#finalize-cause")).to_contain_text("stale at rev 2")
+    expect(desktop.locator("#finalize-cause")).to_have_text("Finalize needs every check: Readiness review: out of date.")
     assert rw.api("/api/show/TM-13")["frontmatter"]["draft"] is True
+
+
+# ---- readiness cards tell the person how to act (TM-6) ----
+
+REV_NUMBER = re.compile(r"rev\s*\d", re.I)
+CLOSE_CARD = '#preview section[aria-label="Close readiness"]'
+
+
+def _gate(page, check, card=CLOSE_CARD):
+    return page.locator(f'{card} .gate[data-check="{check}"]')
+
+
+def _color(page, var):
+    return page.evaluate(f"""() => {{ const p = document.createElement('span'); p.style.color = 'var({var})';
+        document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; }}""")
+
+
+def _no_revision_numbers(page):
+    for card in page.locator("#preview .readiness").all():
+        assert not REV_NUMBER.search(card.inner_text()), card.inner_text()
+
+
+def _feature_with_task(agent):
+    """An open feature with one open, finalized task: both pass every check before summary and verification."""
+    feature = lifecycle.create(agent, "Guide the person", "feat", None, project="TM").id
+    ready.finalize(agent, feature)
+    task = lifecycle.create(agent, "Write the guidance lines", "task", feature).id
+    ready.finalize(agent, task)
+    return feature, task
+
+
+def test_a_draft_tells_how_to_meet_the_definition_of_ready(chromium, rw, desktop):
+    visit(desktop, rw, "/?view=drafts&item=TM-13")
+    card = '#preview [data-card="ready"]'
+    review = _gate(desktop, "review", card)
+    expect(review.locator(".gate-text")).to_have_text("Readiness review: not done yet")
+    expect(review.locator(".gate-how")).to_have_text(
+        "An agent checks the draft against the definition of ready. Run /tm:review TM-13 in Claude Code or Codex.")
+    revision = rw.api("/api/show/TM-13")["frontmatter"]["revision"]
+    expect(review).to_have_attribute("title", f"Current revision: {revision}")
+    _copied(desktop)
+    review.get_by_title("Copy /tm:review TM-13").click()
+    assert desktop.evaluate("window.copied") == ["/tm:review TM-13"]
+    expect(_gate(desktop, "repositories", card).locator(".gate-how")).to_have_text(
+        "Add one in Repositories, or run taskman repo TM-13 ADDRESS.")
+    expect(_gate(desktop, "description", card).locator(".gate-how")).to_have_text("Fill in the description below.")
+    expect(_gate(desktop, "title", card).locator(".gate-how")).to_have_count(0)
+    # The guidance lines replace the old hint about the checklist of taskman help.
+    expect(desktop.locator(card)).not_to_contain_text("checklist of taskman help")
+    expect(desktop.locator("#finalize-cause")).to_have_text("Finalize needs every check: Description is empty; "
+                                                            "No repository on the item or an ancestor; Readiness review: not done yet.")
+    expect(desktop.locator(f"{card} .verdict")).to_have_text("Not ready · 3 checks open")
+    _no_revision_numbers(desktop)
+
+
+def test_a_blocked_item_names_the_item_to_act_on(chromium, rw, desktop, tmp_path):
+    agent = agent_store(tmp_path)
+    draft_parent = lifecycle.create(agent, "Unfinished plan", "feat", None, project="TM").id
+    under_draft = lifecycle.create(agent, "Task under a draft", "task", draft_parent).id
+    ready.make_ready(agent, under_draft)
+    closed_parent, under_closed = _feature_with_task(agent)
+    first = lifecycle.create(agent, "First step", "task", None, project="TM").id
+    ready.finalize(agent, first)
+    second = lifecycle.create(agent, "Second step", "task", None, project="TM").id
+    ready.finalize(agent, second)
+    lifecycle.set_dependencies(agent, second, [first])
+    # The lifecycle refuses to close a parent with an open sub-item; the test writes the state directly.
+    agent.set_status(closed_parent, "done")
+    agent.close()
+
+    visit(desktop, rw, f"/?item={under_draft}")
+    how = _gate(desktop, "finalized").locator(".gate-how")
+    expect(how).to_have_text(["A person finalizes the draft when it is ready.", f"Finalize {draft_parent} first."])
+    expect(how.nth(1).locator("a[data-ref]")).to_have_attribute("data-ref", draft_parent)
+
+    visit(desktop, rw, f"/?item={second}")
+    how = _gate(desktop, "dependencies").locator(".gate-how")
+    expect(how).to_have_text(f"Close {first} first.")
+    expect(how.locator("a[data-ref]")).to_have_attribute("data-ref", first)
+
+    visit(desktop, rw, f"/?item={under_closed}")
+    how = _gate(desktop, "dependencies").locator(".gate-how")
+    expect(how).to_have_text(f"{closed_parent} is closed. Its sub-items cannot close.")
+    expect(how.locator("a[data-ref]")).to_have_attribute("data-ref", closed_parent)
+    _no_revision_numbers(desktop)
+
+
+def test_summary_and_verification_wait_for_the_earlier_close_checks(chromium, rw, desktop, tmp_path):
+    agent = agent_store(tmp_path)
+    feature, task = _feature_with_task(agent)
+    agent.close()
+
+    visit(desktop, rw, f"/?item={feature}")
+    fail = _color(desktop, "--fail")
+    expect(desktop.locator(f"{CLOSE_CARD} .verdict")).to_have_text("Not closable · 3 checks open")
+    expect(_gate(desktop, "children").locator(".gate-how")).to_have_text("Close the open sub-items first.")
+    for check in ("summary", "verification"):
+        gate = _gate(desktop, check)
+        expect(gate).to_have_attribute("data-pending", "true")
+        expect(gate).to_have_attribute("data-ok", "false")
+        assert gate.locator(".gate-status").evaluate("s => getComputedStyle(s).color") != fail
+        assert gate.locator(":scope > .icon").evaluate("s => getComputedStyle(s).color") != fail
+        expect(gate.locator("[data-copy]")).to_have_count(0)
+
+    visit(desktop, rw, f"/?item={task}")
+    expect(desktop.locator(f"{CLOSE_CARD} .verdict")).to_have_text("Not closable · 2 checks open")
+    summary, verification = _gate(desktop, "summary"), _gate(desktop, "verification")
+    expect(summary.locator(".gate-text")).to_have_text("Completion summary: not written yet")
+    expect(verification.locator(".gate-text")).to_have_text("Verification: not recorded yet")
+    for gate in (summary, verification):
+        expect(gate).not_to_have_attribute("data-pending", "true")
+        assert gate.locator(".gate-status").evaluate("s => getComputedStyle(s).color") == fail
+    expect(summary.locator(".gate-how")).to_have_text(f"The agent that finishes the work writes it. Run /tm:implement {task}.")
+    expect(verification.locator(".gate-how")).to_have_text(
+        f"The agent that finishes the work records it. Run /tm:implement {task} or /tm:validate {task}.")
+    revision = rw.api(f"/api/show/{task}")["frontmatter"]["revision"]
+    expect(verification).to_have_attribute("title", f"Current revision: {revision}")
+    _copied(desktop)
+    for button in desktop.locator(f"{CLOSE_CARD} [data-copy]").all():
+        button.click()
+    assert desktop.evaluate("window.copied") == [f"/tm:implement {task}", f"/tm:implement {task}", f"/tm:validate {task}"]
+    _no_revision_numbers(desktop)
+
+
+def test_failed_and_out_of_date_evidence_link_to_their_entry(chromium, rw, desktop, tmp_path):
+    agent = agent_store(tmp_path)
+    _, task = _feature_with_task(agent)
+    lifecycle.record(agent, task, "summary", "Codex", "Wrote the lines.")
+    lifecycle.record(agent, task, "verification", "Codex", "pytest: 2 failed.", "fail")
+    lifecycle.update_body(agent, task, "# Write the guidance lines\n\nThe changed outcome.\n")
+    lifecycle.record(agent, task, "verification", "Codex", "pytest: 3 failed.", "fail")
+    agent.close()
+
+    visit(desktop, rw, f"/?item={task}")
+    verification = _gate(desktop, "verification")
+    expect(verification.locator(".gate-text")).to_have_text("Verification: failed · Show the entry")
+    verification.get_by_role("link", name="Show the entry").click()
+    focused = desktop.locator(".timeline .entry:focus")
+    expect(focused).to_have_attribute("data-kind", "verification")
+    # A mouse click shows no :focus-visible ring; the linked entry has its own outline.
+    assert focused.evaluate("e => getComputedStyle(e).outlineStyle") == "solid"
+    assert focused.evaluate("e => getComputedStyle(e).outlineColor") == _color(desktop, "--accent")
+    expect(focused).to_contain_text("pytest: 3 failed.")
+
+    summary = _gate(desktop, "summary")
+    expect(summary.locator(".gate-text")).to_have_text(
+        "Completion summary: Out of date: the item changed after it was recorded (the description changed). Show the entry")
+    expect(summary.locator(".gate-how")).to_contain_text("/tm:implement")
+    desktop.locator(".tl-filters button").last.click()  # field changes only: a filter that hides the entry
+    summary.get_by_role("link", name="Show the entry").click()
+    focused = desktop.locator(".timeline .entry:focus")
+    expect(focused).to_have_attribute("data-kind", "summary")
+    assert focused.evaluate("e => getComputedStyle(e).outlineStyle") == "solid"
+    expect(focused).to_contain_text("Wrote the lines.")
+    expect(desktop.locator(f"{CLOSE_CARD} .verdict")).to_have_text("Not closable · 2 checks open")
+    _no_revision_numbers(desktop)
 
 
 def test_a_long_repository_address_stays_inside_the_card_on_a_phone(chromium, rw, mobile, tmp_path):

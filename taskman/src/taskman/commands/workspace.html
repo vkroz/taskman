@@ -1207,6 +1207,29 @@
         color: var(--pass);
         font-weight: 500;
       }
+      /* Summary and verification wait while an earlier close check fails: neutral, not red. */
+      .gate[data-pending="true"] > .icon {
+        color: var(--text-3);
+      }
+      .gate[data-pending="true"] .gate-status {
+        color: var(--text-2);
+      }
+      .gate-how {
+        display: block;
+        color: var(--text-2);
+      }
+      .gate-how .btn {
+        vertical-align: middle;
+        margin-left: 2px;
+      }
+      /* The entry that a "Show the entry" link of a readiness card moved to: marked also after a mouse click. */
+      .timeline .entry.linked:focus {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .timeline .entry.linked {
+        animation: flash 2s ease-out;
+      }
       .close-cmd {
         color: var(--text-2);
       }
@@ -2318,6 +2341,7 @@
         more: [3.5, 8, 12.5].map((x) => ["circle", { cx: x, cy: 8, r: 1.2, class: "fill" }]),
         lock: [["rect", { x: 3.5, y: 7, width: 9, height: 6.5, rx: 1.5 }], ["path", { d: "M5.5 7V5a2.5 2.5 0 0 1 5 0v2" }]],
         check: [["path", { d: "M3.5 8.5l3 3 6-7" }]],
+        copy: [["rect", { x: 5.5, y: 5.5, width: 8, height: 8, rx: 1.5 }], ["path", { d: "M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" }]],
         x: [["path", { d: "M4.5 4.5l7 7M11.5 4.5l-7 7" }]],
         bang: [["path", { d: "M8 3v6" }], ["circle", { cx: 8, cy: 12.2, r: 1, class: "fill" }]],
         stale: [C(5.5), ["path", { d: "M8 8V2.5A5.5 5.5 0 0 1 13.5 8z", class: "fill" }]],
@@ -4221,30 +4245,154 @@
         add("Repositories", repositories, repositoriesError);
         return grid;
       }
-      /** The checks of a gate, with pass or fail; failing refs link to their items. */
-      function gateList(gates, d) {
+      /** The words of the review, summary and verification checks. The page says no revision numbers. */
+      const EVIDENCE = {
+        review: { label: "Readiness review", missing: "not done yet", pass: "passed" },
+        summary: { label: "Completion summary", missing: "not written yet", present: "written" },
+        verification: { label: "Verification", missing: "not recorded yet", pass: "passed" },
+      };
+      const EVIDENCE_STATE = { fail: "failed", blocked: "blocked", stale: "out of date" };
+      /** What an activity row or a comment after an entry changed; each one raises the revision. */
+      const STALE_CAUSE = { title: "the title changed", description: "the description changed", type: "the type changed",
+        dependencies: "the dependencies changed", repositories: "the repositories changed" };
+      /** The latest journal entry of a kind: the entry that its check judges. */
+      function latestEntry(d, kind) {
+        const found = (d.frontmatter.journal || []).filter((e) => e.kind === kind);
+        return found.length ? found[found.length - 1] : null;
+      }
+      /** What changed after an out-of-date entry, as far as the activity and the comments tell. */
+      function staleCauses(d, entry) {
+        const causes = [];
+        for (const a of d.activity || []) if (a.at > entry.at && STALE_CAUSE[a.field]) causes.push(STALE_CAUSE[a.field]);
+        for (const e of d.frontmatter.journal || []) {
+          if (e.at <= entry.at) continue;
+          if (e.kind === "decision") causes.push("a decision was added");
+          if (e.kind === "progress") causes.push("a progress note was added");
+        }
+        // A sub-item change raises the revision of the item but writes no activity row on it.
+        if (!causes.length && d.children.length) causes.push("a sub-item changed");
+        return [...new Set(causes)];
+      }
+      /** A link to a journal entry in the timeline. When the filter hides the entry, the Evidence filter shows it. */
+      function EntryLink(entry) {
+        const find = () => document.querySelector(`.timeline .entry[data-at="${CSS.escape(entry.at)}"]`);
+        return h("a", { href: "#", class: "entry-link", onclick: (event) => {
+          event.preventDefault();
+          let target = find();
+          if (!target) {
+            const evidence = document.querySelector('.tl-filters [data-filter="evidence"]');
+            if (evidence) evidence.click();
+            target = find();
+          }
+          if (!target) return;
+          target.setAttribute("tabindex", "-1");
+          target.classList.add("linked");
+          target.addEventListener("blur", () => target.classList.remove("linked"), { once: true });
+          target.scrollIntoView({ block: "center" });
+          target.focus({ preventScroll: true });
+        } }, "Show the entry");
+      }
+      /** A command in a guidance line, with a button that copies it. */
+      function CopyCommand(command) {
+        return h("span", { class: "cmd" }, h("code", { text: command }),
+          Button("", { kind: "ghost", size: "sm", icon: "copy", title: `Copy ${command}`,
+            onclick: () => copyText(command, command), attrs: { "data-copy": command } }));
+      }
+      /** The check in plain words, for the Finalize cause line. */
+      function gatePlain(gate) {
+        const words = EVIDENCE[gate.check];
+        if (!words || !gate.status) return gate.detail;
+        return `${words.label}: ${words[gate.status] || EVIDENCE_STATE[gate.status] || gate.status}`;
+      }
+      /** The text of a check: evidence checks in plain words with a link to a failed or out-of-date entry. */
+      function gateText(gate, d) {
+        const text = h("span", { class: "gate-text" });
+        const words = EVIDENCE[gate.check];
+        if (words && gate.status) {
+          const entry = latestEntry(d, gate.check);
+          if (gate.status === "stale") {
+            const causes = entry ? staleCauses(d, entry) : [];
+            text.append(`${words.label}: `, h("span", { class: "gate-status", "data-status": "stale", text: "Out of date" }),
+              ": the item changed after it was recorded", causes.length ? ` (${causes.join(", ")})` : "", ". ");
+          } else {
+            text.append(`${words.label}: `, h("span", { class: "gate-status", "data-status": gate.status,
+              text: words[gate.status] || EVIDENCE_STATE[gate.status] || gate.status }));
+            if (entry && (gate.status === "fail" || gate.status === "blocked")) text.append(" · ");
+            else return text;
+          }
+          if (entry) text.append(EntryLink(entry));
+          return text;
+        }
+        const refs = (gate.refs || []).filter((ref) => ref !== d.frontmatter.id);
+        const base = refs.length ? gate.detail.replace(/:?\s*[A-Z][A-Z0-9]*-\d+(,\s*[A-Z][A-Z0-9]*-\d+)*$/, "") : gate.detail;
+        text.append(base);
+        if (refs.length) {
+          text.append(base === gate.detail ? " · open: " : " ");
+          refs.slice(0, 6).forEach((ref, index) => {
+            if (index) text.append(", ");
+            text.append(RefLink(ref));
+          });
+          if (refs.length > 6) text.append(` +${refs.length - 6}`);
+        }
+        return text;
+      }
+      /** Who acts on a failed check and how: one line each, with copy buttons for commands. */
+      function gateGuidance(gate, d) {
+        const key = d.frontmatter.id;
+        const refs = gate.refs || [];
+        const line = (...parts) => h("span", { class: "gate-how" }, ...parts);
+        const links = (ids) => ids.map((id, index) => [index ? ", " : null, RefLink(id)]);
+        switch (gate.check) {
+          case "title":
+            return [line("Fill in the title above.")];
+          case "description":
+            return [line("Fill in the description below.")];
+          case "repositories":
+            return [line("Add one in Repositories, or run ", h("code", { text: `taskman repo ${key} ADDRESS` }), ".")];
+          case "review":
+            return [line("An agent checks the draft against the definition of ready. Run ",
+              CopyCommand(`/tm:review ${key}`), " in Claude Code or Codex.")];
+          case "finalized": {
+            const ancestors = refs.filter((ref) => ref !== key);
+            return [refs.includes(key) ? line("A person finalizes the draft when it is ready.") : null,
+              ancestors.length ? line("Finalize ", links(ancestors), " first.") : null];
+          }
+          case "dependencies": {
+            // A ref that is an ancestor is a closed ancestor; the others are unfinished dependencies.
+            const chain = new Set((d.ancestors || []).map((a) => a.id));
+            const closed = refs.filter((ref) => chain.has(ref));
+            const waiting = refs.filter((ref) => !chain.has(ref));
+            return [waiting.length ? line("Close ", links(waiting), " first.") : null,
+              closed.length ? line(links(closed), closed.length > 1 ? " are closed. Their sub-items cannot close."
+                : " is closed. Its sub-items cannot close.") : null];
+          }
+          case "children":
+            return [line("Close the open sub-items first.")];
+          case "summary":
+            return [line("The agent that finishes the work writes it. Run ", CopyCommand(`/tm:implement ${key}`), ".")];
+          case "verification":
+            return [line("The agent that finishes the work records it. Run ", CopyCommand(`/tm:implement ${key}`),
+              " or ", CopyCommand(`/tm:validate ${key}`), ".")];
+          default:
+            return [];
+        }
+      }
+      /**
+       * The checks of a gate, with pass or fail, and under each failed check who acts and how.
+       * ``pending`` checks wait for earlier checks: neutral, without guidance, and still open.
+       */
+      function gateList(gates, d, pending = new Set()) {
         const list = h("ul", { class: "gates" });
         for (const gate of gates) {
-          const item = h("li", { class: "gate", "data-ok": String(gate.ok), "data-check": gate.check }, icon(gate.ok ? "check" : "x"));
-          const text = h("span", {});
-          if (gate.status) {
-            const colon = gate.detail.indexOf(": ");
-            text.append(gate.detail.slice(0, colon + 2),
-              h("span", { class: "gate-status", "data-status": gate.status, text: cap(gate.detail.slice(colon + 2)) }));
-          } else {
-            const refs = (gate.refs || []).filter((ref) => ref !== d.frontmatter.id);
-            const base = refs.length ? gate.detail.replace(/:?\s*[A-Z][A-Z0-9]*-\d+(,\s*[A-Z][A-Z0-9]*-\d+)*$/, "") : gate.detail;
-            text.append(base);
-            if (refs.length) {
-              text.append(base === gate.detail ? " · open: " : " ");
-              refs.slice(0, 6).forEach((ref, index) => {
-                if (index) text.append(", ");
-                text.append(RefLink(ref));
-              });
-              if (refs.length > 6) text.append(` +${refs.length - 6}`);
-            }
-          }
-          item.append(text);
+          const waiting = !gate.ok && pending.has(gate.check);
+          const item = h("li", { class: "gate", "data-ok": String(gate.ok), "data-check": gate.check,
+            "data-pending": waiting ? "true" : null,
+            title: EVIDENCE[gate.check] && gate.revision != null ? `Current revision: ${gate.revision}` : null },
+            icon(gate.ok ? "check" : waiting ? "st-backlog" : "x"));
+          const body = h("span", { class: "gate-body" }, gateText(gate, d));
+          if (waiting) body.append(h("span", { class: "gate-how", text: "Pending: the checks above come first." }));
+          else if (!gate.ok) body.append(...gateGuidance(gate, d).filter(Boolean));
+          item.append(body);
           list.append(item);
         }
         return list;
@@ -4278,21 +4426,20 @@
             leaveField();
           } });
         const cause = ready ? null : h("p", { class: "hint", id: "finalize-cause",
-          text: `Finalize needs every check: ${failed.map((g) => g.detail).join("; ")}.` });
-        const review = gates.find((g) => g.check === "review");
-        const how = review && !review.ok ? h("p", { class: "hint", text: "Review the draft against the checklist of taskman help, "
-          + "then add a comment of kind Review with the result." }) : null;
+          text: `Finalize needs every check: ${failed.map(gatePlain).join("; ")}.` });
         return h("section", { class: "card readiness", "data-card": "ready", "aria-label": "Definition of ready" },
           h("div", { class: "section-title" }, "Definition of ready",
             h("span", { class: "right verdict", "data-closable": String(ready), text: verdict })),
-          gateList(gates, d), cause, how, h("div", { class: "actions" }, finalize));
+          gateList(gates, d), cause, h("div", { class: "actions" }, finalize));
       }
       function readinessCard(d) {
         const gates = d.close_gates;
         const failing = gates.filter((g) => !g.ok).length;
         const closable = failing === 0;
         const verdict = closable ? "Ready to close" : `Not closable · ${plural(failing, "check")} open`;
-        const list = gateList(gates, d);
+        // Summary and verification count only once the work may close: before that they are pending.
+        const earlier = gates.some((g) => !g.ok && ["finalized", "dependencies", "children"].includes(g.check));
+        const list = gateList(gates, d, new Set(earlier ? ["summary", "verification"] : []));
         return h("section", { class: "card readiness", "aria-label": "Close readiness" },
           h("div", { class: "section-title" }, "Close readiness",
             h("span", { class: "right verdict", "data-closable": String(closable), text: verdict })),
@@ -4502,7 +4649,7 @@
           h("span", { class: "rev-tag", title: `Revision ${e.revision}`, text: `rev ${e.revision}` }));
         if (e.revision < current) head.append(h("span", { title: "Recorded for an earlier revision", text: "· Earlier rev" }));
         head.append("·", timeEl(e.at));
-        return h("article", { class: "entry", "data-kind": e.kind, "data-result": e.result || null },
+        return h("article", { class: "entry", "data-kind": e.kind, "data-result": e.result || null, "data-at": e.at },
           head, h("div", { class: "entry-text", text: e.text }));
       }
 
