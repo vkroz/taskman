@@ -127,20 +127,20 @@ def test_an_earlier_login_file_becomes_one_current_context_and_the_server_mirror
     assert load_credentials() == {"tokens": {server.url: server.token}}
 
 
-def test_an_earlier_login_to_a_remote_server_gets_the_host_name(sqlite_env):
+def test_an_earlier_login_to_a_remote_server_gets_the_host_name(sqlite_db):
     write_old_login(HOME, "tmn_home")
     assert run("config", "current-context") == "home.example.com-8443\n"
     assert load_config().contexts["home.example.com-8443"].server == HOME
 
 
-def test_a_login_file_without_a_server_creates_no_configuration(sqlite_env):
+def test_a_login_file_without_a_server_creates_no_configuration(sqlite_db):
     credentials_path().parent.mkdir(parents=True)
     credentials_path().write_text(json.dumps({"tokens": {WORK: "tmn_work"}}))
     run("list")
     assert not config_path().exists()
 
 
-def test_a_damaged_configuration_file_is_reported_in_one_line(sqlite_env):
+def test_a_damaged_configuration_file_is_reported_in_one_line(sqlite_db):
     path = config_path()
     path.parent.mkdir(parents=True)
     path.write_text("current-context = \n")

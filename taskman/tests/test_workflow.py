@@ -102,7 +102,7 @@ def test_ui_create_to_nested_plan_execution_and_fresh_agent_context(sqlite_env):
         assert shown["status"] == "done"
         assert shown["draft"] is False
         assert shown["depends_on"] == [first]
-        assert shown["journal"][-1]["actor"] == "Claude Code"
+        assert shown["journal"][-1]["actor"] == "Claude Code for Vlad"
 
 
 def test_close_requires_current_success_and_summary_and_cannot_be_bypassed(sqlite_env):

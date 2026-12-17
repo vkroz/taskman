@@ -168,12 +168,12 @@ def test_a_token_is_created_only_with_a_valid_token(server):
 
 
 @pytest.fixture
-def admin_server(sqlite_env, monkeypatch):
+def admin_server(sqlite_db, monkeypatch):
     """A server whose administrators are Vlad and ops, written with other case and spaces. Ada is no administrator."""
     from tests.conftest import RunningServer
 
     monkeypatch.setenv("TASKMAN_ADMINS", "  VLAD , Ops@Example.com,")
-    running = RunningServer(sqlite_env)
+    running = RunningServer(sqlite_db)
     running.ada_id, running.ada = create_token(running.store, "Ada", "build-vm", days=90)
     yield running
     running.stop()
@@ -282,12 +282,12 @@ def test_an_administrator_function_without_a_valid_token_gets_401(admin_server, 
 
 
 @pytest.mark.parametrize("value", [None, "", " , "])
-def test_without_administrators_each_administrator_function_gets_403(sqlite_env, monkeypatch, value):
+def test_without_administrators_each_administrator_function_gets_403(sqlite_db, monkeypatch, value):
     from tests.conftest import RunningServer
 
     if value is not None:
         monkeypatch.setenv("TASKMAN_ADMINS", value)
-    running = RunningServer(sqlite_env)
+    running = RunningServer(sqlite_db)
     try:
         running.caller = running.token
         other_id, _ = create_token(running.store, "Ada", days=90)

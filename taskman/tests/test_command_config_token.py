@@ -27,9 +27,9 @@ def invoke(*args, code: int = 0):
 
 
 @pytest.fixture
-def two_persons(sqlite_env):
+def two_persons(sqlite_db):
     """A server with Vlad, who is logged in through the current context, and Ada."""
-    running = RunningServer(sqlite_env)
+    running = RunningServer(sqlite_db)
     other_id, other = create_token(running.store, "Ada", "build-vm", days=90)
     invoke("config", "set-context", "work", "--server", running.url)
     result = runner.invoke(app, ["auth", "login", "--with-token"], input=running.token + "\n")
@@ -142,10 +142,10 @@ def test_a_refused_token_names_the_tokens_page(two_persons, monkeypatch):
 
 
 @pytest.fixture
-def admin_cli(sqlite_env, monkeypatch):
+def admin_cli(sqlite_db, monkeypatch):
     """A server whose administrator is Vlad, who is logged in through the current context, and Ada, who is not."""
     monkeypatch.setenv("TASKMAN_ADMINS", "vlad")
-    running = RunningServer(sqlite_env)
+    running = RunningServer(sqlite_db)
     other_id, other = create_token(running.store, "Ada", "build-vm", days=90)
     invoke("config", "set-context", "work", "--server", running.url)
     result = runner.invoke(app, ["auth", "login", "--with-token"], input=running.token + "\n")

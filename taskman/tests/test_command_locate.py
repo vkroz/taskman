@@ -73,7 +73,7 @@ def test_a_link_of_another_server_is_refused(remote_env, checkout):
     assert "the link names the server https://taskman.example.com, but this CLI works with" in output
 
 
-def test_a_link_without_a_server_set_is_refused(sqlite_env, checkout):
+def test_a_link_without_a_server_set_is_refused(sqlite_db, checkout):
     key = new("Task")
     output = run("locate", f"https://taskman.example.com/items/{key}", code=1)
     assert "this CLI uses a local database" in output

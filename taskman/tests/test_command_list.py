@@ -77,7 +77,7 @@ def test_list_json_output(sqlite_env) -> None:
     assert len(data) == 1
     row = data[0]
     assert row["id"] == key
-    assert row["path"] == f"sqlite:{key}"
+    assert row["path"] == f"server:{key}"
     assert row["type"] == "task"
     assert row["status"] == "backlog"
     assert row["slug"] == "foo"

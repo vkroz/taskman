@@ -176,9 +176,9 @@ def test_the_page_creates_and_shows_work_as_the_signed_in_person(server, signed_
     assert server.store.get(key).metadata["journal"][-1]["actor"] == "Vlad"
 
 
-def test_copy_link_uses_the_public_address_when_it_is_set(sqlite_env, monkeypatch):
+def test_copy_link_uses_the_public_address_when_it_is_set(sqlite_db, monkeypatch):
     monkeypatch.setenv("TASKMAN_PUBLIC_URL", "https://taskman.example.com/")
-    running = RunningServer(sqlite_env)
+    running = RunningServer(sqlite_db)
     try:
         browser = Browser(running, "https")
         browser.sign_in(running.token)
@@ -341,12 +341,12 @@ def test_the_api_for_the_cli_is_unchanged(server, browser):
 
 
 @pytest.fixture
-def admin(sqlite_env, monkeypatch):
+def admin(sqlite_db, monkeypatch):
     """A server whose administrator is Vlad, with Vlad signed in, and a token of Ada, who is no administrator."""
     from taskman.storage.accounts import create_token
 
     monkeypatch.setenv("TASKMAN_ADMINS", "vlad")
-    server = RunningServer(sqlite_env)
+    server = RunningServer(sqlite_db)
     server.ada_id, server.ada = create_token(server.store, "Ada", "build-vm", days=90)
     browser = Browser(server)
     assert browser.sign_in(server.token)[0] == 302
@@ -428,8 +428,8 @@ def google():
 
 
 @pytest.fixture
-def login_server(sqlite_env, google):
-    running = RunningServer(sqlite_env, login=settings("https://taskman.example.com"), post_form=google.post_form)
+def login_server(sqlite_db, google):
+    running = RunningServer(sqlite_db, login=settings("https://taskman.example.com"), post_form=google.post_form)
     yield running
     running.stop()
 
@@ -475,8 +475,8 @@ def test_a_malformed_return_path_goes_to_the_start_page(browser):
 
 
 @pytest.mark.parametrize("public_url", ["https://Taskman.Example.com", "https://taskman.example.com:443/"])
-def test_a_public_address_with_capitals_or_the_default_port_starts_google_at_once(sqlite_env, google, public_url):
-    running = RunningServer(sqlite_env, login=settings(public_url), post_form=google.post_form)
+def test_a_public_address_with_capitals_or_the_default_port_starts_google_at_once(sqlite_db, google, public_url):
+    running = RunningServer(sqlite_db, login=settings(public_url), post_form=google.post_form)
     try:
         _, headers, _ = Browser(running, "https", "taskman.example.com").get("/auth/web")
         assert headers["Location"].startswith("https://accounts.example/auth?")

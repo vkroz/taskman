@@ -287,7 +287,7 @@ def test_a_remote_store_offers_no_direct_writes(remote_env):
 # ---- server-side commands -------------------------------------------------
 
 
-def test_token_create_makes_a_personal_access_token_in_the_database(sqlite_env, monkeypatch):
+def test_token_create_makes_a_personal_access_token_in_the_database(sqlite_db, monkeypatch):
     from taskman.storage.accounts import list_tokens
     from taskman.storage.settings import storage_settings
     from taskman.storage.sql_store import open_sql_store
@@ -305,7 +305,7 @@ def test_token_create_makes_a_personal_access_token_in_the_database(sqlite_env, 
 
     from tests.conftest import RunningServer
 
-    running = RunningServer(sqlite_env, person="Other")
+    running = RunningServer(sqlite_db, person="Other")
     try:
         monkeypatch.setenv("TASKMAN_SERVER_URL", running.url)
         monkeypatch.setenv("TASKMAN_TOKEN", token)
@@ -317,7 +317,7 @@ def test_token_create_makes_a_personal_access_token_in_the_database(sqlite_env, 
 
 @pytest.mark.parametrize("args", [["token", "list"], ["token", "list", "--database"], ["token", "revoke", "1"],
                                   ["token", "revoke", "1", "--database"]])
-def test_token_list_and_revoke_are_unknown_commands(sqlite_env, args):
+def test_token_list_and_revoke_are_unknown_commands(sqlite_db, args):
     assert "No such command" in run(*args, code=2)
 
 
@@ -336,7 +336,7 @@ def test_token_create_with_a_server_set_refuses_and_names_the_token_page(remote_
     assert [row["person"] for row in list_tokens(remote_env.store)] == [row["person"] for row in before] + ["Ada"]
 
 
-def test_token_create_reports_wrong_input(sqlite_env):
+def test_token_create_reports_wrong_input(sqlite_db):
     assert "1 to 60 characters" in run("token", "create", "--person", " ", code=1)
     assert "1 day or more" in run("token", "create", "--person", "Ada", "--days", "0", code=1)
 
@@ -352,17 +352,17 @@ def test_server_commands_need_a_database(tmp_path, monkeypatch):
 _DATABASE_COMMANDS = (["list"], ["db", "upgrade"], ["serve"], ["token", "create", "--person", "Ada"])
 
 
-def test_a_file_that_is_not_a_database_is_reported_in_one_line(sqlite_env, tmp_path, monkeypatch):
+def test_a_file_that_is_not_a_database_is_reported_in_one_line(sqlite_db, tmp_path, monkeypatch):
     path = tmp_path / "garbage.db"
     path.write_text("{bad")
     monkeypatch.setenv("TASKMAN_DATABASE_URL", f"sqlite://{path}")
     for command in _DATABASE_COMMANDS:
         assert run(*command, code=2) == "Error: Cannot open the Taskman database: file is not a database\n"
-    monkeypatch.setenv("TASKMAN_DATABASE_URL", f"sqlite://{sqlite_env.sqlite_path}")
+    monkeypatch.setenv("TASKMAN_DATABASE_URL", f"sqlite://{sqlite_db.sqlite_path}")
     assert run("list").strip() == "(no items)"
 
 
-def test_db_upgrade_reports_a_folder_it_cannot_make_in_one_line(sqlite_env, tmp_path, monkeypatch):
+def test_db_upgrade_reports_a_folder_it_cannot_make_in_one_line(sqlite_db, tmp_path, monkeypatch):
     blocker = tmp_path / "plainfile"
     blocker.write_text("x")
     monkeypatch.setenv("TASKMAN_DATABASE_URL", f"sqlite://{blocker}/taskman.db")
@@ -382,7 +382,7 @@ def test_db_upgrade_reports_a_folder_it_cannot_make_in_one_line(sqlite_env, tmp_
     ("postgresql://taskman@127.0.0.1:1/unreachable_test?password=secret pw", ["secret pw"]),
     ("postgresql://taskman@127.0.0.1:1/unreachable_test?sslmode=disable&password=secret%zzpw", ["secret"]),
 ])
-def test_a_postgres_database_that_cannot_be_opened_is_reported_without_the_url(sqlite_env, monkeypatch, url, secrets):
+def test_a_postgres_database_that_cannot_be_opened_is_reported_without_the_url(sqlite_db, monkeypatch, url, secrets):
     pytest.importorskip("psycopg")
     monkeypatch.setenv("TASKMAN_BACKEND", "postgres")
     monkeypatch.setenv("TASKMAN_DATABASE_URL", url)
@@ -393,7 +393,7 @@ def test_a_postgres_database_that_cannot_be_opened_is_reported_without_the_url(s
         assert [secret for secret in secrets if secret in output] == [], output
 
 
-def test_the_user_name_and_a_query_with_an_at_sign_do_not_hide_the_driver_reason(sqlite_env, monkeypatch):
+def test_the_user_name_and_a_query_with_an_at_sign_do_not_hide_the_driver_reason(sqlite_db, monkeypatch):
     pytest.importorskip("psycopg")
     monkeypatch.setenv("TASKMAN_BACKEND", "postgres")
     monkeypatch.setenv("TASKMAN_DATABASE_URL", "postgresql://u@127.0.0.1:1/unreachable_test?password=secret@pw")
@@ -402,7 +402,7 @@ def test_the_user_name_and_a_query_with_an_at_sign_do_not_hide_the_driver_reason
     assert "secret" not in output
 
 
-def test_serve_reports_an_address_it_cannot_use(sqlite_env, monkeypatch):
+def test_serve_reports_an_address_it_cannot_use(sqlite_db, monkeypatch):
     busy = socket.socket()
     busy.bind(("127.0.0.1", 0))
     busy.listen()
@@ -421,7 +421,7 @@ def test_serve_reports_an_address_it_cannot_use(sqlite_env, monkeypatch):
     assert run("serve", code=2) == "Error: Taskman cannot listen on 127.0.0.1:70000: bind(): port must be 0-65535.\n"
 
 
-def test_serve_listens_on_the_port_variable_and_stops_on_sigterm(sqlite_env):
+def test_serve_listens_on_the_port_variable_and_stops_on_sigterm(sqlite_db):
     environment = {**os.environ, "PYTHONPATH": SRC, "PORT": "0"}
     process = subprocess.Popen([sys.executable, "-m", "taskman.ctl", "serve"], env=environment,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -440,7 +440,7 @@ def test_serve_listens_on_the_port_variable_and_stops_on_sigterm(sqlite_env):
             process.kill()
 
 
-def test_a_read_command_goes_to_the_server_of_the_current_context_with_its_token(sqlite_env, tmp_path):
+def test_a_read_command_goes_to_the_server_of_the_current_context_with_its_token(sqlite_db, tmp_path):
     from taskman.storage.credentials import save_token
     from taskman.storage.schema import upgrade
     from taskman.storage.settings import StorageSettings
@@ -451,7 +451,7 @@ def test_a_read_command_goes_to_the_server_of_the_current_context_with_its_token
     conn, dialect = connect(other)
     upgrade(conn, dialect)
     conn.close()
-    first, second = RunningServer(sqlite_env, person="Vlad"), RunningServer(other, person="Ada")
+    first, second = RunningServer(sqlite_db, person="Vlad"), RunningServer(other, person="Ada")
     try:
         run("config", "set-context", "first", "--server", first.url)
         run("config", "set-context", "second", "--server", second.url)
@@ -472,12 +472,12 @@ def test_a_read_command_goes_to_the_server_of_the_current_context_with_its_token
         first.stop()
 
 
-def test_the_identity_answer_tells_whether_the_person_is_an_administrator(sqlite_env, monkeypatch):
+def test_the_identity_answer_tells_whether_the_person_is_an_administrator(sqlite_db, monkeypatch):
     from taskman.storage.accounts import create_token
     from tests.conftest import RunningServer
 
     monkeypatch.setenv("TASKMAN_ADMINS", "Vlad")
-    server = RunningServer(sqlite_env)
+    server = RunningServer(sqlite_db)
     try:
         _, other = create_token(server.store, "Ada", days=90)
         assert RemoteStore(server.url, server.token).is_admin() is True

@@ -2718,10 +2718,10 @@ def _status(server, token: str) -> int:
 
 
 @pytest.fixture
-def token_server(sqlite_env):
+def token_server(sqlite_db):
     from tests.conftest import RunningServer
 
-    server = RunningServer(sqlite_env)
+    server = RunningServer(sqlite_db)
     yield server
     server.stop()
 
@@ -2877,7 +2877,7 @@ def test_revoke_works_more_than_ten_minutes_after_the_sign_in(chromium, token_se
         context.close()
 
 
-def test_the_tokens_page_signs_in_with_google_and_returns(chromium, sqlite_env):
+def test_the_tokens_page_signs_in_with_google_and_returns(chromium, sqlite_db):
     """On a server with Google sign-in, /auth/token and /tokens go through Google and back to the Tokens page."""
     import threading
     from dataclasses import replace
@@ -2907,7 +2907,7 @@ def test_the_tokens_page_signs_in_with_google_and_returns(chromium, sqlite_env):
     fake = ThreadingHTTPServer(("127.0.0.1", 0), SignIn)
     base_google = f"http://127.0.0.1:{fake.server_port}"
     threading.Thread(target=fake.serve_forever, daemon=True).start()
-    store = open_sql_store(sqlite_env, actor="server")
+    store = open_sql_store(sqlite_db, actor="server")
     login = settings(base, provider=replace(PROVIDER, authorize_url=f"{base_google}/auth"))
     http = make_server("127.0.0.1", int(base.rsplit(":", 1)[1]), store, log=False,
                        logins=Logins(store, login, google.post_form))
@@ -2928,12 +2928,12 @@ def test_the_tokens_page_signs_in_with_google_and_returns(chromium, sqlite_env):
         store.close()
 
 
-def test_the_server_hosts_the_page_behind_a_token_sign_in(chromium, sqlite_env):
+def test_the_server_hosts_the_page_behind_a_token_sign_in(chromium, sqlite_db):
     """Copy link opens the item on the server; the browser signs in with a token, works and signs out."""
     from taskman.storage.accounts import list_tokens, revoke_token
     from tests.conftest import RunningServer
 
-    server = RunningServer(sqlite_env)
+    server = RunningServer(sqlite_db)
     context, page = _page(chromium, DESKTOP)
     try:
         messages: list[str] = []
@@ -2982,13 +2982,13 @@ def test_the_server_hosts_the_page_behind_a_token_sign_in(chromium, sqlite_env):
 
 
 @pytest.fixture
-def admin_server(sqlite_env, monkeypatch):
+def admin_server(sqlite_db, monkeypatch):
     """A server whose administrator is Vlad. Ada, who is no administrator, has a token."""
     from taskman.storage.accounts import create_token
     from tests.conftest import RunningServer
 
     monkeypatch.setenv("TASKMAN_ADMINS", "vlad")
-    server = RunningServer(sqlite_env)
+    server = RunningServer(sqlite_db)
     server.ada_id, server.ada = create_token(server.store, "Ada", "build-vm", days=90)
     yield server
     server.stop()

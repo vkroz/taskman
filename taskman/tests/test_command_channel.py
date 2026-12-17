@@ -148,7 +148,7 @@ def test_bad_input_gets_an_error_and_the_channel_stays_up(client):
     assert client.request("ping")["result"] == {}
 
 
-def test_a_store_error_during_watch_is_a_tool_error(sqlite_env, monkeypatch, tmp_path):
+def test_a_store_error_during_watch_is_a_tool_error(sqlite_db, monkeypatch, tmp_path):
     monkeypatch.setenv("TASKMAN_DATABASE_URL", f"sqlite://{tmp_path / 'missing.db'}")
     client = Client()
     try:

@@ -75,8 +75,8 @@ def google():
 
 
 @pytest.fixture
-def login_server(sqlite_env, google):
-    running = RunningServer(sqlite_env, login=settings(), post_form=google.post_form)
+def login_server(sqlite_db, google):
+    running = RunningServer(sqlite_db, login=settings(), post_form=google.post_form)
     yield running
     running.stop()
 
@@ -392,12 +392,12 @@ class RefusingTokenEndpoint:
         (401, None, "Google refused the sign-in (HTTP status 401)."),
     ],
 )
-def test_a_refused_code_exchange_shows_only_the_status_and_a_safe_error_code(sqlite_env, google, status, body, shown):
+def test_a_refused_code_exchange_shows_only_the_status_and_a_safe_error_code(sqlite_db, google, status, body, shown):
     secret = "GOCSPX-test-client-secret"
     endpoint = RefusingTokenEndpoint(status, body)
     provider = Provider(authorize_url=PROVIDER.authorize_url, token_url=endpoint.url, issuers=PROVIDER.issuers)
     # No post_form: the server sends the exchange to the endpoint with its own HTTP client.
-    running = RunningServer(sqlite_env, login=settings(client_secret=secret, provider=provider))
+    running = RunningServer(sqlite_db, login=settings(client_secret=secret, provider=provider))
     try:
         query = google.sign_in(start_cli_login(running))
         got, headers, page = callback(running, query)
@@ -411,8 +411,8 @@ def test_a_refused_code_exchange_shows_only_the_status_and_a_safe_error_code(sql
         assert hidden not in page
 
 
-def test_the_request_log_leaves_out_the_query_of_login_paths(sqlite_env, google, capsys):
-    running = RunningServer(sqlite_env, login=settings(), post_form=google.post_form, log=True)
+def test_the_request_log_leaves_out_the_query_of_login_paths(sqlite_db, google, capsys):
+    running = RunningServer(sqlite_db, login=settings(), post_form=google.post_form, log=True)
     try:
         query = google.sign_in(start_cli_login(running))
         assert callback(running, query)[0] == 302
@@ -461,8 +461,8 @@ def whoami(server, token: str) -> int:
 
 
 @pytest.mark.parametrize("with_login", [True, False])
-def test_the_old_token_page_sends_the_browser_to_the_tokens_page(sqlite_env, google, with_login):
-    running = RunningServer(sqlite_env, login=settings() if with_login else None, post_form=google.post_form)
+def test_the_old_token_page_sends_the_browser_to_the_tokens_page(sqlite_db, google, with_login):
+    running = RunningServer(sqlite_db, login=settings() if with_login else None, post_form=google.post_form)
     try:
         status, headers, _ = get(f"{running.url}/auth/token?label=build-vm")
         assert (status, headers["Location"]) == (302, "/tokens")
@@ -476,10 +476,10 @@ def test_the_old_token_page_sends_the_browser_to_the_tokens_page(sqlite_env, goo
 
 
 @pytest.mark.parametrize("with_login", [True, False])
-def test_the_revoke_form_of_the_old_token_page_is_gone(sqlite_env, google, with_login):
+def test_the_revoke_form_of_the_old_token_page_is_gone(sqlite_db, google, with_login):
     from taskman.storage.accounts import create_token
 
-    running = RunningServer(sqlite_env, login=settings() if with_login else None, post_form=google.post_form)
+    running = RunningServer(sqlite_db, login=settings() if with_login else None, post_form=google.post_form)
     try:
         token_id, token = create_token(running.store, "ada@example.com", "laptop", days=90)
         status, _, _ = post_form(f"{running.url}/auth/token/revoke", {"page": "x", "token": str(token_id)})
@@ -541,7 +541,7 @@ def test_partial_login_settings_are_refused(missing, message):
         login_settings(environ)
 
 
-def test_serve_refuses_partial_login_settings(sqlite_env, monkeypatch):
+def test_serve_refuses_partial_login_settings(sqlite_db, monkeypatch):
     monkeypatch.setenv("TASKMAN_GOOGLE_CLIENT_ID", "id")
     assert "TASKMAN_GOOGLE_CLIENT_SECRET" in run("serve", code=2)
 
@@ -680,8 +680,8 @@ def test_auth_logout_revokes_the_token_on_the_server(server):
     assert f"Logged in to {server.url} as Vlad." in run("auth", "login", "--with-token", input=again + "\n")
 
 
-def test_auth_status_without_a_server_names_the_local_database(sqlite_env, tmp_path, monkeypatch):
-    path = sqlite_env.sqlite_path
+def test_auth_status_without_a_server_names_the_local_database(sqlite_db, tmp_path, monkeypatch):
+    path = sqlite_db.sqlite_path
     assert run("auth", "status", code=1) == f"No Taskman server is set. Taskman uses the SQLite database at {path}.\n"
     missing = tmp_path / "none.db"
     monkeypatch.setenv("TASKMAN_DATABASE_URL", f"sqlite://{missing}")
@@ -749,13 +749,13 @@ def test_auth_login_with_a_server_creates_the_context_of_the_address_and_makes_i
     assert load_credentials()["server"] == server.url
 
 
-def test_auth_login_uses_the_context_that_names_the_server(sqlite_env, tmp_path):
+def test_auth_login_uses_the_context_that_names_the_server(sqlite_db, tmp_path):
     from taskman.storage.config import load_config
     from taskman.storage.settings import StorageSettings
     from taskman.storage.schema import upgrade
     from taskman.storage.sql import connect
 
-    first = RunningServer(sqlite_env)
+    first = RunningServer(sqlite_db)
     other_settings = StorageSettings("sqlite", sqlite_path=tmp_path / "other.db")
     conn, dialect = connect(other_settings)
     upgrade(conn, dialect)

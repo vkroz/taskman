@@ -44,8 +44,8 @@ def test_validate_simple_cycle_errors(sqlite_env) -> None:
     sql.run("depend", a, "--on", b)
     _add_dependency(sqlite_env, b, a)
     output = sql.run("validate", code=1)
-    assert f"[ERROR] dependency_cycle: {a}\n" in output and "sqlite:" not in output
-    assert json.loads(sql.run("validate", "--json", code=1))["findings"][0]["path"] == f"sqlite:{a}"
+    assert f"[ERROR] dependency_cycle: {a}\n" in output and "server:" not in output
+    assert json.loads(sql.run("validate", "--json", code=1))["findings"][0]["path"] == f"server:{a}"
 
 
 def test_validate_transitive_cycle_errors(sqlite_env) -> None:
