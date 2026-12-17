@@ -8,6 +8,7 @@ import base64
 import json
 import os
 import re
+import socket
 import stat
 import threading
 import urllib.error
@@ -587,6 +588,8 @@ def test_a_new_login_revokes_the_machine_login_that_it_replaces(login_server, go
     assert whoami(login_server, first) == 401 and whoami(login_server, second) == 200
     machine = [row for row in list_tokens(login_server.store, "ada@example.com") if row["kind"] == "machine_login"]
     assert [bool(row["revoked_at"]) for row in machine] == [True, False]
+    # Without --label, a machine login has the host name as its name, and no expiry.
+    assert {(row["label"], row["expires_at"]) for row in machine} == {(socket.gethostname()[:60], None)}
 
 
 def test_a_new_login_keeps_a_replaced_personal_access_token(login_server, google, monkeypatch):

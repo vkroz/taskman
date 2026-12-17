@@ -62,6 +62,16 @@ def test_create_prints_one_token_and_list_shows_it_as_a_personal_access_token(tw
     assert "Ada" not in listing and "build-vm" not in listing
 
 
+def test_a_created_token_logs_in_another_computer_with_auth_login_with_token(two_persons, tmp_path, monkeypatch):
+    server, _, _ = two_persons
+    token = invoke("config", "token", "create", "build-vm").stdout.strip()
+    # Another computer: a home folder without contexts or logins.
+    monkeypatch.setenv("HOME", str(tmp_path / "other-computer"))
+    result = runner.invoke(app, ["auth", "login", "--server", server.url, "--with-token"], input=token + "\n")
+    assert result.exit_code == 0, result.stderr
+    assert f"Logged in to {server.url} as Vlad." in result.stdout
+
+
 def test_revoke_stops_a_token_and_the_list_shows_when(two_persons):
     server, _, _ = two_persons
     token = invoke("config", "token", "create", "short-lived").stdout.strip()
