@@ -1490,8 +1490,19 @@
       .entry-text {
         font-size: 14px;
         line-height: 22px;
-        white-space: pre-wrap;
+        overflow: hidden;
         overflow-wrap: anywhere;
+      }
+      /* A collapsed comment starts at its first line, so the first block keeps no top margin. */
+      .entry-text .desc > :first-child {
+        margin-top: 0;
+      }
+      .entry .more {
+        justify-self: start;
+      }
+      .entry-head .stale {
+        color: var(--text);
+        font-weight: 500;
       }
       .entry.change {
         border-left-color: transparent;
@@ -1521,9 +1532,6 @@
       }
       .result[data-result="blocked"] {
         color: var(--text);
-      }
-      .rev-tag {
-        font-family: var(--mono);
       }
       .divider {
         display: flex;
@@ -2431,8 +2439,10 @@
       };
       // The results that each kind with a result accepts.
       const KIND_RESULTS = { verification: ["pass", "fail", "blocked"], review: ["pass", "fail"] };
-      const TIMELINE_FILTERS = [["all", "All"], ["evidence", "Evidence"], ["decisions", "Decisions"],
-        ["handoffs", "Handoffs"], ["changes", "Changes"]];
+      const TIMELINE_FILTERS = [["comments", "Comments"], ["evidence", "Evidence"], ["decisions", "Decisions"],
+        ["handoffs", "Handoffs"], ["history", "History"]];
+      // The kinds of comment that count as evidence for the current revision only.
+      const REVISION_KINDS = ["review", "summary", "verification"];
 
       const S = {
         view: DEFAULT_VIEW, project: "", q: "", sort: "manual", desc: false, epic: "",
@@ -2445,7 +2455,7 @@
         collapsed: new Set(), focusId: null,
         failures: 0, offlineSince: null, nextPoll: 0, error: null,
         agents: new Set(["Claude Code", "Codex"]),
-        timeline: "all", listScroll: 0,
+        timeline: "comments", expanded: new Set(), listScroll: 0,
       };
       const isFlat = () => FLAT_VIEWS.has(S.view);
       const viewName = () => (VIEWS.find((v) => v.key === S.view) || VIEWS[0]).name;
@@ -3647,7 +3657,8 @@
           S.detail = null;
           S.missing = false;
           S.detailSig = "";
-          S.timeline = "all";
+          S.timeline = "comments";
+          S.expanded = new Set();
           scrollTo(0, 0);
           preview.replaceChildren(detailHeader(id, null), h("div", { class: "d-body" }, h("p", { class: "muted", text: "Loading…" })));
         }
@@ -4623,10 +4634,12 @@
         const chips = h("div", { class: "tl-filters", role: "group", "aria-label": "Timeline filter" });
         const draw = () => {
           const filter = S.timeline;
-          const keep = (e) => filter === "all" ? true : filter === "changes" ? e.type === "change"
+          // History holds the field changes and the revision dividers; every other filter holds comments only.
+          const keep = (e) => filter === "history" ? e.type === "change" || e.type === "divider"
+            : e.type !== "entry" ? false
             : filter === "evidence" ? e.kind === "summary" || e.kind === "verification" || e.kind === "review"
             : filter === "decisions" ? e.kind === "decision" : filter === "handoffs" ? e.kind === "handoff" : true;
-          const entries = timelineEntries(d).filter((e) => (e.type === "divider" ? filter === "all" : keep(e)));
+          const entries = timelineEntries(d).filter(keep);
           list.replaceChildren(...entries.map((e) => timelineEntry(e, current)));
           if (!entries.length) list.append(h("p", { class: "muted", text: "Nothing here yet." }));
           for (const button of chips.children) setAttr(button, "aria-pressed", String(button.dataset.filter === filter));
@@ -4645,12 +4658,72 @@
         }
         const head = h("div", { class: "entry-head" }, h("span", { class: "kind", text: (KINDS[e.kind] || [cap(e.kind)])[0] }));
         if (e.result) head.append(h("span", { class: "result", "data-result": e.result }, cap(e.result)));
-        head.append(Avatar(e.actor), h("span", { class: "actor", text: e.actor }),
-          h("span", { class: "rev-tag", title: `Revision ${e.revision}`, text: `rev ${e.revision}` }));
-        if (e.revision < current) head.append(h("span", { title: "Recorded for an earlier revision", text: "· Earlier rev" }));
+        head.append(Avatar(e.actor), h("span", { class: "actor", text: e.actor }));
+        if (REVISION_KINDS.includes(e.kind) && e.revision < current) {
+          head.append(h("span", { class: "stale", title: `Recorded at revision ${e.revision}; the item is now at revision ${current}`,
+            text: "Out of date" }));
+        }
         head.append("·", timeEl(e.at));
         return h("article", { class: "entry", "data-kind": e.kind, "data-result": e.result || null, "data-at": e.at },
-          head, h("div", { class: "entry-text", text: e.text }));
+          head, ...collapsible(h("div", { class: "desc" }, markdown(e.text, "")), `${e.at}|${e.actor}|${e.kind}`));
+      }
+      /** The top and bottom of each rendered line of text in ``el``, relative to its top, in order. */
+      function textLines(el) {
+        const top = el.getBoundingClientRect().top;
+        const rects = [];
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.textContent.trim()) continue;
+          range.selectNodeContents(node);
+          for (const r of range.getClientRects()) if (r.height) rects.push(r);
+        }
+        rects.sort((a, b) => a.top - b.top);
+        const lines = [];
+        for (const r of rects) {
+          const last = lines[lines.length - 1];
+          // A fragment that overlaps the current line vertically, such as inline code or bold text, is on that line.
+          if (last && r.top - top < last.bottom - 2) last.bottom = Math.max(last.bottom, r.bottom - top);
+          else lines.push({ top: r.top - top, bottom: r.bottom - top });
+        }
+        return lines;
+      }
+      /**
+       * A comment body that shows its first 4 rendered lines, and a control that shows or hides the rest.
+       * ``key`` names the comment in ``S.expanded``, so an expanded comment stays open when the timeline redraws.
+       */
+      function collapsible(content, key) {
+        const LINES = 4;
+        const body = h("div", { class: "entry-text" }, content); // the clamped box around the rendered text
+        const more = h("button", { type: "button", class: "linklike more", hidden: true, "aria-expanded": "false" }, "Show more");
+        const fit = () => {
+          const open = S.expanded.has(key);
+          const lines = textLines(body); // the text positions do not depend on the clamp
+          const tall = lines.length > LINES;
+          // The clamp ends at the bottom of the fourth line box, and never below the text of the fifth line,
+          // so no line shows in part and no background of a fifth block, such as a code block, shows.
+          const line = parseFloat(getComputedStyle(body).lineHeight);
+          const fourth = lines[LINES - 1];
+          const end = tall && Math.min(Math.floor(lines[LINES].top),
+            Math.round(fourth.bottom + Math.max(0, line - (fourth.bottom - fourth.top)) / 2));
+          body.style.maxHeight = tall && !open ? `${end}px` : "";
+          more.hidden = !tall;
+          more.textContent = open ? "Show less" : "Show more";
+          setAttr(more, "aria-expanded", String(open));
+        };
+        more.addEventListener("click", () => {
+          if (!S.expanded.delete(key)) S.expanded.add(key);
+          fit();
+        });
+        // The lines depend on the width. The observer watches the text, which the clamp does not resize, so it can
+        // clamp the box in its callback, before the first paint. A redraw with the same width does nothing.
+        let width = null;
+        new ResizeObserver(([entry]) => {
+          if (entry.contentRect.width === width) return;
+          width = entry.contentRect.width;
+          fit();
+        }).observe(content);
+        return [body, more];
       }
 
       // =====================================================================
