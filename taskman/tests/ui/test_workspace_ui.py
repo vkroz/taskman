@@ -3194,6 +3194,33 @@ def test_the_timeline_opens_on_comments_and_history_holds_the_field_changes(rw, 
     assert times == sorted(times, reverse=True)
 
 
+# The rendered lines of text in an element, relative to its top: a fragment that overlaps a line is on it.
+TEXT_LINES = """el => {
+    const top = el.getBoundingClientRect().top, rects = [], range = document.createRange();
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (!n.textContent.trim()) continue;
+        range.selectNodeContents(n);
+        for (const r of range.getClientRects()) if (r.height) rects.push([r.top - top, r.bottom - top]);
+    }
+    return { height: el.clientHeight, full: el.scrollHeight, rects: rects.sort((a, b) => a[0] - b[0]) };
+}"""
+
+
+def shown_lines(body):
+    """The number of lines of ``body`` that show whole. A line that shows in part fails the test."""
+    box = body.evaluate(TEXT_LINES)
+    lines = []
+    for top, bottom in box["rects"]:
+        if lines and top < lines[-1][1] - 2:
+            lines[-1][1] = max(lines[-1][1], bottom)
+        else:
+            lines.append([top, bottom])
+    cut = [line for line in lines if line[0] < box["height"] < line[1]]
+    assert not cut, (box["height"], cut)
+    return sum(1 for _, bottom in lines if bottom <= box["height"]), len(lines)
+
+
 def test_a_long_comment_collapses_to_four_lines_and_comment_text_renders_as_markdown(rw, desktop, tmp_path):
     key = rw.api("/api/items", {"title": "Long comments", "type": "task", "project": "TM"})["id"]
     agent = agent_store(tmp_path)
@@ -3201,37 +3228,58 @@ def test_a_long_comment_collapses_to_four_lines_and_comment_text_renders_as_mark
     texts = {
         "list": "\n".join(f"- List entry {n}" for n in range(1, 11)),
         "paragraph": "Wrapped paragraph " + "of many words " * 120,
+        "four": "Four lines in all.\n\n- first\n- second\n- third",
+        "five": "Five lines in all.\n\n- alpha\n- beta\n- gamma\n- delta",
         "short": "Short note.",
         "markdown": "Steps:\n\n- **bold step**\n- read [the docs](https://example.com/docs)",
         "html": "Raw <script>window.pwned = 1</script> and <img src=x onerror=\"window.pwned = 2\">",
     }
     for text in texts.values():
         lifecycle.record(agent, key, "handoff", "Codex", text)
-    agent.close()
 
+    # A window error, such as a ResizeObserver loop, fails the test.
+    desktop.add_init_script("window.errors = []; addEventListener('error', (e) => window.errors.push(String(e.message)));")
     visit(desktop, rw, f"/?item={key}")
     expect(detail_key(desktop)).to_have_text(key)
-    shown = {"list": "List entry 10", "paragraph": "Wrapped paragraph", "short": "Short note.", "markdown": "Steps:", "html": "Raw <script>"}
+    shown = {"list": "List entry 10", "paragraph": "Wrapped paragraph", "four": "Four lines", "five": "Five lines",
+             "short": "Short note.", "markdown": "Steps:", "html": "Raw <script>"}
     entry = lambda name: desktop.locator("#preview .timeline article.entry", has_text=shown[name])  # noqa: E731
-    size = lambda body: body.evaluate("b => [b.clientHeight, b.scrollHeight, parseFloat(getComputedStyle(b).lineHeight)]")  # noqa: E731
 
-    for name in ("list", "paragraph"):
+    for name in ("list", "paragraph", "five"):
         body, more = entry(name).locator(".entry-text"), entry(name).locator("button.more")
         expect(more).to_have_text("Show more")
         expect(more).to_have_attribute("aria-expanded", "false")
-        height, full, line = size(body)
-        assert height == 4 * line and full > height, (name, height, full, line)
+        whole, total = shown_lines(body)
+        assert (whole, total > 4) == (4, True), (name, whole, total)
+        if name == "list":
+            inside = body.evaluate("""b => { const box = b.getBoundingClientRect();
+                return [...b.querySelectorAll('li')].filter((li) => { const r = li.getBoundingClientRect();
+                    return r.top >= box.top && r.bottom <= box.bottom; }).length; }""")
+            assert inside == 4
         more.click()
         expect(more).to_have_text("Show less")
-        height, full, line = size(body)
-        assert height == full > 4 * line, (name, height, full)
-        if name == "list":
-            expect(body.locator("li").last).to_be_visible()
-            expect(body.locator("li")).to_have_count(10)
+        expect(more).to_have_attribute("aria-expanded", "true")
+        assert shown_lines(body) == (total, total), name
         more.click()
         expect(more).to_have_text("Show more")
-        assert size(body)[0] == 4 * line
-    expect(entry("short").locator("button.more")).to_be_hidden()
+        assert shown_lines(body) == (4, total), name
+    for name in ("four", "short"):
+        expect(entry(name).locator("button.more")).to_be_hidden()
+        assert shown_lines(entry(name).locator(".entry-text"))[0] == len(texts[name].split("\n")) - texts[name].count("\n\n")
+
+    # An expanded comment stays expanded when the filter changes and when a poll redraws the item.
+    entry("list").locator("button.more").click()
+    expect(entry("list").locator("button.more")).to_have_text("Show less")
+    timeline_filter(desktop, "Handoffs").click()
+    timeline_filter(desktop, "Comments").click()
+    expect(entry("list").locator("button.more")).to_have_text("Show less")
+    lifecycle.record(agent, key, "handoff", "Codex", "Recorded while the page is open.")
+    agent.close()
+    desktop.evaluate("() => document.activeElement.blur()")  # a focused panel waits for the reader before it redraws
+    expect(desktop.locator("#preview .timeline")).to_contain_text("Recorded while the page is open.", timeout=15000)
+    expect(entry("list").locator("button.more")).to_have_text("Show less")
+    assert shown_lines(entry("list").locator(".entry-text"))[0] == 10
+    assert desktop.evaluate("() => window.errors") == []
 
     formatted = entry("markdown").locator(".entry-text")
     expect(formatted.locator("ul > li")).to_have_count(2)

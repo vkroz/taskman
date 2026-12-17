@@ -1470,6 +1470,10 @@
         overflow: hidden;
         overflow-wrap: anywhere;
       }
+      /* A collapsed comment starts at its first line, so the first block keeps no top margin. */
+      .entry-text > :first-child {
+        margin-top: 0;
+      }
       .entry .more {
         justify-self: start;
       }
@@ -1505,9 +1509,6 @@
       }
       .result[data-result="blocked"] {
         color: var(--text);
-      }
-      .rev-tag {
-        font-family: var(--mono);
       }
       .divider {
         display: flex;
@@ -2430,7 +2431,7 @@
         collapsed: new Set(), focusId: null,
         failures: 0, offlineSince: null, nextPoll: 0, error: null,
         agents: new Set(["Claude Code", "Codex"]),
-        timeline: "comments", listScroll: 0,
+        timeline: "comments", expanded: new Set(), listScroll: 0,
       };
       const isFlat = () => FLAT_VIEWS.has(S.view);
       const viewName = () => (VIEWS.find((v) => v.key === S.view) || VIEWS[0]).name;
@@ -3633,6 +3634,7 @@
           S.missing = false;
           S.detailSig = "";
           S.timeline = "comments";
+          S.expanded = new Set();
           scrollTo(0, 0);
           preview.replaceChildren(detailHeader(id, null), h("div", { class: "d-body" }, h("p", { class: "muted", text: "Loading…" })));
         }
@@ -4516,25 +4518,58 @@
         }
         head.append("·", timeEl(e.at));
         return h("article", { class: "entry", "data-kind": e.kind, "data-result": e.result || null },
-          head, ...collapsible(h("div", { class: "entry-text desc" }, markdown(e.text, ""))));
+          head, ...collapsible(h("div", { class: "entry-text desc" }, markdown(e.text, "")), `${e.at}|${e.actor}|${e.kind}`));
       }
-      /** A comment body that shows its first 4 rendered lines, and a control that shows or hides the rest. */
-      function collapsible(body) {
+      /** The top and bottom of each rendered line of text in ``el``, relative to its top, in order. */
+      function textLines(el) {
+        const top = el.getBoundingClientRect().top;
+        const rects = [];
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.textContent.trim()) continue;
+          range.selectNodeContents(node);
+          for (const r of range.getClientRects()) if (r.height) rects.push(r);
+        }
+        rects.sort((a, b) => a.top - b.top);
+        const lines = [];
+        for (const r of rects) {
+          const last = lines[lines.length - 1];
+          // A fragment that overlaps the current line vertically, such as inline code or bold text, is on that line.
+          if (last && r.top - top < last.bottom - 2) last.bottom = Math.max(last.bottom, r.bottom - top);
+          else lines.push({ top: r.top - top, bottom: r.bottom - top });
+        }
+        return lines;
+      }
+      /**
+       * A comment body that shows its first 4 rendered lines, and a control that shows or hides the rest.
+       * ``key`` names the comment in ``S.expanded``, so an expanded comment stays open when the timeline redraws.
+       */
+      function collapsible(body, key) {
         const LINES = 4;
-        let open = false;
         const more = h("button", { type: "button", class: "linklike more", hidden: true, "aria-expanded": "false" }, "Show more");
-        // The height depends on the timeline width, so it is measured each time the body changes size.
         const fit = () => {
-          const limit = LINES * parseFloat(getComputedStyle(body).lineHeight);
-          body.style.maxHeight = "";
-          const tall = body.scrollHeight > limit + 1;
-          if (tall && !open) body.style.maxHeight = `${limit}px`;
+          const open = S.expanded.has(key);
+          const lines = textLines(body); // the text positions do not depend on the clamp
+          const tall = lines.length > LINES;
+          // The clamp ends where the text of the next line starts, so no line shows in part.
+          body.style.maxHeight = tall && !open ? `${Math.floor(lines[LINES].top)}px` : "";
           more.hidden = !tall;
           more.textContent = open ? "Show less" : "Show more";
           setAttr(more, "aria-expanded", String(open));
         };
-        more.addEventListener("click", () => { open = !open; fit(); });
-        new ResizeObserver(fit).observe(body);
+        more.addEventListener("click", () => {
+          if (!S.expanded.delete(key)) S.expanded.add(key);
+          fit();
+        });
+        // The lines depend on the width. The clamp changes only the height, and it runs in the next frame,
+        // so the observer callback never resizes what it observes.
+        let width = null;
+        new ResizeObserver(([entry]) => {
+          if (entry.contentRect.width === width) return;
+          width = entry.contentRect.width;
+          requestAnimationFrame(fit);
+        }).observe(body);
         return [body, more];
       }
 
