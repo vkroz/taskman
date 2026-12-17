@@ -26,7 +26,7 @@ The item view replaces the toolbar, the applied filters and the list. The sideba
 
 From top to bottom, the item view shows:
 
-1. Back to list, the type, the key (a click copies it), Copy link, and previous and next. Previous and next open the item above or below in the list. Copy link copies the link for a coding session: the server address and the key (`https://taskman.example.com/items/TM-42`), or the key alone when the UI uses a local database.
+1. Back to list, the type, the key (a click copies it), Copy link, and previous and next. Previous and next open the item above or below in the list. Copy link copies the link for a coding session: the server address and the key (`https://taskman.example.com/items/TM-42`).
 2. The project and the ancestors as links.
 3. The title.
 4. The properties: the state, the status, the owner, the labels, the repositories, and the creation and update times. In open work, the title, the status, the owner, the labels and the repositories are fields that you edit in place.

@@ -445,7 +445,7 @@ Set `ADMINS` in your configuration file: a comma-separated list of person names,
 
 ## Run operator commands
 
-`taskman token create --database` opens the database directly and creates a personal access token for any person. Use it when the server has no administrator yet, or in an emergency; an [administrator](#administrators) manages the tokens of other people through the server. Run it on your computer through the [Cloud SQL Auth Proxy version 2](https://github.com/GoogleCloudPlatform/cloud-sql-proxy), with [uv](https://docs.astral.sh/uv/), a checkout of this repository and your configuration file. You need the roles Cloud SQL Client and Secret Manager Secret Accessor; the Owner role has them. The proxy uses your Application Default Credentials: run `gcloud auth application-default login` one time.
+`taskmanctl token create` opens the database directly and creates a personal access token for any person. `taskmanctl token list` and `taskmanctl token revoke ID` list and revoke the tokens of every person the same way. Use it when the server has no administrator yet, or in an emergency; an [administrator](#administrators) manages the tokens of other people through the server. Run it on your computer through the [Cloud SQL Auth Proxy version 2](https://github.com/GoogleCloudPlatform/cloud-sql-proxy), with [uv](https://docs.astral.sh/uv/), a checkout of this repository and your configuration file. You need the roles Cloud SQL Client and Secret Manager Secret Accessor; the Owner role has them. The proxy uses your Application Default Credentials: run `gcloud auth application-default login` one time.
 
 ```bash
 source ~/.config/taskman/gcp.env
@@ -454,7 +454,7 @@ export TASKMAN_BACKEND=postgres
 export TASKMAN_DATABASE_URL="postgresql://$DB_USER@127.0.0.1:15432/$DB_NAME"
 export TASKMAN_DB_PASSWORD="$(gcloud secrets versions access latest --secret "$SECRET_DB_PASSWORD" --project "$PROJECT_ID")"
 cd taskman
-uv run --extra postgres taskman token create --person "ada@example.com" --database
+uv run --extra postgres taskmanctl token create --person "ada@example.com"
 ```
 
 The last command creates a token in an emergency. When you are done:

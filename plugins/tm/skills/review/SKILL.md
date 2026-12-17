@@ -5,7 +5,7 @@ description: Review a Taskman draft with the person until it meets the definitio
 
 Arguments: `KEY` or a link from Copy link (`SERVER/items/KEY`).
 
-Read [the shared workflow](../../references/workflow.md) for CLI syntax and [composition guidance](../../rules/task-composition.md) for the definition of ready and the reviewer checklist. Give every command that changes the item `--actor` with your host name, for example `--actor "Claude Code"` or `--actor "Codex"`. Run `taskman auth status` once: the name after "as" is your person. With a local database, your person is the git `user.name`.
+Read [the shared workflow](../../references/workflow.md) for CLI syntax and [composition guidance](../../rules/task-composition.md) for the definition of ready and the reviewer checklist. Give every command that changes the item `--actor` with your host name, for example `--actor "Claude Code"` or `--actor "Codex"`. Run `taskman auth status` once: the name after "as" is your person.
 
 ## Steps
 

@@ -109,7 +109,7 @@ taskman comment TASK_ID --kind verification --result pass --actor "Claude Code" 
 taskman close TASK_ID
 ```
 
-`record` is an alias of `comment`. Every command that changes an item accepts `--actor NAME`; without it, the author is the person of the token on a server, or your git `user.name` with a local database. `comment` takes its text from `--body TEXT` or from `--body-file FILE`; `--body-file -` reads stdin. Comment on significant choices, their reasons and changes to scope. The completion summary should explain what changed, why, and any limits. Verification comments should name the checks, commands, results and source revision or relevant working-tree changes. Distinguish executed tests from source inspection and another agent's report.
+`record` is an alias of `comment`. Every command that changes an item accepts `--actor NAME`; without it, the author is the person of the token. `comment` takes its text from `--body TEXT` or from `--body-file FILE`; `--body-file -` reads stdin. Comment on significant choices, their reasons and changes to scope. The completion summary should explain what changed, why, and any limits. Verification comments should name the checks, commands, results and source revision or relevant working-tree changes. Distinguish executed tests from source inspection and another agent's report.
 
 Open requirements may be refined to achieve the agreed outcome. Changes to the description, dependencies, type or children, and new decision or progress comments, invalidate earlier completion evidence. Close requires a current summary, a current passing verification, and completed dependencies and descendants. A recorded pass is the agent's assertion: Taskman does not run tests or prove that assertion.
 
@@ -158,17 +158,17 @@ On a machine that reaches the database, with the [storage settings](#storage-set
 
 ```bash
 taskmanctl db upgrade                       # create or upgrade the schema
-taskman token create --person "Ada"         # prints a personal access token one time; it expires after 90 days
+taskmanctl token create --person "Ada"      # prints a personal access token one time; it expires after 90 days
 taskmanctl serve                            # listens on 127.0.0.1 and the port in PORT, or 8080
 ```
 
-Open the server address, here `http://127.0.0.1:8080`, in a browser for the workspace UI. Without [browser login](#turn-on-browser-login), the page asks for a token: paste one from `taskman token create`. The browser gets a session token of its own for 30 days; **Sign out** revokes it.
+Open the server address, here `http://127.0.0.1:8080`, in a browser for the workspace UI. Without [browser login](#turn-on-browser-login), the page asks for a token: paste one from `taskmanctl token create`. The browser gets a session token of its own for 30 days; **Sign out** revokes it.
 
-`taskmanctl serve --host 0.0.0.0` accepts calls from other machines. Each person sees and revokes their own tokens, on the Tokens page or with `taskman config token`, as [Manage your tokens](#manage-your-tokens) shows. Only an administrator, named in `TASKMAN_ADMINS`, manages the tokens of other people.
+`taskmanctl serve --host 0.0.0.0` accepts calls from other machines. Each person sees and revokes their own tokens, on the Tokens page or with `taskman config token`, as [Manage your tokens](#manage-your-tokens) shows. Only an administrator, named in `TASKMAN_ADMINS`, manages the tokens of other people through the server. On the machine of the server, `taskmanctl token list` lists the tokens of every person and `taskmanctl token revoke ID` revokes any token; both open the database directly.
 
 ### Storage settings
 
-The server reads its storage settings from environment variables and from a `.env` file at the repository root. A variable already set in the environment wins over `.env`. Docker Compose and Cloud Run set the same variables. Docker Compose reads the password from a mounted secret file; Cloud Run sets it as an environment variable from Secret Manager. Taskman ignores a `.env` file that git tracks, because a committed file could send your database password to another host. Keep `.env` out of git.
+The server reads its storage settings from environment variables and from a `.env` file at the repository root. Only `taskmanctl` reads them, for `serve`, `db upgrade` and `token`; the `taskman` CLI never opens a database. A variable already set in the environment wins over `.env`. Docker Compose and Cloud Run set the same variables. Docker Compose reads the password from a mounted secret file; Cloud Run sets it as an environment variable from Secret Manager. Taskman ignores a `.env` file that git tracks, because a committed file could send your database password to another host. Keep `.env` out of git.
 
 | Variable | Backend | Meaning |
 | --- | --- | --- |
@@ -235,7 +235,7 @@ On a computer with a browser:
 taskman auth login --server https://taskman.example.com
 ```
 
-The command opens a browser. You sign in with your Google account, and the CLI saves its own token for this computer: a machine login, which does not expire. A new login to the same server revokes the machine login that it replaces. The server becomes the current context, and every later command works through it. `taskman auth status` prints `Logged in to URL as PERSON (context NAME).` Without a server, it shows the local database that Taskman uses. `taskman auth logout` revokes the token and removes it. The context stays, so `taskman auth login` with no options logs in to it again.
+The command opens a browser. You sign in with your Google account, and the CLI saves its own token for this computer: a machine login, which does not expire. A new login to the same server revokes the machine login that it replaces. The server becomes the current context, and every later command works through it. `taskman auth status` prints `Logged in to URL as PERSON (context NAME).` Without a server, it prints how to set one and exits with code 1. Without a server, every work-item command exits with code 2: the CLI works only through a server. `taskman auth logout` revokes the token and removes it. The context stays, so `taskman auth login` with no options logs in to it again.
 
 On a machine without a browser, for example a cloud virtual machine:
 
@@ -351,7 +351,7 @@ taskmanctl init
 
 To delete that data instead, run `docker volume rm taskman_db-data`.
 
-**`taskman auth status` names a SQLite file.** Earlier versions of Taskman kept work items in `~/.local/share/taskman/taskman.db`, without a server. Run `taskmanctl init`. `taskmanctl init` does not copy the items of that file to the server.
+**A command says that no Taskman server is set.** The CLI works only through a server. Log in to one with `taskman auth login --server URL`, or run `taskmanctl init` for a local server. Earlier versions of Taskman kept work items in `~/.local/share/taskman/taskman.db`, without a server; the CLI no longer reads that file. `taskmanctl init` does not copy the items of that file to the server.
 
 **A command says that the database schema is older or newer than Taskman.** Do steps 1 and 2 of [Install and start](#install-and-start) again.
 

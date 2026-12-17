@@ -1,13 +1,13 @@
 # Taskman architecture
 
-Taskman is one Python program. It runs as a command-line tool (CLI) and as a server. Coding agents and people use the CLI on their own computer. The CLI reaches work items in one of two ways: through a Taskman server, or directly in a database on the same computer.
+Taskman is one Python program. It runs as a command-line tool (CLI) and as a server. Coding agents and people use the CLI on their own computer. The CLI reaches work items only through a Taskman server. It never opens a database. With no server set, every work-item command exits with code 2 and names how to set one. `taskmanctl` is the only CLI that opens the database: `serve`, `db upgrade` and `token`.
 
 ## Components
 
 | Component | Responsibility |
 | --- | --- |
 | CLI | `taskman`: the work-item commands of agents and people. Reads arguments, opens one store for each command, and reports results and exit codes. |
-| Server control | `taskmanctl`: sets up the local Docker stack (`init`), starts, stops, restarts and shows it (`start`, `stop`, `restart`, `status`, `logs`), and upgrades a database schema (`db upgrade`). `start` applies no schema version. |
+| Server control | `taskmanctl`: sets up the local Docker stack (`init`), starts, stops, restarts and shows it (`start`, `stop`, `restart`, `status`, `logs`), upgrades a database schema (`db upgrade`), and creates, lists and revokes the tokens of every person in the database (`token`). `start` applies no schema version. |
 | Lifecycle | Checks every work-item rule: drafts, close gates, immutability, revisions, projects and dependencies. A backend does not check rules. |
 | Store interface | The operations of the storage: read, create, save, change status or type, delete, reorder, and read activity. |
 | SQL backend | Keeps items in SQLite or Postgres, with the model in [the data model](data-model.md). It changes item data from the lifecycle into rows: a changed field becomes a column update and an activity entry, a new journal entry becomes a comment, and dependencies become links. |
@@ -20,13 +20,13 @@ Taskman is one Python program. It runs as a command-line tool (CLI) and as a ser
 
 ## Flow of a change
 
-1. The CLI reads the settings and opens the store.
-2. The CLI starts one write transaction.
+1. The CLI sends the operation to the server of the current context, with the token.
+2. The server starts one write transaction.
 3. The lifecycle reads the items, checks the rules, and tells the store what to write.
-4. The store writes the change. It also writes an activity entry with the author: the `--actor` value, or the git `user.name`.
+4. The store writes the change. It also writes an activity entry with the author: the `--actor` value, or the person of the token.
 5. The transaction commits. If a step fails, the transaction rolls back and the database does not change.
 
-With a server, the CLI does none of these steps itself. It sends the operation and its arguments to the server. The server finds the person of the token, then does steps 2 to 5. The author of the change is that person. When the caller gives `--actor`, the author is `<actor> for <person>`, for example `claude for Vlad`.
+The CLI does none of steps 2 to 5 itself. It sends the operation and its arguments to the server. The server finds the person of the token, then does steps 2 to 5. The author of the change is that person. When the caller gives `--actor`, the author is `<actor> for <person>`, for example `claude for Vlad`.
 
 ## Storage technology
 
@@ -51,7 +51,7 @@ Key numbers come from the project row in the same transaction, so two writers ne
 
 - Each call under `/api/v1/` needs a token in the `Authorization: Bearer` header. A call without a valid token gets status 401 and changes nothing. `/healthz` and `/readyz` need no token.
 - Token kinds: `taskman auth login` through the browser makes a machine login, named by `--label` or the host name, that does not expire. A person makes a personal access token on purpose, on the Tokens page or with `taskman config token create`; it expires after 90 days. A browser that signs in to the web UI gets a browser session, which expires after 30 days. Schema version 10 gave the existing tokens a kind: a token labeled `browser` became a browser session, and every other token a personal access token with its expiry unchanged.
-- `taskman token create --person NAME` creates a personal access token in the database and shows it one time. It opens the database directly, so it runs on the machine of the server; `taskmanctl init` calls it inside the server container. With a server set, it needs `--database`; without it, it refuses and names the server's Tokens page and `taskman config token create`. Its token expires after 90 days unless `--days` sets another period. Through the server, only an administrator manages the tokens of another person.
+- `taskmanctl token create --person NAME` creates a personal access token in the database and shows it one time. Its token expires after 90 days unless `--days` sets another period. `taskmanctl token list` lists the tokens of every person, without their values, and `taskmanctl token revoke ID` revokes any token. These commands open the database directly, so they run on the machine of the server; `taskmanctl init` calls `taskmanctl token create` inside the server container. Through the server, only an administrator manages the tokens of another person.
 - `GET /api/v1/tokens` lists the tokens of the caller, with their kind. `POST /api/v1/tokens` with a name of 1 to 60 characters creates a personal access token for the caller that expires after 90 days, and gives its value one time. `POST /api/v1/tokens/ID/revoke` revokes a token of the caller. Another person's token gets the same answer as a token that does not exist. A revoked token is refused on the next call, also when it is the token of the revoking call. `GET /api/v1/whoami` gives the person, whether the person is an administrator, and the ID and kind of the calling token. `taskman config token list|create|revoke` call these on the server of the current context.
 - Administrators. `TASKMAN_ADMINS` holds a comma-separated list of person names; for a person who signs in with Google, the name is the email address. The server reads it at start and compares names without case and without leading or trailing spaces. An empty or absent list means no administrator. The role comes from this setting, not from the database, so the operator controls it with the deployment and the first administrator needs no bootstrap step. `taskmanctl init` writes the local person as the administrator of the local stack; `deploy.sh` passes `ADMINS` of its configuration file.
 - Administrator functions: `GET /api/v1/admin/tokens` lists each person that the server knows, also a person with no token, with each of their tokens, without secrets or fingerprints. `POST /api/v1/admin/tokens` with `person` and an optional `label` issues a personal access token for that person that expires after 90 days, and gives its value one time; a new name adds the person. `POST /api/v1/admin/tokens/ID/revoke` revokes any active token of any person, also a browser session; an unknown or revoked ID gets status 404. A valid token of a person who is not an administrator gets status 403 with an error of kind `authorization`, and the request changes nothing. `taskman config token list --all`, `create --person NAME` and `revoke ID --any-person` call them. The Admin page of the web UI does the same through the browser session.
