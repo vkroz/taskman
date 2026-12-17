@@ -32,7 +32,10 @@ def _assert_guidance(output: str) -> None:
 
 @pytest.mark.parametrize("args", [["list"], ["new", "--title", "Task", "--project", "TM"], ["show", "TM-1"],
                                   ["validate"], ["config", "token", "list"], ["search", "x"], ["ready"],
-                                  ["context", "TM-1"], ["comment", "TM-1", "--kind", "progress", "--body", "x"]])
+                                  ["context", "TM-1"], ["comment", "TM-1", "--kind", "progress", "--body", "x"],
+                                  ["browse"], ["locate", "TM-1"], ["move", "TM-1", "active"], ["activity", "TM-1"],
+                                  ["dependents", "TM-1"], ["waiting-on", "TM-1"], ["reorder", "TM-1", "--position", "1"],
+                                  ["convert", "TM-1", "feat"]])
 def test_without_a_server_each_work_item_command_exits_2_with_one_message(no_server, args):
     result = runner.invoke(app, args)
     assert result.exit_code == 2, result.output
