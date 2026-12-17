@@ -1239,7 +1239,7 @@ def test_a_draft_tells_how_to_meet_the_definition_of_ready(chromium, rw, desktop
     assert desktop.evaluate("window.copied") == ["/tm:review TM-13"]
     expect(_gate(desktop, "repositories", card).locator(".gate-how")).to_have_text(
         "Add one in Repositories, or run taskman repo TM-13 ADDRESS.")
-    expect(_gate(desktop, "description", card).locator(".gate-how")).to_have_text("Fill in the description above.")
+    expect(_gate(desktop, "description", card).locator(".gate-how")).to_have_text("Fill in the description below.")
     expect(_gate(desktop, "title", card).locator(".gate-how")).to_have_count(0)
     # The guidance lines replace the old hint about the checklist of taskman help.
     expect(desktop.locator(card)).not_to_contain_text("checklist of taskman help")
@@ -1333,6 +1333,9 @@ def test_failed_and_out_of_date_evidence_link_to_their_entry(chromium, rw, deskt
     verification.get_by_role("link", name="Show the entry").click()
     focused = desktop.locator(".timeline .entry:focus")
     expect(focused).to_have_attribute("data-kind", "verification")
+    # A mouse click shows no :focus-visible ring; the linked entry has its own outline.
+    assert focused.evaluate("e => getComputedStyle(e).outlineStyle") == "solid"
+    assert focused.evaluate("e => getComputedStyle(e).outlineColor") == _color(desktop, "--accent")
     expect(focused).to_contain_text("pytest: 3 failed.")
 
     summary = _gate(desktop, "summary")
@@ -1343,6 +1346,7 @@ def test_failed_and_out_of_date_evidence_link_to_their_entry(chromium, rw, deskt
     summary.get_by_role("link", name="Show the entry").click()
     focused = desktop.locator(".timeline .entry:focus")
     expect(focused).to_have_attribute("data-kind", "summary")
+    assert focused.evaluate("e => getComputedStyle(e).outlineStyle") == "solid"
     expect(focused).to_contain_text("Wrote the lines.")
     expect(desktop.locator(f"{CLOSE_CARD} .verdict")).to_have_text("Not closable · 2 checks open")
     _no_revision_numbers(desktop)

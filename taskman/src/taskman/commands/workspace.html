@@ -1222,6 +1222,14 @@
         vertical-align: middle;
         margin-left: 2px;
       }
+      /* The entry that a "Show the entry" link of a readiness card moved to: marked also after a mouse click. */
+      .timeline .entry.linked:focus {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .timeline .entry.linked {
+        animation: flash 2s ease-out;
+      }
       .close-cmd {
         color: var(--text-2);
       }
@@ -4278,6 +4286,8 @@
           }
           if (!target) return;
           target.setAttribute("tabindex", "-1");
+          target.classList.add("linked");
+          target.addEventListener("blur", () => target.classList.remove("linked"), { once: true });
           target.scrollIntoView({ block: "center" });
           target.focus({ preventScroll: true });
         } }, "Show the entry");
@@ -4336,7 +4346,7 @@
           case "title":
             return [line("Fill in the title above.")];
           case "description":
-            return [line("Fill in the description above.")];
+            return [line("Fill in the description below.")];
           case "repositories":
             return [line("Add one in Repositories, or run ", h("code", { text: `taskman repo ${key} ADDRESS` }), ".")];
           case "review":
