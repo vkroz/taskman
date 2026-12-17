@@ -3230,6 +3230,7 @@ def test_a_long_comment_collapses_to_four_lines_and_comment_text_renders_as_mark
         "paragraph": "Wrapped paragraph " + "of many words " * 120,
         "four": "Four lines in all.\n\n- first\n- second\n- third",
         "five": "Five lines in all.\n\n- alpha\n- beta\n- gamma\n- delta",
+        "code": "Code comes fifth.\n\n- one\n- two\n- three\n\n```\nprint('fifth')\n```",
         "short": "Short note.",
         "markdown": "Steps:\n\n- **bold step**\n- read [the docs](https://example.com/docs)",
         "html": "Raw <script>window.pwned = 1</script> and <img src=x onerror=\"window.pwned = 2\">",
@@ -3242,15 +3243,35 @@ def test_a_long_comment_collapses_to_four_lines_and_comment_text_renders_as_mark
     visit(desktop, rw, f"/?item={key}")
     expect(detail_key(desktop)).to_have_text(key)
     shown = {"list": "List entry 10", "paragraph": "Wrapped paragraph", "four": "Four lines", "five": "Five lines",
-             "short": "Short note.", "markdown": "Steps:", "html": "Raw <script>"}
+             "code": "Code comes fifth", "short": "Short note.", "markdown": "Steps:", "html": "Raw <script>"}
     entry = lambda name: desktop.locator("#preview .timeline article.entry", has_text=shown[name])  # noqa: E731
 
-    for name in ("list", "paragraph", "five"):
+    # A redraw paints a collapsed comment clamped in its first frame: the height read at the start of each
+    # frame after a filter change is the height that the frame before painted.
+    clamped = entry("list").locator(".entry-text").evaluate("b => b.getBoundingClientRect().height")
+    frames = desktop.evaluate("""async () => {
+        document.querySelector('#preview .tl-filters button[data-filter="handoffs"]').click();
+        const heights = [];
+        for (let i = 0; i < 4; i++) {
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+            const entry = [...document.querySelectorAll('#preview .timeline article.entry')]
+                .find((e) => e.textContent.includes('List entry 10'));
+            heights.push(entry.querySelector('.entry-text').getBoundingClientRect().height);
+        }
+        return heights;
+    }""")
+    assert frames[1:] == [clamped] * 3, (clamped, frames)
+    timeline_filter(desktop, "Comments").click()
+
+    for name in ("list", "paragraph", "five", "code"):
         body, more = entry(name).locator(".entry-text"), entry(name).locator("button.more")
+        expect(more).to_be_visible()  # the control shows once the comment is measured
         expect(more).to_have_text("Show more")
         expect(more).to_have_attribute("aria-expanded", "false")
         whole, total = shown_lines(body)
         assert (whole, total > 4) == (4, True), (name, whole, total)
+        if name == "code":  # no band of the code block background shows below the fourth line
+            assert body.evaluate("b => b.querySelector('pre').getBoundingClientRect().top >= b.getBoundingClientRect().bottom")
         if name == "list":
             inside = body.evaluate("""b => { const box = b.getBoundingClientRect();
                 return [...b.querySelectorAll('li')].filter((li) => { const r = li.getBoundingClientRect();

@@ -1471,7 +1471,7 @@
         overflow-wrap: anywhere;
       }
       /* A collapsed comment starts at its first line, so the first block keeps no top margin. */
-      .entry-text > :first-child {
+      .entry-text .desc > :first-child {
         margin-top: 0;
       }
       .entry .more {
@@ -4518,7 +4518,7 @@
         }
         head.append("·", timeEl(e.at));
         return h("article", { class: "entry", "data-kind": e.kind, "data-result": e.result || null },
-          head, ...collapsible(h("div", { class: "entry-text desc" }, markdown(e.text, "")), `${e.at}|${e.actor}|${e.kind}`));
+          head, ...collapsible(h("div", { class: "desc" }, markdown(e.text, "")), `${e.at}|${e.actor}|${e.kind}`));
       }
       /** The top and bottom of each rendered line of text in ``el``, relative to its top, in order. */
       function textLines(el) {
@@ -4545,15 +4545,21 @@
        * A comment body that shows its first 4 rendered lines, and a control that shows or hides the rest.
        * ``key`` names the comment in ``S.expanded``, so an expanded comment stays open when the timeline redraws.
        */
-      function collapsible(body, key) {
+      function collapsible(content, key) {
         const LINES = 4;
+        const body = h("div", { class: "entry-text" }, content); // the clamped box around the rendered text
         const more = h("button", { type: "button", class: "linklike more", hidden: true, "aria-expanded": "false" }, "Show more");
         const fit = () => {
           const open = S.expanded.has(key);
           const lines = textLines(body); // the text positions do not depend on the clamp
           const tall = lines.length > LINES;
-          // The clamp ends where the text of the next line starts, so no line shows in part.
-          body.style.maxHeight = tall && !open ? `${Math.floor(lines[LINES].top)}px` : "";
+          // The clamp ends at the bottom of the fourth line box, and never below the text of the fifth line,
+          // so no line shows in part and no background of a fifth block, such as a code block, shows.
+          const line = parseFloat(getComputedStyle(body).lineHeight);
+          const fourth = lines[LINES - 1];
+          const end = tall && Math.min(Math.floor(lines[LINES].top),
+            Math.round(fourth.bottom + Math.max(0, line - (fourth.bottom - fourth.top)) / 2));
+          body.style.maxHeight = tall && !open ? `${end}px` : "";
           more.hidden = !tall;
           more.textContent = open ? "Show less" : "Show more";
           setAttr(more, "aria-expanded", String(open));
@@ -4562,14 +4568,14 @@
           if (!S.expanded.delete(key)) S.expanded.add(key);
           fit();
         });
-        // The lines depend on the width. The clamp changes only the height, and it runs in the next frame,
-        // so the observer callback never resizes what it observes.
+        // The lines depend on the width. The observer watches the text, which the clamp does not resize, so it can
+        // clamp the box in its callback, before the first paint. A redraw with the same width does nothing.
         let width = null;
         new ResizeObserver(([entry]) => {
           if (entry.contentRect.width === width) return;
           width = entry.contentRect.width;
-          requestAnimationFrame(fit);
-        }).observe(body);
+          fit();
+        }).observe(content);
         return [body, more];
       }
 
