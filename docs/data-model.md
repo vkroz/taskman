@@ -82,9 +82,11 @@ A Taskman server keeps these two entities. A CLI that opens a database directly 
 | Entity | Fields |
 | --- | --- |
 | Person | A name of 1 to 60 characters, unique, and the time of creation. |
-| Token | The person, a SHA-256 fingerprint of the token, a label, and the times of creation, expiry, last use and revocation. The token text is not stored. |
+| Token | The person, a SHA-256 fingerprint of the token, a label (the name), a kind, and the times of creation, expiry, last use and revocation. The token text is not stored. |
 
-A person who signs in with Google has the email address as the name. The server also keeps a short-lived `logins` record for each browser login: hashes of its state and of its one-time code or token-page key, the checks of the login, and for a sign-in of the web UI the page to return to. It holds no token. Each new login deletes a record after 1 day when Google signed in a person who may use the server, and after 1 hour in all other cases, also when the sign-in returned with an error.
+The kind is `machine_login` (from `taskman auth login`; no expiry), `personal_access_token` (made on purpose; 90 days by default) or `browser_session` (a sign-in of the web UI; 30 days).
+
+A person who signs in with Google has the email address as the name. The server also keeps a short-lived `logins` record for each browser login: hashes of its state and of its one-time code, the checks of the login, and for a sign-in of the web UI the page to return to. It holds no token. Each new login deletes a record after 1 day when Google signed in a person who may use the server, and after 1 hour in all other cases, also when the sign-in returned with an error.
 
 On a server, the author of a change is the person of the token. When the caller gives `--actor NAME`, the author is `NAME for <person>`.
 

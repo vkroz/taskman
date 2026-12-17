@@ -421,7 +421,7 @@ gcloud secrets versions disable <old version> --secret "$SECRET_GOOGLE_CLIENT" -
 
 Set `ALLOWED_DOMAINS`, `ALLOWED_EMAILS`, or both, in your configuration file, as comma-separated lists without spaces. `ALLOWED_DOMAINS` admits the members of a Google Workspace organization. A personal Gmail account has no Workspace domain: put its address in `ALLOWED_EMAILS`. To change who may sign in, change the lists and [apply the change](#change-the-configuration). `deploy.sh` stops before it changes anything when `GOOGLE_CLIENT_ID` is set and `PUBLIC_URL` is empty, or both lists are empty. To turn browser login off, empty `GOOGLE_CLIENT_ID` and apply the change.
 
-When browser login is on, anyone can open `/auth/token` and `/auth/cli` on the public service. Each request adds a row to the `logins` table under the database write lock, and Taskman does not limit the rate of these requests. Each new request deletes a row after 1 day when Google signed in a person who may use the server, and after 1 hour in all other cases, also when the sign-in returned with an error.
+When browser login is on, anyone can open `/auth/web` and `/auth/cli` on the public service. Each request adds a row to the `logins` table under the database write lock, and Taskman does not limit the rate of these requests. Each new request deletes a row after 1 day when Google signed in a person who may use the server, and after 1 hour in all other cases, also when the sign-in returned with an error.
 
 ### Fix a failed login
 
@@ -433,13 +433,13 @@ When a login fails, the Taskman page or the Google page names an OAuth error cod
 
 ## Use the server
 
-Each person logs in from a computer with a browser, as [First login from a computer](#first-login-from-a-computer) shows. On a machine without a browser, open `PUBLIC_URL/auth/token` on any computer and sign in. The page shows a personal access token one time. On the machine, run `taskman auth login --server <PUBLIC_URL> --with-token` and paste the token. To connect an agent cloud environment, follow [Connect an agent cloud environment](../README.md#connect-an-agent-cloud-environment) in the README. Without browser login, an operator creates the token, as "Run operator commands" shows.
+Each person logs in from a computer with a browser, as [First login from a computer](#first-login-from-a-computer) shows. On a machine without a browser, open the Tokens page `PUBLIC_URL/tokens` on any computer and sign in, then select **New token**. The page shows a personal access token one time. `taskman config token create NAME` on a computer that is logged in prints one too. On the machine, run `taskman auth login --server <PUBLIC_URL> --with-token` and paste the token. To connect an agent cloud environment, follow [Connect an agent cloud environment](../README.md#connect-an-agent-cloud-environment) in the README. Without browser login, an operator creates the token, as "Run operator commands" shows.
 
-Each person lists and revokes their own tokens with `taskman token list` and `taskman token revoke ID` against the server, or on the `/auth/token` page after the sign-in. [Manage your tokens](../README.md#manage-your-tokens) in the README gives the steps.
+Each person lists, creates and revokes their own tokens with `taskman config token list`, `taskman config token create NAME` and `taskman config token revoke ID`, or on the Tokens page. [Manage your tokens](../README.md#manage-your-tokens) in the README gives the steps.
 
 ## Run operator commands
 
-`taskman token list --database`, `taskman token revoke --database` and `taskman token create --database` open the database directly and reach the tokens of every person. Without `--database`, `token list` and `token revoke` use the server of your login and reach only your own tokens. Run them on your computer through the [Cloud SQL Auth Proxy version 2](https://github.com/GoogleCloudPlatform/cloud-sql-proxy), with [uv](https://docs.astral.sh/uv/), a checkout of this repository and your configuration file. You need the roles Cloud SQL Client and Secret Manager Secret Accessor; the Owner role has them. The proxy uses your Application Default Credentials: run `gcloud auth application-default login` one time.
+`taskman token create --database` opens the database directly and creates a personal access token for any person. No command lists or revokes the tokens of another person: an operator who must stop another person's token has no command for it until an administrator command exists. Run it on your computer through the [Cloud SQL Auth Proxy version 2](https://github.com/GoogleCloudPlatform/cloud-sql-proxy), with [uv](https://docs.astral.sh/uv/), a checkout of this repository and your configuration file. You need the roles Cloud SQL Client and Secret Manager Secret Accessor; the Owner role has them. The proxy uses your Application Default Credentials: run `gcloud auth application-default login` one time.
 
 ```bash
 source ~/.config/taskman/gcp.env
@@ -448,10 +448,10 @@ export TASKMAN_BACKEND=postgres
 export TASKMAN_DATABASE_URL="postgresql://$DB_USER@127.0.0.1:15432/$DB_NAME"
 export TASKMAN_DB_PASSWORD="$(gcloud secrets versions access latest --secret "$SECRET_DB_PASSWORD" --project "$PROJECT_ID")"
 cd taskman
-uv run --extra postgres taskman token list --database
+uv run --extra postgres taskman token create --person "ada@example.com" --database
 ```
 
-In the same terminal, `uv run --extra postgres taskman token revoke ID --database` stops a token of any person. `uv run --extra postgres taskman token create --person "ada@example.com" --database` creates a token in an emergency. When you are done:
+The last command creates a token in an emergency. When you are done:
 
 ```bash
 cd ..

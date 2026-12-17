@@ -158,13 +158,13 @@ On a machine that reaches the database, with the [storage settings](#storage-set
 
 ```bash
 taskmanctl db upgrade                       # create or upgrade the schema
-taskman token create --person "Ada"         # prints a token one time; it expires after 90 days
+taskman token create --person "Ada"         # prints a personal access token one time; it expires after 90 days
 taskmanctl serve                            # listens on 127.0.0.1 and the port in PORT, or 8080
 ```
 
 Open the server address, here `http://127.0.0.1:8080`, in a browser for the workspace UI. Without [browser login](#turn-on-browser-login), the page asks for a token: paste one from `taskman token create`. The browser gets a session token of its own for 30 days; **Sign out** revokes it.
 
-`taskmanctl serve --host 0.0.0.0` accepts calls from other machines. `taskman token list --database` shows the tokens of every person without their secrets, and `taskman token revoke ID --database` stops one. With no server set, `--database` is not needed.
+`taskmanctl serve --host 0.0.0.0` accepts calls from other machines. Each person sees and revokes only their own tokens, on the Tokens page or with `taskman config token`, as [Manage your tokens](#manage-your-tokens) shows. No command lists or revokes the tokens of another person.
 
 ### Storage settings
 
@@ -235,16 +235,16 @@ On a computer with a browser:
 taskman auth login --server https://taskman.example.com
 ```
 
-The command opens a browser. You sign in with your Google account, and the CLI saves its own token for this computer. The server becomes the current context, and every later command works through it. `taskman auth status` prints `Logged in to URL as PERSON (context NAME).` Without a server, it shows the local database that Taskman uses. `taskman auth logout` revokes the token and removes it. The context stays, so `taskman auth login` with no options logs in to it again.
+The command opens a browser. You sign in with your Google account, and the CLI saves its own token for this computer: a machine login, which does not expire. A new login to the same server revokes the machine login that it replaces. The server becomes the current context, and every later command works through it. `taskman auth status` prints `Logged in to URL as PERSON (context NAME).` Without a server, it shows the local database that Taskman uses. `taskman auth logout` revokes the token and removes it. The context stays, so `taskman auth login` with no options logs in to it again.
 
 On a machine without a browser, for example a cloud virtual machine:
 
-1. On any computer, open `https://taskman.example.com/auth/token` and sign in. The page shows a personal access token one time.
+1. On any computer, open the Tokens page `https://taskman.example.com/tokens` (account menu > **Tokens**) and sign in. Select **New token** and give it a name. The page shows a personal access token one time. On a computer that is logged in, `taskman config token create NAME` prints one instead.
 2. On the machine, run `taskman auth login --server https://taskman.example.com --with-token` and paste the token.
 
 An agent cloud environment sets `TASKMAN_SERVER_URL` and `TASKMAN_TOKEN` instead, as [Connect an agent cloud environment](#connect-an-agent-cloud-environment) shows. `TASKMAN_TOKEN` wins over a saved login.
 
-The person of the token is the author of each change. With `--actor claude`, the author is `claude for ada@example.com`. Taskman reads `TASKMAN_SERVER_URL` and `TASKMAN_TOKEN` from the environment only, never from a `.env` file. The address must start with `https://`, unless the server runs on the same computer. The CLI keeps its tokens in `~/.config/taskman/credentials.json`, which only you can read. A token expires after 90 days.
+The person of the token is the author of each change. With `--actor claude`, the author is `claude for ada@example.com`. Taskman reads `TASKMAN_SERVER_URL` and `TASKMAN_TOKEN` from the environment only, never from a `.env` file. The address must start with `https://`, unless the server runs on the same computer. The CLI keeps its tokens in `~/.config/taskman/credentials.json`, which only you can read. A machine login does not expire. A personal access token expires after 90 days.
 
 ### Use several servers
 
@@ -268,14 +268,23 @@ A login file from an earlier CLI names one server. The first command creates `co
 
 ### Manage your tokens
 
-Each login, each `/auth/token` page and each token of an operator is a separate token. To see your tokens and to stop one that you no longer use, or that someone else may have:
+Each token has a kind:
+
+- Machine login: `taskman auth login` through the browser makes it. Its name is the `--label` value or the host name. It does not expire. It is valid until you revoke it or run `taskman auth logout`.
+- Personal access token: you make it on purpose, with a name. It expires 90 days after you make it.
+- Browser session: the browser gets it when you sign in to the workspace UI. It expires after 30 days. **Sign out** revokes it.
+
+The account menu of the workspace UI (your name in the sidebar, or the person icon on a phone) leads to the Tokens page, `https://taskman.example.com/tokens`. The page lists your tokens with name, kind, created, last used, expires and revoked, and marks the session of this browser. **New token** makes a personal access token and shows its value one time, with a copy button. **Revoke** stops a token at any time; revoking the session of this browser signs it out.
+
+The CLI acts on the same tokens on the server of the current context:
 
 ```bash
-taskman token list          # ID, label, created, expires, last used, revoked
-taskman token revoke 7      # the next request with token 7 is refused
+taskman config token list               # ID, name, kind, created, last used, expires, revoked; --json for the API fields
+taskman config token create build-vm    # a personal access token; prints only the token, one time
+taskman config token revoke 7           # the next request with token 7 is refused
 ```
 
-The `/auth/token` page shows the same list after you sign in, with a Revoke button for each token. The buttons work for 10 minutes after the sign-in. You see and revoke only your own tokens. No command or page shows the value of a token again. When you revoke the token that this computer uses, the next command fails with "refused the token": log in again.
+You see and revoke only your own tokens. No command or page shows the value of a token again. When you revoke the token that this computer uses, the next command fails with "refused the token": log in again.
 
 ### Connect an agent cloud environment
 
@@ -284,7 +293,7 @@ A cloud agent session starts without the CLI, the server address and a token. Se
 1. Network access: allow the exact host of the server, for example `taskman.example.com`. Do not allow a wildcard such as `*.run.app`, because it opens every service in that domain. Allow all HTTP methods: the CLI sends each change as a POST request.
 2. Setup step: install the CLI with the `uv tool install` command in [Install and start](#install-and-start).
 3. `TASKMAN_SERVER_URL`: set the server address as a plain variable, for example `https://taskman.example.com`. The address is not a secret.
-4. Token: on your computer, open `https://taskman.example.com/auth/token` and sign in. The page shows a token one time. Give it to the environment in one of two ways:
+4. Token: on your computer, make a personal access token on the Tokens page `https://taskman.example.com/tokens`, or run `taskman config token create NAME`. Taskman shows the token one time. Give it to the environment in one of two ways:
    - The platform proxy adds the token to each request: save the token as a network secret for the host. For a Claude Code network secret, use the header `Authorization` and the prefix `Bearer`. Then set the plain variable `TASKMAN_TOKEN=proxy-injected`. The proxy replaces this placeholder.
    - The platform has no such proxy: save the token in the secret store of the platform as `TASKMAN_TOKEN`.
 5. Check: in a new session, run `taskman auth status`. It must print `Logged in to https://taskman.example.com as <person>`. Any other output means that a setting is missing or wrong.
@@ -302,7 +311,7 @@ The lines below give the mechanism of each platform on Nov 15, 2026. They are no
 
 ### Turn on browser login
 
-Browser login signs people in to the CLI, to the `/auth/token` page and to the workspace UI of the server. It needs a Google OAuth (Open Authorization) client of type "Web application". Create it on the Clients page of Google Auth Platform in the Google Cloud console, as [Google sign-in client and secret](docs/deploy-gcp.md#google-sign-in-client-and-secret) shows. Add `<public address>/auth/callback` as an authorized redirect URI (Uniform Resource Identifier). Then start the server with:
+Browser login signs people in to the CLI and to the workspace UI of the server, with its Tokens page. It needs a Google OAuth (Open Authorization) client of type "Web application". Create it on the Clients page of Google Auth Platform in the Google Cloud console, as [Google sign-in client and secret](docs/deploy-gcp.md#google-sign-in-client-and-secret) shows. Add `<public address>/auth/callback` as an authorized redirect URI (Uniform Resource Identifier). Then start the server with:
 
 | Variable | Value |
 | --- | --- |
