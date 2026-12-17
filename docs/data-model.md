@@ -158,7 +158,7 @@ The location of an item is `<backend>:<key>`, for example `sqlite:TM-42`. The `p
 ## Out of scope
 
 - Custom workflow states, sprints, estimates and due dates.
-- Permissions. Each person with a valid token reads and changes every project.
+- Permissions. Each person with a valid token reads and changes every project. Only administrators (`TASKMAN_ADMINS`) manage the tokens of other people.
 - Attachments.
 - Changing or deleting comments.
 - Import from `tasks/` files. SQL storage starts empty (decision D4, confirmed on Nov 9, 2026).

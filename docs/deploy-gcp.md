@@ -437,9 +437,15 @@ Each person logs in from a computer with a browser, as [First login from a compu
 
 Each person lists, creates and revokes their own tokens with `taskman config token list`, `taskman config token create NAME` and `taskman config token revoke ID`, or on the Tokens page. [Manage your tokens](../README.md#manage-your-tokens) in the README gives the steps.
 
+### Administrators
+
+An administrator manages the tokens of all people: on the Admin page `PUBLIC_URL/admin`, or with `taskman config token list --all`, `taskman config token create [NAME] --person PERSON` and `taskman config token revoke ID --any-person`. An administrator issues a personal access token for a person, valid for 90 days, and revokes any token. A token for a new name adds that person. Other people get an authorization error.
+
+Set `ADMINS` in your configuration file: a comma-separated list of person names, without spaces. For a person who signs in with Google, the name is the email address, for example `ADMINS=ana@example.com`. `deploy.sh` passes the list to the service as `TASKMAN_ADMINS`. The server compares the names without case. An empty `ADMINS` is allowed and means no administrator. To change the list, change `ADMINS` and [apply the change](#change-the-configuration): the server reads the list when it starts.
+
 ## Run operator commands
 
-`taskman token create --database` opens the database directly and creates a personal access token for any person. No command lists or revokes the tokens of another person: an operator who must stop another person's token has no command for it until an administrator command exists. Run it on your computer through the [Cloud SQL Auth Proxy version 2](https://github.com/GoogleCloudPlatform/cloud-sql-proxy), with [uv](https://docs.astral.sh/uv/), a checkout of this repository and your configuration file. You need the roles Cloud SQL Client and Secret Manager Secret Accessor; the Owner role has them. The proxy uses your Application Default Credentials: run `gcloud auth application-default login` one time.
+`taskman token create --database` opens the database directly and creates a personal access token for any person. Use it when the server has no administrator yet, or in an emergency; an [administrator](#administrators) manages the tokens of other people through the server. Run it on your computer through the [Cloud SQL Auth Proxy version 2](https://github.com/GoogleCloudPlatform/cloud-sql-proxy), with [uv](https://docs.astral.sh/uv/), a checkout of this repository and your configuration file. You need the roles Cloud SQL Client and Secret Manager Secret Accessor; the Owner role has them. The proxy uses your Application Default Credentials: run `gcloud auth application-default login` one time.
 
 ```bash
 source ~/.config/taskman/gcp.env

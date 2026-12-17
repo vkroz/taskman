@@ -254,9 +254,21 @@ ENVIRONMENT
   menu) shows the same list, makes personal access tokens and revokes
   tokens. On a machine without a browser, make a personal access token there
   or with `taskman config token create`, then run `taskman auth login
-  --with-token` on that machine. Nobody sees or revokes another person's
-  tokens through the server, and no command or page shows a token's value
-  again. `taskman token create --person NAME` writes a personal access token
+  --with-token` on that machine. No command or page shows a token's value
+  again.
+
+  ADMINISTRATORS. Only the persons in the server setting TASKMAN_ADMINS see
+  and revoke the tokens of other people, on the Admin page (SERVER/admin) or
+  with these commands. Other people get an authorization error (exit code 1).
+
+    taskman config token list --all              each person and their tokens
+    taskman config token create [NAME] --person PERSON
+                                                 a 90-day personal access token
+                                                 for PERSON; a new name adds
+                                                 the person
+    taskman config token revoke ID --any-person  revoke the token of anyone
+
+  `taskman token create --person NAME` writes a personal access token
   into the database of the storage settings, on the machine of the server.
   With a server set, it needs `--database`.
 

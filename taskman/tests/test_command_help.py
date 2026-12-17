@@ -69,7 +69,11 @@ def test_help_documents_self_service_tokens() -> None:
                     "taskman config token revoke ID"):
         assert command in text
     assert "The Tokens page of the workspace UI (SERVER/tokens, also in the account menu)" in text
-    assert "Nobody sees or revokes another person's tokens" in text
+    assert "Nobody sees or revokes another person's tokens" not in text
+    assert "Only the persons in the server setting TASKMAN_ADMINS see and revoke the tokens of other people" in text
+    for command in ("taskman config token list --all", "taskman config token create [NAME] --person PERSON",
+                    "taskman config token revoke ID --any-person"):
+        assert command in text
     assert "token list" not in text.replace("config token list", "")
     assert "token revoke" not in text.replace("config token revoke", "")
     assert "/auth/token" not in text and "valid for 90 days" not in text

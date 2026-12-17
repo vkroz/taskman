@@ -164,7 +164,7 @@ taskmanctl serve                            # listens on 127.0.0.1 and the port 
 
 Open the server address, here `http://127.0.0.1:8080`, in a browser for the workspace UI. Without [browser login](#turn-on-browser-login), the page asks for a token: paste one from `taskman token create`. The browser gets a session token of its own for 30 days; **Sign out** revokes it.
 
-`taskmanctl serve --host 0.0.0.0` accepts calls from other machines. Each person sees and revokes only their own tokens, on the Tokens page or with `taskman config token`, as [Manage your tokens](#manage-your-tokens) shows. No command lists or revokes the tokens of another person.
+`taskmanctl serve --host 0.0.0.0` accepts calls from other machines. Each person sees and revokes their own tokens, on the Tokens page or with `taskman config token`, as [Manage your tokens](#manage-your-tokens) shows. Only an administrator, named in `TASKMAN_ADMINS`, manages the tokens of other people.
 
 ### Storage settings
 
@@ -209,7 +209,7 @@ TASKMAN_DB_PASSWORD=<the value of the secret>
 
 ### The local server of `taskmanctl init`
 
-`taskmanctl init` keeps the files of the local server in `~/.local/share/taskman/server/`: the Docker Compose file, `.env` with the build source and the port, and the database password in `secrets/db_password`. The Compose stack runs Postgres 16, the schema upgrade and the server. The server connects to Postgres through a unix socket, as on Cloud Run. Docker restarts the stack when Docker starts. `taskmanctl` controls it:
+`taskmanctl init` keeps the files of the local server in `~/.local/share/taskman/server/`: the Docker Compose file, `.env` with the build source, the port and the administrator, and the database password in `secrets/db_password`. The Compose stack runs Postgres 16, the schema upgrade and the server. The server connects to Postgres through a unix socket, as on Cloud Run. Docker restarts the stack when Docker starts. `taskmanctl` controls it:
 
 ```sh
 taskmanctl status                # the state of Postgres and the server, and the workspace UI address
@@ -285,6 +285,16 @@ taskman config token revoke 7           # the next request with token 7 is refus
 ```
 
 You see and revoke only your own tokens. No command or page shows the value of a token again. When you revoke the token that this computer uses, the next command fails with "refused the token": log in again.
+
+An administrator of the server manages the tokens of all people. The server setting `TASKMAN_ADMINS` names the administrators: a comma-separated list of person names, which are email addresses for people who sign in with Google. `taskmanctl init` makes you the administrator of the local server; it writes `TASKMAN_ADMINS` in `~/.local/share/taskman/server/.env` and keeps a value that you change there. The account menu of an administrator leads to the Admin page, `https://taskman.example.com/admin`. It lists each person and their tokens, issues a personal access token for a person, and revokes any token. The CLI does the same:
+
+```bash
+taskman config token list --all                     # each person and their tokens; --json for the API fields
+taskman config token create ci --person ada@example.com   # a 90-day token for Ada; a new name adds the person
+taskman config token revoke 7 --any-person          # revoke token 7 of any person
+```
+
+Another person gets the error "Only an administrator can manage the tokens of other people."
 
 ### Connect an agent cloud environment
 
@@ -411,7 +421,7 @@ Then paste the new token into the browser. If you ran `docker compose down -v` f
 
 **Why does `taskmanctl init` run again without error after a successful run?** `init` is safe to repeat. It rebuilds the image, keeps the database password, the port and the login, and upgrades the schema. It does not delete data.
 
-**Where does `taskmanctl init` keep its files?** In `~/.local/share/taskman/server/`: `compose.yaml`, `.env` (the build source and the port) and `secrets/db_password`. The data is in the Docker volume `taskman_db-data`. [The local server of `taskmanctl init`](#the-local-server-of-taskmanctl-init) lists the commands to manage it.
+**Where does `taskmanctl init` keep its files?** In `~/.local/share/taskman/server/`: `compose.yaml`, `.env` (the build source, the port and the administrator) and `secrets/db_password`. The data is in the Docker volume `taskman_db-data`. [The local server of `taskmanctl init`](#the-local-server-of-taskmanctl-init) lists the commands to manage it.
 
 ## Develop Taskman
 
