@@ -16,6 +16,7 @@ import typer
 
 from taskman.commands import init as setup
 from taskman.commands.init import InitError
+from taskman.storage.credentials import load_credentials, save_login, saved_token
 
 NOT_SET_UP = "The local Taskman server is not set up. Run: taskmanctl init"
 
@@ -67,6 +68,14 @@ def _set_port(folder, port: int) -> None:
     path.write_text("\n".join([*lines, f"TASKMAN_PORT={port}"]) + "\n", encoding="utf-8")
 
 
+def _move_login(old: str, new: str) -> None:
+    """Move the saved CLI login of the local server to its new address. The local server has no browser login."""
+    token = saved_token(old)
+    if load_credentials().get("server") == old and token:
+        save_login(new, token)
+        typer.echo(f"The CLI login moves to {new}.")
+
+
 def _fail(exc: InitError) -> None:
     typer.echo(f"Error: {exc}", err=True)
     raise typer.Exit(1) from None
@@ -79,8 +88,7 @@ def _start(foreground: bool, port: int | None) -> None:
     if port is not None and port != current:
         setup.check_port(port, folder)
         _set_port(folder, port)
-        typer.echo(f"The server port is now {port}. The CLI login names {_address(current)}: "
-                   f"run taskman auth login --server {_address(port)}.", err=True)
+        _move_login(_address(current), _address(port))
         current = port
     elif _states(folder).get("server", "").startswith("running") and not foreground:
         typer.echo(f"The local Taskman server already runs at {_address(current)}.")

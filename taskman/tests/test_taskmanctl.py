@@ -9,6 +9,7 @@ from taskman.cli import app as taskman_app
 from taskman.commands import init as setup
 from taskman.commands import stack
 from taskman.ctl import app
+from taskman.storage.credentials import load_credentials, save_login
 
 UP_DB = ["compose", "up", "--detach", "--wait", "db"]
 UP_SERVER = ["compose", "up", "--detach", "--wait", "--no-deps", "server"]
@@ -98,12 +99,23 @@ def test_start_in_the_foreground_stays_attached_to_the_server(docker, stack_fold
     assert "Press Ctrl+C to stop it." in result.output
 
 
-def test_start_on_another_port_writes_it_for_the_next_start(docker, stack_folder):
+def test_start_on_another_port_writes_it_and_moves_the_local_login(docker, stack_folder):
+    save_login("http://127.0.0.1:8090", "tmn_local")
     result = run("start", "--port", "8095")
     assert result.exit_code == 0, result.output
     assert "TASKMAN_PORT=8095" in (stack_folder / ".env").read_text()
     assert "TASKMAN_BUILD_CONTEXT=/src/taskman" in (stack_folder / ".env").read_text()
-    assert "run taskman auth login --server http://127.0.0.1:8095" in result.output
+    assert "The CLI login moves to http://127.0.0.1:8095." in result.output
+    assert load_credentials()["server"] == "http://127.0.0.1:8095"
+    assert load_credentials()["tokens"]["http://127.0.0.1:8095"] == "tmn_local"
+
+
+def test_start_on_another_port_keeps_the_login_to_another_server(docker, stack_folder):
+    save_login("https://taskman.example.com", "tmn_remote")
+    result = run("start", "--port", "8095")
+    assert result.exit_code == 0, result.output
+    assert load_credentials()["server"] == "https://taskman.example.com"
+    assert "moves" not in result.output
 
 
 def test_start_refuses_a_port_that_another_program_holds(docker, stack_folder, monkeypatch):
