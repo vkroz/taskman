@@ -255,7 +255,9 @@ ENVIRONMENT
   On the machine of the server, an operator runs `taskmanctl token create
   --person NAME`, `taskmanctl token list` and `taskmanctl token revoke ID`.
   They open the server's database directly and reach the tokens of every
-  person, for example before the server has an administrator.
+  person, for example before the server has an administrator. On the
+  computer of the local server of `taskmanctl init`, they do not open the
+  database in Docker: use `taskman config token create` there.
 """
 
 

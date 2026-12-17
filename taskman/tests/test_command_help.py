@@ -85,6 +85,8 @@ def test_help_documents_self_service_tokens() -> None:
     assert "Nobody sees or revokes another person's tokens" not in text
     assert "Only the administrators that the server names see and revoke the tokens of other people" in text
     assert "`taskmanctl token create --person NAME`, `taskmanctl token list` and `taskmanctl token revoke ID`" in text
+    assert ("On the computer of the local server of `taskmanctl init`, they do not open the database in Docker: "
+            "use `taskman config token create` there.") in text
     for command in ("taskman config token list --all", "taskman config token create [NAME] --person PERSON",
                     "taskman config token revoke ID --any-person"):
         assert command in text

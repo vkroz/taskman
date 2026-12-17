@@ -27,7 +27,7 @@ You need:
 
    `taskmanctl init` builds the server image from the same commit as the CLI. It starts Postgres and the server in Docker on `http://127.0.0.1:8080` and creates the database. It saves a login for the CLI and prints a token for the browser. The first run takes a few minutes. The data stays in a Docker volume.
 
-3. Open `http://127.0.0.1:8080` and paste the token that `taskmanctl init` printed. The browser keeps its session for 30 days. Later, `taskmanctl status` shows whether the local server runs and prints the address of the workspace UI.
+3. Open `http://127.0.0.1:8080` and paste the token that `taskmanctl init` printed. The browser keeps its session for 30 days. To sign in again or in another browser, see [Troubleshooting](#troubleshooting). Later, `taskmanctl status` shows whether the local server runs and prints the address of the workspace UI.
 
 4. Install the plugin for your coding tools. Choose one platform, or repeat `--platform` for both.
 
@@ -162,7 +162,7 @@ taskmanctl token create --person "Ada"      # prints a personal access token one
 taskmanctl serve                            # listens on 127.0.0.1 and the port in PORT, or 8080
 ```
 
-Open the server address, here `http://127.0.0.1:8080`, in a browser for the workspace UI. Without [browser login](#turn-on-browser-login), the page asks for a token: paste one from `taskmanctl token create`. The browser gets a session token of its own for 30 days; **Sign out** revokes it.
+Open the server address, here `http://127.0.0.1:8080`, in a browser for the workspace UI. Without [browser login](#turn-on-browser-login), the page asks for a token: paste one from `taskmanctl token create`. For the local server of `taskmanctl init`, use `taskman config token create NAME`: `taskmanctl token` on your computer does not open the database in Docker. The browser gets a session token of its own for 30 days; **Sign out** revokes it.
 
 `taskmanctl serve --host 0.0.0.0` accepts calls from other machines. Each person sees and revokes their own tokens, on the Tokens page or with `taskman config token`, as [Manage your tokens](#manage-your-tokens) shows. Only an administrator, named in `TASKMAN_ADMINS`, manages the tokens of other people through the server. On the machine of the server, `taskmanctl token list` lists the tokens of every person and `taskmanctl token revoke ID` revokes any token; both open the database directly.
 
@@ -350,6 +350,8 @@ taskmanctl init
 ```
 
 To delete that data instead, run `docker volume rm taskman_db-data`.
+
+**The browser shows "Sign in to Taskman" and asks for a token.** Each browser needs its own sign-in, and so does each host name: `localhost:8080` and `127.0.0.1:8080` keep separate sessions. The CLI keeps working, because it uses its own login. On a computer where `taskman auth status` prints `Logged in`, run `taskman config token create browser`, and paste the token that it prints. Do not use `taskmanctl token create` for the local server of `taskmanctl init`: on your computer, it does not open the database in Docker.
 
 **A command says that no Taskman server is set.** The CLI works only through a server. Log in to one with `taskman auth login --server URL`, or run `taskmanctl init` for a local server. Earlier versions of Taskman kept work items in `~/.local/share/taskman/taskman.db`, without a server; the CLI no longer reads that file. `taskmanctl init` does not copy the items of that file to the server.
 
