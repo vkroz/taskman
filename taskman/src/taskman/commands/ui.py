@@ -363,8 +363,10 @@ def ui_post(store: Store, path: str, data: dict) -> tuple[int, dict[str, Any]]:
 
 def _project_field_error(key: Any, name: Any) -> tuple[str, str] | None:
     """The field and the text of the New project dialog for a key or a name that the rules refuse."""
-    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 200:
-        return "name", "Enter a name." if not isinstance(name, str) or not name.strip() else "A name has 1 to 200 characters."
+    if not isinstance(name, str) or not name.strip():
+        return "name", "Enter a name."
+    if len(name.strip()) > 200:
+        return "name", "A name has 1 to 200 characters."
     if isinstance(key, str) and key[:1].isdigit():
         return "key", "A key starts with a letter."
     if not isinstance(key, str) or not lifecycle._PROJECT_KEY.fullmatch(key):

@@ -193,6 +193,7 @@ def test_create_a_project_without_items(api, store):
 @pytest.mark.parametrize(("key", "name", "field", "text"), [
     ("OPS", "", "name", "Enter a name."),
     ("OPS", "   ", "name", "Enter a name."),
+    ("OPS", "x" * 201, "name", "A name has 1 to 200 characters."),
     ("1AB", "Name", "key", "A key starts with a letter."),
     ("A", "Name", "key", "A key has 2 to 10 letters or digits."),
     ("ab", "Name", "key", "A key has 2 to 10 letters or digits."),
