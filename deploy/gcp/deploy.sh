@@ -103,6 +103,10 @@ if [[ -n ${GOOGLE_CLIENT_ID:-} ]]; then
   fi
   service_secrets+=",TASKMAN_GOOGLE_CLIENT_SECRET=$SECRET_GOOGLE_CLIENT:latest"
 fi
+# The administrators manage the tokens of all people. Without ADMINS, the server has none.
+if [[ -n ${ADMINS:-} ]]; then
+  service_env+=("TASKMAN_ADMINS=$ADMINS")
+fi
 
 if [[ -z $image ]]; then
   if [[ -n $(git -C "$root" status --porcelain) ]]; then

@@ -176,7 +176,11 @@ def init(
 
         (folder / "compose.yaml").write_text(
             resources.files("taskman.local").joinpath("compose.yaml").read_text(encoding="utf-8"), encoding="utf-8")
-        (folder / ".env").write_text(f"TASKMAN_BUILD_CONTEXT={context}\nTASKMAN_PORT={port}\n", encoding="utf-8")
+        # The administrator of the local server is the local person. A value that the person set in .env stays,
+        # also an empty one.
+        admins = settings["TASKMAN_ADMINS"] if "TASKMAN_ADMINS" in settings else person_name()
+        (folder / ".env").write_text(
+            f"TASKMAN_BUILD_CONTEXT={context}\nTASKMAN_PORT={port}\nTASKMAN_ADMINS={admins}\n", encoding="utf-8")
         password = folder / "secrets" / "db_password"
         if not password.is_file():
             check_no_old_database(folder, password)

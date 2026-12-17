@@ -57,7 +57,8 @@ def test_init_starts_the_stack_saves_a_login_and_prints_the_ui_token(docker):
     folder = module.server_dir()
     assert (folder / "compose.yaml").read_text().startswith("# Local Taskman stack")
     assert (folder / ".env").read_text() == (
-        "TASKMAN_BUILD_CONTEXT=https://github.com/vkroz/taskman.git#abc:taskman\nTASKMAN_PORT=8080\n")
+        "TASKMAN_BUILD_CONTEXT=https://github.com/vkroz/taskman.git#abc:taskman\nTASKMAN_PORT=8080\n"
+        "TASKMAN_ADMINS=ada@example.com\n")
     assert len((folder / "secrets/db_password").read_text().strip()) >= 24
     assert ["compose", "up", "--detach", "--build", "--wait"] in docker.calls
     assert ["compose", "run", "--rm", "--no-deps", "--entrypoint", "taskman", "server", "token", "create",
@@ -192,6 +193,54 @@ def test_the_packaged_compose_file_publishes_the_port_of_init():
     text = resources.files("taskman.local").joinpath("compose.yaml").read_text()
     assert '"127.0.0.1:${TASKMAN_PORT:-8080}:8080"' in text
     assert "build: ${TASKMAN_BUILD_CONTEXT:?run taskmanctl init}" in text
+
+
+def test_the_packaged_compose_file_gives_the_server_the_administrators_of_init():
+    from importlib import resources
+
+    from ruamel.yaml import YAML
+
+    stack = YAML(typ="safe").load(resources.files("taskman.local").joinpath("compose.yaml").read_text())
+    environment = stack["services"]["server"]["environment"]
+    assert environment["TASKMAN_ADMINS"] == "${TASKMAN_ADMINS:-}"
+    # The server keeps the database settings of the shared block.
+    assert environment["TASKMAN_DB_SOCKET"] == "/cloudsql/local"
+
+
+def _env():
+    return module.read_env(module.server_dir() / ".env")
+
+
+def test_init_writes_the_administrator_before_it_starts_the_stack(docker, monkeypatch):
+    written = []
+    original = docker.__call__
+
+    def up(args, cwd, capture=False):
+        if args[:2] == ["compose", "up"]:
+            written.append(_env().get("TASKMAN_ADMINS"))
+        return original(args, cwd, capture)
+
+    monkeypatch.setattr(module, "docker", up)
+    assert run().exit_code == 0
+    assert written == ["ada@example.com"]
+
+
+def test_init_adds_the_administrator_to_the_settings_of_an_earlier_init(docker):
+    folder = module.server_dir()
+    folder.mkdir(parents=True)
+    (folder / ".env").write_text("TASKMAN_BUILD_CONTEXT=/old\nTASKMAN_PORT=8080\n")
+    assert run().exit_code == 0
+    assert _env()["TASKMAN_ADMINS"] == "ada@example.com"
+
+
+@pytest.mark.parametrize("value", ["ops@example.com,ada@example.com", ""])
+def test_a_second_init_keeps_the_administrators_that_the_person_set(docker, value):
+    assert run().exit_code == 0
+    path = module.server_dir() / ".env"
+    path.write_text(path.read_text().replace("TASKMAN_ADMINS=ada@example.com", f"TASKMAN_ADMINS={value}"))
+    docker.published = "127.0.0.1:8080"
+    assert run().exit_code == 0
+    assert _env()["TASKMAN_ADMINS"] == value
 
 
 def test_init_on_another_port_moves_the_current_context_local_without_switch(docker):
