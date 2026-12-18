@@ -43,8 +43,16 @@ def comment(
     body_file: str | None = typer.Option(None, "--body-file", help="Evidence or context; - reads stdin."),
     result: str | None = typer.Option(None, "--result", help="Verification: pass, fail, or blocked. Review: pass or fail."),
     actor: str | None = typer.Option(None, "--actor", help="Author of the comment. Default: the person of the token."),
+    edit: int | None = typer.Option(None, "--edit", help="ID of your own comment of kind comment: replace its text."),
+    delete: int | None = typer.Option(None, "--delete", help="ID of your own comment of kind comment: delete it."),
 ) -> None:
-    """Add an attributed comment without replacing another agent's context. `record` is an alias."""
+    """Add an attributed comment without replacing another agent's context. `record` is an alias.
+
+    With --edit or --delete, change your own comment of kind comment instead.
+    """
+    if edit is not None or delete is not None:
+        _change_comment(item_id, edit, delete, kind, reply_to, result, body, body_file, actor)
+        return
     if kind is None and reply_to is None:
         raise typer.BadParameter("give --kind, or --reply-to for a reply", param_hint="'--kind'")
     if (body is None) == (body_file is None):
@@ -59,6 +67,33 @@ def comment(
     with reported():
         lifecycle.record(store, item_id, kind, author, text, result, **extra)
     typer.echo(f"Recorded {kind}: {item_id}")
+
+
+def _change_comment(item_id: str, edit: int | None, delete: int | None, kind: str | None, reply_to: int | None,
+                    result: str | None, body: str | None, body_file: str | None, actor: str | None) -> None:
+    """Edit or delete an own comment. The author of the change is --actor or the person of the token."""
+    option = "--edit" if edit is not None else "--delete"
+    if edit is not None and delete is not None:
+        raise typer.BadParameter("give --edit or --delete, not both", param_hint="'--edit'")
+    for name, value in (("--kind", kind), ("--reply-to", reply_to), ("--result", result)):
+        if value is not None:
+            raise typer.BadParameter(f"{option} takes no {name}", param_hint=f"'{option}'")
+    store = open_store()
+    if actor:
+        store.actor = actor
+    if delete is not None:
+        if body is not None or body_file is not None:
+            raise typer.BadParameter("--delete takes no --body or --body-file", param_hint="'--delete'")
+        with reported():
+            lifecycle.delete_comment(store, item_id, delete)
+        typer.echo(f"Deleted comment {delete}: {item_id}")
+        return
+    if (body is None) == (body_file is None):
+        raise typer.BadParameter("give exactly one of --body and --body-file")
+    text = body if body is not None else read_body(body_file)
+    with reported():
+        lifecycle.edit_comment(store, item_id, edit, text)
+    typer.echo(f"Edited comment {edit}: {item_id}")
 
 
 def assign(

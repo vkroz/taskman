@@ -34,6 +34,26 @@ def test_a_read_after_the_cursor_gives_only_new_comments_and_changes(env):
     assert _since(key, news["cursor"])["comments"] == []
 
 
+def test_a_read_after_the_cursor_gives_comment_edits_and_deletes(env):
+    key = new("Item")
+    comment(key, "comment", "Old question.", actor="alice")
+    item = json.loads(run("context", key))
+    cursor, changed = item["cursor"], item["item"]["frontmatter"]["journal"][0]["id"]
+
+    comment(key, "comment", "New question.", actor="alice")
+    run("comment", key, "--edit", changed, "--body", "Edited question.", "--actor", "alice")
+    run("comment", key, "--delete", changed, "--actor", "alice")
+    news = _since(key, cursor)
+    assert [c["text"] for c in news["comments"]] == ["New question."]
+    assert [(c["field"], c["old"], c["new"], c["author"]) for c in news["changes"]] == [
+        ("comment", f"#{changed}", "edited", "alice for Vlad"), ("comment", f"#{changed}", "deleted", "alice for Vlad")]
+    # A delete lowers neither number of the cursor.
+    assert all(int(new_n) >= int(old_n) for new_n, old_n in zip(news["cursor"].split("."), cursor.split(".")))
+    assert (cursor, news["cursor"]) == ("1.1", "2.3")
+    assert "Old question." not in json.dumps(news) and "Edited question." not in json.dumps(news)
+    assert _since(key, news["cursor"])["changes"] == []
+
+
 def test_a_description_change_is_a_note_without_the_text(env):
     key = new("Item", body="Old secret text.\n")
     cursor = json.loads(run("context", key))["cursor"]

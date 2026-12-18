@@ -120,7 +120,7 @@ taskman close TASK_ID
 
 Open requirements may be refined to achieve the agreed outcome. Changes to the description, dependencies, type or children, and new decision or progress comments, invalidate earlier completion evidence. Close requires a current summary, a current passing verification, and completed dependencies and descendants. A recorded pass is the agent's assertion: Taskman does not run tests or prove that assertion.
 
-Closed tasks are immutable. Further changes belong in a new task that references the original key. Comments cannot change or be deleted; summaries supplement them. `discard` removes only an unreferenced draft leaf.
+Closed tasks are immutable. Further changes belong in a new task that references the original key. Only discussion comments (kind `comment`) can change: their owner edits or deletes them with `taskman comment KEY --edit ID` or `--delete ID`. Other comments are evidence and never change; summaries supplement them. `discard` removes only an unreferenced draft leaf.
 
 ## View and check
 

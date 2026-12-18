@@ -256,7 +256,7 @@ def _unchanged_ok(change) -> dict:
 
 
 UI_POSTS = ('/api/items', '/api/query', '/api/edit', '/api/discard', '/api/reorder', '/api/comment', '/api/assign',
-            '/api/label', '/api/fields', '/api/move', '/api/repositories', '/api/pull_requests', '/api/finalize',
+            '/api/comment/edit', '/api/comment/delete', '/api/label', '/api/fields', '/api/move', '/api/repositories', '/api/pull_requests', '/api/finalize',
             '/api/projects')
 # The errors that a UI request answers with 400 and the message.
 UI_ERRORS = (ValueError, StorageError, OSError, TypeError, KeyError)
@@ -290,6 +290,19 @@ def ui_post(store: Store, path: str, data: dict) -> tuple[int, dict[str, Any]]:
                 if not isinstance(text, str) or not text.strip():
                     raise ValueError('Enter the comment text')
                 lifecycle.record(store, item_id, kind, author, text, result_value, reply_to)
+                result = {'ok': True}
+            elif path in ('/api/comment/edit', '/api/comment/delete'):
+                # The author of the change is the person of the browser session: only the owner may change it.
+                comment_id = data.get('comment')
+                if isinstance(comment_id, bool) or not isinstance(comment_id, int):
+                    raise ValueError('Select a comment ID')
+                if path == '/api/comment/edit':
+                    text = data.get('text')
+                    if not isinstance(text, str) or not text.strip():
+                        raise ValueError('Enter the comment text')
+                    lifecycle.edit_comment(store, item_id, comment_id, text)
+                else:
+                    lifecycle.delete_comment(store, item_id, comment_id)
                 result = {'ok': True}
             elif path == '/api/assign':
                 assignee = data.get('assignee') or None
@@ -342,7 +355,8 @@ def ui_post(store: Store, path: str, data: dict) -> tuple[int, dict[str, Any]]:
                 if not isinstance(data.get('id'), str):
                     raise ValueError('Select a valid task ID')
                 result = {'order': reorder_item(store, item_id, position)}
-            if status == 200 and path in ('/api/edit', '/api/comment', '/api/assign', '/api/label', '/api/fields',
+            if status == 200 and path in ('/api/edit', '/api/comment', '/api/comment/edit', '/api/comment/delete',
+                                          '/api/assign', '/api/label', '/api/fields',
                                           '/api/move', '/api/repositories', '/api/pull_requests', '/api/finalize'):
                 result['row'] = _row(*_snapshot(store), item_id)
         return status, result

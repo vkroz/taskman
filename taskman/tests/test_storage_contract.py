@@ -620,16 +620,139 @@ def test_edit_without_a_description_keeps_it(store):
     assert store.get(finalized).body == "Item spec.\n"
 
 
-def test_comments_cannot_change_or_be_removed(store, sql_only):
+def test_the_store_allows_only_an_edit_or_a_delete_of_a_discussion_comment(store, sql_only):
     item = store.get(_new(store, "Item"))
     lifecycle.record(store, item.id, "decision", "pytest", "first")
+    lifecycle.record(store, item.id, "comment", "pytest", "second")
     stored = store.get(item.id)
-    altered = {**stored.metadata, "journal": [{**stored.metadata["journal"][0], "text": "rewritten"}]}
-    with pytest.raises(StorageError, match="comments cannot change"):
-        store.save(item.id, altered, stored.body)
-    with pytest.raises(StorageError, match="comments cannot change"):
-        store.save(item.id, {**stored.metadata, "journal": []}, stored.body)
+    decision, discussion = stored.metadata["journal"]
+
+    def save(*entries):
+        store.save(item.id, {**stored.metadata, "journal": list(entries)}, stored.body)
+
+    refused = [
+        [{**decision, "text": "rewritten", "edited": True}, discussion],  # another kind
+        [decision, {**discussion, "text": "rewritten"}],  # no edited mark
+        [decision, {**discussion, "text": " ", "edited": True}],  # empty text
+        [decision, {**discussion, "text": "x", "deleted": True}],  # a delete keeps text
+        [decision, {**discussion, "actor": "mallory", "text": "x", "edited": True}],  # another field
+        [decision, {**discussion, "revision": 9, "text": "x", "edited": True}],
+        [decision],  # removed
+        [],
+    ]
+    for journal in refused:
+        with pytest.raises(StorageError, match="comment"):
+            save(*journal)
     assert store.get(item.id).metadata["journal"] == stored.metadata["journal"]
+    save(decision, {**discussion, "text": "", "deleted": True})
+    stored = store.get(item.id)
+    deleted = stored.metadata["journal"][1]
+    with pytest.raises(StorageError, match="until it is deleted"):
+        save(decision, {**deleted, "text": "back", "edited": True})
+
+
+def _discussion(store, item_id, text="A question", actor="pytest", reply_to=None) -> int:
+    lifecycle.record(store, item_id, "comment", actor, text, reply_to=reply_to)
+    return store.get(item_id).metadata["journal"][-1]["id"]
+
+
+def test_the_owner_edits_and_deletes_a_comment_without_a_new_revision(store, backend):
+    item = _new(store, "Item")
+    root = _discussion(store, item)
+    reply = _discussion(store, item, "An answer", reply_to=root)
+    revision = store.get(item).metadata["revision"]
+
+    edited = lifecycle.edit_comment(store, item, root, "  A better question  ")
+    entry = edited.metadata["journal"][0]
+    assert (entry["text"], entry["edited"], "deleted" in entry, entry["revision"]) == (
+        "A better question", True, False, revision)
+    assert "edited" not in edited.metadata["journal"][1]
+    lifecycle.delete_comment(store, item, root)
+    journal = store.get(item).metadata["journal"]
+    assert [e["id"] for e in journal] == [root, reply]
+    assert (journal[0]["text"], journal[0]["deleted"], journal[0]["edited"]) == ("", True, True)
+    assert (journal[1]["text"], journal[1]["reply_to"]) == ("An answer", root)
+    assert store.get(item).metadata["revision"] == revision
+
+    author = "pytest"
+    changes = [(e["field"], e["old"], e["new"], e["author"]) for e in store.activity(item) if e["field"] == "comment"]
+    assert changes == [("comment", f"#{root}", "edited", author), ("comment", f"#{root}", "deleted", author)]
+    # Neither the earlier nor the edited text stays readable.
+    for text in ("A question", "A better question"):
+        assert text not in str(store.activity(item)) and text not in str(store.get(item).metadata)
+
+
+@pytest.mark.parametrize("kind", ["review", "summary", "verification", "decision", "progress", "handoff"])
+def test_only_a_comment_of_kind_comment_changes(store, kind):
+    item = _new(store, "Item")
+    lifecycle.record(store, item, kind, "pytest", "evidence", lifecycle.KIND_RESULTS.get(kind, (None,))[0])
+    entry = store.get(item).metadata["journal"][-1]
+    for change in (lambda: lifecycle.edit_comment(store, item, entry["id"], "new"),
+                   lambda: lifecycle.delete_comment(store, item, entry["id"])):
+        with pytest.raises(LifecycleError, match=f"has the kind {kind}; only a comment of kind comment can change"):
+            change()
+    assert store.get(item).metadata["journal"][-1] == entry
+
+
+def test_a_comment_of_a_done_item_or_of_another_item_does_not_change(store):
+    item, other = _new(store, "Item"), _new(store, "Other")
+    comment = _discussion(store, item)
+    with pytest.raises(LifecycleError, match=f"comment {comment} is not a comment of {other}"):
+        lifecycle.edit_comment(store, other, comment, "new")
+    with pytest.raises(LifecycleError, match="must not be empty"):
+        lifecycle.edit_comment(store, item, comment, "  ")
+    _closed(store, item)
+    for change in (lambda: lifecycle.edit_comment(store, item, comment, "new"),
+                   lambda: lifecycle.delete_comment(store, item, comment)):
+        with pytest.raises(LifecycleError, match="closed items are immutable"):
+            change()
+    assert store.get(item).metadata["journal"][0]["text"] == "A question"
+
+
+def test_a_deleted_comment_does_not_change_and_takes_replies_only_while_it_has_some(store):
+    item = _new(store, "Item")
+    root = _discussion(store, item)
+    _discussion(store, item, "An answer", reply_to=root)
+    alone = _discussion(store, item, "Alone")
+    for comment in (root, alone):
+        lifecycle.delete_comment(store, item, comment)
+        with pytest.raises(LifecycleError, match=f"comment {comment} is deleted"):
+            lifecycle.edit_comment(store, item, comment, "new")
+        with pytest.raises(LifecycleError, match=f"comment {comment} is deleted"):
+            lifecycle.delete_comment(store, item, comment)
+    joined = _discussion(store, item, "Another answer", reply_to=root)
+    assert store.get(item).metadata["journal"][-1]["reply_to"] == root and joined
+    with pytest.raises(LifecycleError, match=f"comment {alone} is deleted and has no replies"):
+        _discussion(store, item, "Too late", reply_to=alone)
+
+
+def test_only_the_person_of_the_comment_changes_it(store, sql_only):
+    item = _new(store, "Item")
+    own = _discussion(store, item, actor="claude for pytest")
+    foreign = _discussion(store, item, actor="alice")
+    acting = _discussion(store, item, actor="claude for alice")
+    lifecycle.edit_comment(store, item, own, "the person edits what an agent added for them")
+    store.actor = "codex for pytest"
+    lifecycle.delete_comment(store, item, own)
+    for comment in (foreign, acting):
+        with pytest.raises(LifecycleError, match="belongs to alice; only its owner can change it"):
+            lifecycle.edit_comment(store, item, comment, "new")
+        with pytest.raises(LifecycleError, match="belongs to alice"):
+            lifecycle.delete_comment(store, item, comment)
+
+
+def test_a_comment_change_keeps_the_review_gate_of_a_draft_and_its_parent(store):
+    parent = _new(store, "Parent", "feat")
+    child = _new(store, "Child", parent=parent)
+    ready.make_ready(store, child)
+    ready.make_ready(store, parent)
+    revisions = {key: store.get(key).metadata["revision"] for key in (parent, child)}
+    comment = _discussion(store, child)
+    lifecycle.edit_comment(store, child, comment, "changed")
+    lifecycle.delete_comment(store, child, comment)
+    assert {key: store.get(key).metadata["revision"] for key in (parent, child)} == revisions
+    assert lifecycle.finalize(store, child).draft is False
+    assert lifecycle.finalize(store, parent).draft is False
 
 
 # ---- assignee, labels, activity and last change ---------------------------
