@@ -371,10 +371,11 @@ codex plugin marketplace upgrade taskman
 codex plugin add tm@taskman
 ```
 
-**Find what an earlier install left.** Taskman has no `--version` option. These commands show the parts of an install:
+**Find what an earlier install left.** These commands show the parts of an install:
 
 | Command | What it shows |
 | --- | --- |
+| `taskman --version` | The version of the CLI, from `taskman/pyproject.toml` at install time. |
 | `uv tool list --show-version-specifiers` | The source of the CLI. `...taskman.git@main#...` is the production branch. Without `@main`, the CLI came from the default branch of the repository, `staging`. A path is a local checkout. |
 | `cat "$(uv tool dir)"/taskman/lib/python*/site-packages/taskman-*.dist-info/direct_url.json` | The commit of a CLI that uv installed from git, in `commit_id`. |
 | `taskman auth status` | The server of the CLI, from the current context in `~/.config/taskman/config.toml` or from `TASKMAN_SERVER_URL`. |
@@ -463,6 +464,17 @@ uv tool install --force --editable ./taskman
 taskmanctl init
 taskman install --platform codex --platform claude-code --source "$PWD"
 ```
+
+`taskman/pyproject.toml` is the only file that sets the version. `taskman --version` prints the version that was recorded when the CLI was installed, so an edit of `pyproject.toml` shows only after a reinstall. After you change the version, refresh each install:
+
+```sh
+cd taskman && uv sync && cd ..                 # the environment of `uv run`; also updates the version in uv.lock, which CI checks
+uv tool install --force --editable ./taskman   # the `taskman` command on your PATH
+taskmanctl init                                # the local server image
+taskman --version                              # prints the new version
+```
+
+Commit `uv.lock` with the version change: CI runs `uv sync --locked`, which fails when the lock has a different version.
 
 Python code is under `taskman/src/taskman/`; plugin sources are under `plugins/tm/`. Add a platform adapter to the installer to support another coding tool without changing task storage.
 
