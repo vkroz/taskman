@@ -468,7 +468,7 @@ taskman install --platform codex --platform claude-code --source "$PWD"
 `taskman/pyproject.toml` is the only file that sets the version. `taskman --version` prints the version that was recorded when the CLI was installed, so an edit of `pyproject.toml` shows only after a reinstall. After you change the version, refresh each install:
 
 ```sh
-cd taskman && uv sync && cd ..                 # the environment of `uv run`; also updates the version in uv.lock, which CI checks
+cd taskman && uv sync --extra dev --extra postgres --extra ui && cd ..   # the environment of `uv run`; also updates the version in uv.lock, which CI checks
 uv tool install --force --editable ./taskman   # the `taskman` command on your PATH
 taskmanctl init                                # the local server image
 taskman --version                              # prints the new version
