@@ -272,6 +272,7 @@ def test_comment_api_refuses_a_wrong_reply_and_stores_nothing(api, store):
         ({"reply_to": 999999}, "comment 999999 is not a comment of TM-1"),
         ({"reply_to": foreign}, f"comment {foreign} is not a comment of TM-1"),
         ({"reply_to": own, "kind": "decision"}, "a reply has the kind comment"),
+        ({"reply_to": own, "kind": ""}, "a reply has the kind comment"),
         ({"reply_to": str(own)}, "reply_to must be a comment ID"),
         ({"reply_to": True}, "reply_to must be a comment ID"),
     ]

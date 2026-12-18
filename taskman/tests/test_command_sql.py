@@ -180,8 +180,9 @@ def test_a_refused_comment_or_reply_stores_nothing(cli):
     assert f"comment {foreign} is not a comment of TM-1" in cli("comment", "TM-1", "--reply-to", foreign,
                                                                 "--body", "x", code=2)
     assert "is not a comment of TM-1" in cli("comment", "TM-1", "--reply-to", 999999, "--body", "x", code=2)
-    assert "a reply has the kind comment" in cli("comment", "TM-1", "--reply-to", own, "--kind", "decision",
-                                                 "--body", "x", code=2)
+    for kind in ("decision", ""):
+        assert "a reply has the kind comment" in cli("comment", "TM-1", "--reply-to", own, "--kind", kind,
+                                                     "--body", "x", code=2)
     assert [e["text"] for e in _json("context", "TM-1")["item"]["frontmatter"]["journal"]] == ["here"]
 
 

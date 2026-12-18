@@ -260,7 +260,7 @@ def check_entry(kind: str | None, actor: str, result: str | None, reply_to: int 
     if reply_to is not None:
         if isinstance(reply_to, bool) or not isinstance(reply_to, int):
             raise LifecycleError("reply_to must be a comment ID", usage=True)
-        kind = kind or "comment"
+        kind = "comment" if kind is None else kind
         if kind != "comment":
             raise LifecycleError("a reply has the kind comment; omit the kind or give comment", usage=True)
     if kind not in JOURNAL_KINDS:

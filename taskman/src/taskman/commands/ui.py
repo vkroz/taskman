@@ -282,7 +282,7 @@ def ui_post(store: Store, path: str, data: dict) -> tuple[int, dict[str, Any]]:
                     lifecycle.edit(store, item_id, data.get('title'), data.get('body'), data.get('reason'))
                     result = {'ok': True}
             elif path == '/api/comment':
-                kind, result_value = data.get('kind') or None, data.get('result') or None
+                kind, result_value = data.get('kind'), data.get('result') or None
                 reply_to = data.get('reply_to')
                 author = store.actor
                 kind = lifecycle.check_entry(kind, author, result_value, reply_to)
