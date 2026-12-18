@@ -405,6 +405,30 @@ def test_discard_returns_no_item(server):
     assert server.store.items() == []
 
 
+def test_record_passes_reply_to_through_the_operation_and_the_remote_store(server):
+    from taskman import lifecycle
+    from taskman.storage.remote import RemoteStore
+
+    key = create(server)
+    # A client without replies sends no reply_to.
+    status, answer = run(server, "record", {"item_id": key, "kind": "comment", "actor": "Codex", "text": "Question"})
+    assert status == 200, answer
+    root = answer["item"]["metadata"]["journal"][-1]["id"]
+    status, answer = run(server, "record", {"item_id": key, "kind": None, "actor": "Codex", "text": "Answer",
+                                            "reply_to": root})
+    assert status == 200, answer
+    reply = answer["item"]["metadata"]["journal"][-1]
+    assert (reply["kind"], reply["reply_to"]) == ("comment", root)
+    assert run(server, "record", {"item_id": key, "kind": None, "actor": "Codex", "text": "x",
+                                  "reply_to": "1"}) == (400, {"error": {"kind": "request", "message":
+                                                                        "wrong type for argument: reply_to"}})
+    remote = RemoteStore(server.url, server.token)
+    item = lifecycle.record(remote, key, None, "Codex", "Again", reply_to=reply["id"])
+    assert (item.metadata["journal"][-1]["kind"], item.metadata["journal"][-1]["reply_to"]) == ("comment", root)
+    stored = server.store.get(key).metadata["journal"]
+    assert [(e["text"], e.get("reply_to")) for e in stored] == [("Question", None), ("Answer", root), ("Again", root)]
+
+
 @pytest.mark.parametrize(
     ("operation", "arguments", "message"),
     [

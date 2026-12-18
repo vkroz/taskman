@@ -33,22 +33,31 @@ def update(
 
 def comment(
     item_id: str = typer.Argument(...),
-    kind: str = typer.Option(..., "--kind", help="decision, progress, handoff, summary, verification, or review."),
+    kind: str | None = typer.Option(
+        None, "--kind",
+        help="comment, decision, progress, handoff, summary, verification, or review. "
+             "Required without --reply-to; a reply has the kind comment.",
+    ),
+    reply_to: int | None = typer.Option(None, "--reply-to", help="ID of the comment to reply to."),
     body: str | None = typer.Option(None, "--body", help="The comment text. Give this or --body-file."),
     body_file: str | None = typer.Option(None, "--body-file", help="Evidence or context; - reads stdin."),
     result: str | None = typer.Option(None, "--result", help="Verification: pass, fail, or blocked. Review: pass or fail."),
     actor: str | None = typer.Option(None, "--actor", help="Author of the comment. Default: the person of the token."),
 ) -> None:
     """Add an attributed comment without replacing another agent's context. `record` is an alias."""
+    if kind is None and reply_to is None:
+        raise typer.BadParameter("give --kind, or --reply-to for a reply", param_hint="'--kind'")
     if (body is None) == (body_file is None):
         raise typer.BadParameter("give exactly one of --body and --body-file")
     store = open_store()
     author = actor or store.actor
     with reported():
-        lifecycle.check_entry(kind, author, result)
+        kind = lifecycle.check_entry(kind, author, result, reply_to)
     text = body if body is not None else read_body(body_file)
+    # Send reply_to only for a reply, so that a server without replies still takes other comments.
+    extra = {"reply_to": reply_to} if reply_to is not None else {}
     with reported():
-        lifecycle.record(store, item_id, kind, author, text, result)
+        lifecycle.record(store, item_id, kind, author, text, result, **extra)
     typer.echo(f"Recorded {kind}: {item_id}")
 
 

@@ -153,6 +153,38 @@ def test_comment_needs_exactly_one_text_option(cli, command, text):
     assert _json("show", "TM-1", "--json")["frontmatter"]["journal"] == []
 
 
+def test_discussion_comments_and_replies_through_the_cli(cli):
+    cli("new", "--title", "Item", "--project", "TM")
+    revision = _json("show", "TM-1", "--json")["frontmatter"]["revision"]
+    assert cli("comment", "TM-1", "--kind", "comment", "--body", "Question").strip() == "Recorded comment: TM-1"
+    journal = _json("context", "TM-1")["item"]["frontmatter"]["journal"]
+    root = journal[0]["id"]
+    assert isinstance(root, int) and "reply_to" not in journal[0]
+    assert cli("comment", "TM-1", "--reply-to", root, "--body", "Answer").strip() == "Recorded comment: TM-1"
+    reply = _json("context", "TM-1")["item"]["frontmatter"]["journal"][-1]
+    assert (reply["kind"], reply["reply_to"], reply["text"]) == ("comment", root, "Answer")
+    cli("comment", "TM-1", "--reply-to", reply["id"], "--kind", "comment", "--body", "Again")
+    frontmatter = _json("context", "TM-1")["item"]["frontmatter"]
+    assert [e.get("reply_to") for e in frontmatter["journal"]] == [None, root, root]
+    assert frontmatter["revision"] == revision
+
+
+def test_a_refused_comment_or_reply_stores_nothing(cli):
+    cli("new", "--title", "Item", "--project", "TM")
+    cli("new", "--title", "Other", "--project", "TM")
+    _comment("TM-1", "decision", "here")
+    _comment("TM-2", "decision", "there")
+    foreign = _json("context", "TM-2")["item"]["frontmatter"]["journal"][0]["id"]
+    own = _json("context", "TM-1")["item"]["frontmatter"]["journal"][0]["id"]
+    assert "--kind" in cli("comment", "TM-1", "--body", "x", code=2)
+    assert f"comment {foreign} is not a comment of TM-1" in cli("comment", "TM-1", "--reply-to", foreign,
+                                                                "--body", "x", code=2)
+    assert "is not a comment of TM-1" in cli("comment", "TM-1", "--reply-to", 999999, "--body", "x", code=2)
+    assert "a reply has the kind comment" in cli("comment", "TM-1", "--reply-to", own, "--kind", "decision",
+                                                 "--body", "x", code=2)
+    assert [e["text"] for e in _json("context", "TM-1")["item"]["frontmatter"]["journal"]] == ["here"]
+
+
 # ---- assignee and labels ---------------------------------------------------
 
 

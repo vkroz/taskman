@@ -236,6 +236,50 @@ def test_attention_includes_handoffs_and_items_ready_to_close(api, store):
     assert (row["id"], row["verification"], row["attention"]) == ("TM-2", "stale", None)
 
 
+def test_a_discussion_comment_or_reply_keeps_a_handoff(api, store):
+    _create(api, "Handoff", project="TM")
+    lifecycle.record(store, "TM-1", "handoff", "Codex", "Next agent: continue.")
+    assert [(r["id"], r["attention"]) for r in api.query(view="attention")["rows"]] == [("TM-1", "handoff")]
+    api("/api/comment", {"id": "TM-1", "kind": "comment", "text": "Who takes this?"})
+    root = store.get("TM-1").metadata["journal"][-1]["id"]
+    api("/api/comment", {"id": "TM-1", "reply_to": root, "text": "I do."})
+    assert [(r["id"], r["attention"]) for r in api.query(view="attention")["rows"]] == [("TM-1", "handoff")]
+    api("/api/comment", {"id": "TM-1", "kind": "progress", "text": "Started."})
+    assert api.query(view="attention")["rows"] == []
+
+
+def test_comment_api_adds_comments_and_replies(api, store):
+    _create(api, "Item", project="TM")
+    revision = store.get("TM-1").metadata["revision"]
+    answer = api("/api/comment", {"id": "TM-1", "kind": "comment", "text": "Question"})
+    assert answer["ok"] is True and answer["row"]["id"] == "TM-1"
+    root = store.get("TM-1").metadata["journal"][-1]
+    assert (root["kind"], "reply_to" in root) == ("comment", False)
+    api("/api/comment", {"id": "TM-1", "reply_to": root["id"], "text": "Answer"})
+    reply = store.get("TM-1").metadata["journal"][-1]
+    assert (reply["kind"], reply["reply_to"], reply["text"]) == ("comment", root["id"], "Answer")
+    assert store.get("TM-1").metadata["revision"] == revision
+
+
+def test_comment_api_refuses_a_wrong_reply_and_stores_nothing(api, store):
+    _create(api, "Item", project="TM")
+    _create(api, "Other", project="TM")
+    lifecycle.record(store, "TM-1", "decision", "Vlad", "here")
+    lifecycle.record(store, "TM-2", "decision", "Vlad", "there")
+    own = store.get("TM-1").metadata["journal"][0]["id"]
+    foreign = store.get("TM-2").metadata["journal"][0]["id"]
+    refused = [
+        ({"reply_to": 999999}, "comment 999999 is not a comment of TM-1"),
+        ({"reply_to": foreign}, f"comment {foreign} is not a comment of TM-1"),
+        ({"reply_to": own, "kind": "decision"}, "a reply has the kind comment"),
+        ({"reply_to": str(own)}, "reply_to must be a comment ID"),
+        ({"reply_to": True}, "reply_to must be a comment ID"),
+    ]
+    for fields, message in refused:
+        assert message in api("/api/comment", {"id": "TM-1", "text": "x", **fields}, status=400)["error"]
+    assert [e["text"] for e in store.get("TM-1").metadata["journal"]] == ["here"]
+
+
 # ---- /api/show and GET routing -----------------------------------------------
 
 
