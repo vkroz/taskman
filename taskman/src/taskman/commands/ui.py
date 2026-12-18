@@ -51,13 +51,15 @@ def _derive(items: dict[str, Item]) -> dict[str, dict[str, Any]]:
         if checks:
             stale = checks[-1].get("revision") != item.metadata.get("revision", 0)
             verification = "stale" if stale else checks[-1].get("result")
+        # A discussion comment does not hide a handoff.
+        latest = next((e for e in reversed(entries) if e.get("kind") != "comment"), None)
         attention = None
         if state != "done":
             if verification == "fail":
                 attention = "verification_failed"
             elif verification == "blocked":
                 attention = "verification_blocked"
-            elif entries and entries[-1].get("kind") == "handoff":
+            elif latest and latest.get("kind") == "handoff":
                 attention = "handoff"
             elif verification == "pass" and all(g["ok"] for g in lifecycle.close_gates(item, items)):
                 attention = "ready_to_close"
@@ -281,12 +283,13 @@ def ui_post(store: Store, path: str, data: dict) -> tuple[int, dict[str, Any]]:
                     result = {'ok': True}
             elif path == '/api/comment':
                 kind, result_value = data.get('kind'), data.get('result') or None
+                reply_to = data.get('reply_to')
                 author = store.actor
-                lifecycle.check_entry(kind, author, result_value)
+                kind = lifecycle.check_entry(kind, author, result_value, reply_to)
                 text = data.get('text')
                 if not isinstance(text, str) or not text.strip():
                     raise ValueError('Enter the comment text')
-                lifecycle.record(store, item_id, kind, author, text, result_value)
+                lifecycle.record(store, item_id, kind, author, text, result_value, reply_to)
                 result = {'ok': True}
             elif path == '/api/assign':
                 assignee = data.get('assignee') or None

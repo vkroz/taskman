@@ -277,7 +277,8 @@ def test_upgrade_from_version_3_allows_bugfix_and_keeps_every_row(db):
         with transaction(conn, dialect):
             conn.execute(q(_ITEM), ("TM", 4, "bugfix", "Too early", "backlog", None, now, "pytest", now))
 
-    assert upgrade(conn, dialect) == [m.version for m in MIGRATIONS if m.version > 3]
+    # Version 11 adds a comments column, so stop at version 10 to compare every row.
+    assert upgrade(conn, dialect, MIGRATIONS[:10]) == [m.version for m in MIGRATIONS[:10] if m.version > 3]
 
     assert _rows(conn) == rows
     assert indexes <= _indexes(conn, dialect)  # version 4 keeps every index; later versions may add some
@@ -457,7 +458,7 @@ def test_upgrade_from_version_9_gives_each_token_a_kind_and_keeps_its_expiry(db)
             conn.execute(q("INSERT INTO tokens (person_id, token_hash, label, created_at, expires_at) "
                            "VALUES (?, ?, ?, ?, ?)"), (person, f"hash-{label}", label, now, expires))
 
-    assert upgrade(conn, dialect) == [10]
+    assert upgrade(conn, dialect, MIGRATIONS[:10]) == [10]
 
     rows = conn.execute("SELECT label, kind, expires_at FROM tokens ORDER BY id").fetchall()
     assert [tuple(row) for row in rows] == [
@@ -470,3 +471,87 @@ def test_upgrade_from_version_9_gives_each_token_a_kind_and_keeps_its_expiry(db)
         with transaction(conn, dialect):
             conn.execute(q("INSERT INTO tokens (person_id, token_hash, created_at, kind) VALUES (?, ?, ?, ?)"),
                          (person, "hash-other", now, "other"))
+
+
+def _version_10_database_with_comments(conn, dialect) -> list[tuple]:
+    """A database at version 10: a draft with a description, a repository and a passing review at its revision."""
+    q = dialect.sql
+    now = "2026-12-17T00:00:00+00:00"
+    _version_3_database_with_items(conn, dialect)
+    assert upgrade(conn, dialect, MIGRATIONS[:10]) == list(range(4, 11))
+    with transaction(conn, dialect):
+        conn.execute("UPDATE items SET description = '# Child' || char(10) || char(10) || 'The outcome.' WHERE id = 2"
+                     if dialect.name == "sqlite" else
+                     "UPDATE items SET description = '# Child' || chr(10) || chr(10) || 'The outcome.' WHERE id = 2")
+        conn.execute(q("INSERT INTO repositories (item_id, address) VALUES (?, ?)"), (2, "github.com/o/r"))
+        conn.execute(q(_COMMENT), (2, "review", "pass", "pytest", "checklist passes", 0, now))
+    return [tuple(row) for row in conn.execute(
+        "SELECT id, item_id, kind, result, author, text, revision, created_at FROM comments ORDER BY id").fetchall()]
+
+
+def test_upgrade_from_version_10_allows_discussion_comments_and_keeps_every_comment(db, sql_settings):
+    conn, dialect = db
+    q = dialect.sql
+    now = "2026-12-17T00:00:00+00:00"
+    comments = _version_10_database_with_comments(conn, dialect)
+    with pytest.raises(Exception):
+        with transaction(conn, dialect):
+            conn.execute(q(_COMMENT), (2, "comment", None, "pytest", "too early", 1, now))
+
+    assert upgrade(conn, dialect) == [11]
+
+    rows = conn.execute("SELECT id, item_id, kind, result, author, text, revision, created_at, reply_to "
+                        "FROM comments ORDER BY id").fetchall()
+    assert [tuple(row) for row in rows] == [row + (None,) for row in comments]
+    with transaction(conn, dialect):
+        conn.execute(q(_COMMENT), (2, "comment", None, "pytest", "a question", 1, now))
+    for kind, result in (("comment", "pass"), ("note", None)):
+        with pytest.raises(Exception):
+            with transaction(conn, dialect):
+                conn.execute(q(_COMMENT), (2, kind, result, "pytest", "rejected", 1, now))
+    if dialect.name == "sqlite":
+        assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+
+    from taskman import lifecycle
+    from taskman.storage.sql_store import open_sql_store
+    store = open_sql_store(sql_settings, actor="pytest")
+    try:
+        journal = store.get("TM-2").metadata["journal"]
+        assert [(e["id"], e["kind"], e["actor"], e["text"], e["revision"]) for e in journal][:len(comments)] == [
+            (row[0], row[2], row[4], row[5], row[6]) for row in comments
+        ]
+        # The review that passed before the upgrade still passes.
+        assert lifecycle.finalize(store, "TM-2").draft is False
+    finally:
+        store.conn.close()
+
+
+def test_a_failed_comment_kind_migration_leaves_version_10(db, monkeypatch):
+    conn, dialect = db
+    _version_10_database_with_comments(conn, dialect)
+    if dialect.name == "sqlite":
+        # A comments table whose definition Taskman did not write.
+        monkeypatch.setattr("taskman.storage.schema._NEW_KIND_CHECK", "CHECK (kind IN ('other'))")
+    else:
+        conn.execute("ALTER TABLE comments RENAME CONSTRAINT comments_kind_check TO custom_kind_check")
+    rows, before = _rows(conn), _schema_snapshot(conn, dialect)
+    with pytest.raises(Exception, match="unexpected definition" if dialect.name == "sqlite" else "comments_kind_check"):
+        upgrade(conn, dialect)
+    assert _rows(conn) == rows
+    assert _schema_snapshot(conn, dialect) == before
+    with transaction(conn, dialect):
+        assert database_version(conn, dialect) == 10
+
+
+def test_db_upgrade_command_from_version_10(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TASKMAN_BACKEND", "sqlite")
+    monkeypatch.setenv("TASKMAN_DATABASE_URL", f"sqlite://{tmp_path / 'cli.db'}")
+    conn, dialect = connect(StorageSettings("sqlite", sqlite_path=tmp_path / "cli.db"))
+    try:
+        _version_10_database_with_comments(conn, dialect)
+    finally:
+        conn.close()
+    result = runner.invoke(app, ["db", "upgrade"])
+    assert result.exit_code == 0, result.output
+    assert "Applied schema versions: 11." in result.output

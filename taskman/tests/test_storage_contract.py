@@ -457,6 +457,86 @@ def test_finalize_needs_a_passing_review_for_the_current_revision(store):
         lifecycle.finalize(store, item)
 
 
+# ---- discussion comments and replies (TM-9) -------------------------------
+
+
+def test_a_discussion_comment_keeps_every_revision_and_a_passing_review(store):
+    parent = _new(store, "Parent", "feat")
+    lifecycle.set_repositories(store, parent, ["github.com/o/r"])
+    item = lifecycle.create(store, "Item", "task", parent, "# Item\n\nThe outcome.\n").id
+    lifecycle.record(store, item, "review", "pytest", "checklist passes", "pass")
+    before = {key: store.get(key).metadata["revision"] for key in (parent, item)}
+    lifecycle.record(store, item, "comment", "pytest", "Question")
+    assert {key: store.get(key).metadata["revision"] for key in (parent, item)} == before
+    entry = store.get(item).metadata["journal"][-1]
+    assert (entry["kind"], entry["text"], "result" in entry, "reply_to" in entry) == ("comment", "Question", False, False)
+    assert lifecycle.finalize(store, item).draft is False
+
+
+def test_a_comment_takes_no_result(store):
+    item = _new(store, "Item")
+    with pytest.raises(LifecycleError, match="other entries omit it"):
+        lifecycle.record(store, item, "comment", "pytest", "x", "pass")
+    assert store.get(item).metadata["journal"] == []
+
+
+def test_each_comment_has_a_stable_id(store):
+    first, second = _new(store, "First"), _new(store, "Second")
+    lifecycle.record(store, first, "decision", "pytest", "one")
+    lifecycle.record(store, second, "progress", "pytest", "two")
+    lifecycle.record(store, first, "comment", "pytest", "three")
+    ids = [e["id"] for key in (first, second) for e in store.get(key).metadata["journal"]]
+    assert all(isinstance(i, int) for i in ids) and len(set(ids)) == 3
+    lifecycle.record(store, first, "comment", "pytest", "four")
+    assert [e["id"] for e in store.get(first).metadata["journal"]][:2] == ids[:2]
+
+
+def test_a_reply_has_the_kind_comment_and_joins_the_first_comment_thread(store):
+    item = _new(store, "Item")
+    lifecycle.record(store, item, "decision", "pytest", "Chose X.")
+    root = store.get(item).metadata["journal"][0]["id"]
+    revision = store.get(item).metadata["revision"]
+    lifecycle.record(store, item, None, "pytest", "Why X?", reply_to=root)
+    reply = store.get(item).metadata["journal"][-1]
+    assert (reply["kind"], reply["reply_to"], reply["text"]) == ("comment", root, "Why X?")
+    lifecycle.record(store, item, "comment", "pytest", "Because Y.", reply_to=reply["id"])
+    journal = store.get(item).metadata["journal"]
+    assert [(e["text"], e.get("reply_to")) for e in journal] == [("Chose X.", None), ("Why X?", root),
+                                                                 ("Because Y.", root)]
+    assert store.get(item).metadata["revision"] == revision
+
+
+def test_a_reply_to_an_unknown_or_foreign_comment_or_of_another_kind_is_refused(store):
+    item, other = _new(store, "Item"), _new(store, "Other")
+    lifecycle.record(store, item, "decision", "pytest", "here")
+    lifecycle.record(store, other, "decision", "pytest", "there")
+    own = store.get(item).metadata["journal"][0]["id"]
+    foreign = store.get(other).metadata["journal"][0]["id"]
+    with pytest.raises(LifecycleError, match=f"comment {foreign} is not a comment of {item}"):
+        lifecycle.record(store, item, None, "pytest", "x", reply_to=foreign)
+    with pytest.raises(LifecycleError, match=f"comment 999999 is not a comment of {item}"):
+        lifecycle.record(store, item, None, "pytest", "x", reply_to=999999)
+    with pytest.raises(LifecycleError, match="a reply has the kind comment"):
+        lifecycle.record(store, item, "decision", "pytest", "x", reply_to=own)
+    with pytest.raises(LifecycleError, match="unknown entry kind"):
+        lifecycle.record(store, item, None, "pytest", "x")
+    assert [e["text"] for e in store.get(item).metadata["journal"]] == ["here"]
+
+
+def test_a_comment_or_reply_on_a_done_item_is_refused(store):
+    item = _new(store, "Item")
+    lifecycle.set_repositories(store, item, ["github.com/o/r"])
+    lifecycle.record(store, item, "decision", "pytest", "Chose X.")
+    root = store.get(item).metadata["journal"][0]["id"]
+    _closed(store, item)
+    journal = store.get(item).metadata["journal"]
+    with pytest.raises(LifecycleError, match="immutable"):
+        lifecycle.record(store, item, "comment", "pytest", "late")
+    with pytest.raises(LifecycleError, match="immutable"):
+        lifecycle.record(store, item, None, "pytest", "late", reply_to=root)
+    assert store.get(item).metadata["journal"] == journal
+
+
 def test_ready_gates_report_each_check(store):
     item = lifecycle.create(store, "Item", "task", None, "Requirements.\n", project="TM").id
     lifecycle.set_repositories(store, item, ["github.com/o/r"])

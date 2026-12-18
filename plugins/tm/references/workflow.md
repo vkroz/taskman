@@ -43,6 +43,8 @@ taskman comment TASK_KEY --kind progress --actor ACTOR --body "Parser done; test
 
 Every command that changes an item accepts `--actor` to name the agent. Without it, the author is the person of the token. Each field change is recorded in the item's activity (`taskman activity TASK_KEY`). Use `assign` and `label` to show who works on an item and how it is grouped. Add each pull request that you open to the item it implements with `taskman pr TASK_KEY --add URL`; the parent items show it in their pull request tree.
 
+Use `--kind comment` for discussion, such as a question to the person or another agent: it does not change the revision, so it does not make a review or evidence stale. Reply to a comment with `taskman comment TASK_KEY --reply-to COMMENT_ID --body TEXT`; a reply has the kind `comment`. `context` gives each comment its `id`, and each reply its `reply_to`.
+
 Open requirements may be refined to reach the agreed outcome. Comment on significant choices, reasons, scope refinements and implementation progress. Use a `handoff` comment for the next agent's entry point and remaining work. These are concise engineering rationales, not a transcript of internal deliberation. Do not relax acceptance criteria merely to make a failing result pass. Ask about material changes to the user's intended outcome; routine implementation choices remain within authorized work.
 
 ## Verify and complete

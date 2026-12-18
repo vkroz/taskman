@@ -100,6 +100,17 @@ def _allow_review_comments(conn: Any, dialect: Dialect) -> None:
     }, "add the review comment kind")
 
 
+_COMMENT_KIND_CHECK = (
+    "CHECK (kind IN ('decision', 'progress', 'handoff', 'summary', 'verification', 'review', 'comment'))"
+)
+
+
+def _allow_discussion_comments(conn: Any, dialect: Dialect) -> None:
+    """Let a comment have the kind ``comment``: a discussion comment or a reply. It takes no result."""
+    _widen_checks(conn, dialect, "comments", {"comments_kind_check": (_NEW_KIND_CHECK, _COMMENT_KIND_CHECK)},
+                  "add the comment kind")
+
+
 def _allow_web_logins(conn: Any, dialect: Dialect) -> None:
     """Let a login have the kind ``web``: a sign-in of the web UI that the server hosts."""
     _widen_checks(conn, dialect, "logins", {
@@ -282,6 +293,13 @@ MIGRATIONS: tuple[Migration, ...] = (
             "CHECK (kind IN ('machine_login', 'personal_access_token', 'browser_session'))",
             "UPDATE tokens SET kind = 'browser_session' WHERE label = 'browser'",
         ),
+    ),
+    Migration(
+        11,
+        "comment kind and replies",
+        # A reply names the first comment of its thread. Existing comments get no reply reference.
+        ("ALTER TABLE comments ADD COLUMN reply_to {bigint}",),
+        run=_allow_discussion_comments,
     ),
 )
 

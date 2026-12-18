@@ -349,10 +349,10 @@ class SqlStore:
                 raise StorageError("comments cannot change or be removed")
             for entry in journal[len(stored_journal):]:
                 self._q(
-                    "INSERT INTO comments (item_id, kind, result, author, text, revision, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO comments (item_id, kind, result, author, text, revision, created_at, reply_to) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (row_id, entry["kind"], entry.get("result"), entry["actor"], entry["text"],
-                     int(entry["revision"]), entry.get("at") or now),
+                     int(entry["revision"]), entry.get("at") or now, entry.get("reply_to")),
                 )
                 changed = True
 
@@ -471,14 +471,16 @@ class SqlStore:
         for item, url in self._q(f"SELECT c.item_id, c.url FROM pull_requests c {child_filter} ORDER BY c.id", params):
             pull_requests.setdefault(item, []).append(url)
         journal: dict[int, list[dict[str, Any]]] = {}
-        for item, kind, result, author, text, revision, at in self._q(
-            f"SELECT c.item_id, c.kind, c.result, c.author, c.text, c.revision, c.created_at FROM comments c "
-            f"{child_filter} ORDER BY c.id",
+        for comment_id, item, kind, result, author, text, revision, at, reply_to in self._q(
+            f"SELECT c.id, c.item_id, c.kind, c.result, c.author, c.text, c.revision, c.created_at, c.reply_to "
+            f"FROM comments c {child_filter} ORDER BY c.id",
             params,
         ):
-            entry = {"kind": kind, "actor": author, "at": at, "text": text, "revision": revision}
+            entry = {"id": comment_id, "kind": kind, "actor": author, "at": at, "text": text, "revision": revision}
             if result is not None:
                 entry["result"] = result
+            if reply_to is not None:
+                entry["reply_to"] = reply_to
             journal.setdefault(item, []).append(entry)
         return [self._item(row, deps, labels, repositories, pull_requests, journal) for row in rows]
 

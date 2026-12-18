@@ -23,7 +23,7 @@ IMMUTABLE = "closed items are immutable; create a linked follow-up task"
 ITEM_TYPES = ("epic", "feat", "task", "bugfix")
 # Leaf types have no children.
 LEAF_TYPES = ("task", "bugfix")
-JOURNAL_KINDS = ("decision", "progress", "handoff", "summary", "verification", "review")
+JOURNAL_KINDS = ("decision", "progress", "handoff", "summary", "verification", "review", "comment")
 RESULTS = ("pass", "fail", "blocked")
 # The results that each kind with a result accepts. A readiness review passes or fails.
 KIND_RESULTS = {"verification": RESULTS, "review": ("pass", "fail")}
@@ -255,8 +255,14 @@ def update_body(store: Store, item_id: str, body: str) -> Item:
     return item
 
 
-def check_entry(kind: str, actor: str, result: str | None) -> None:
-    """Validate journal entry arguments before any item is read."""
+def check_entry(kind: str | None, actor: str, result: str | None, reply_to: int | None = None) -> str:
+    """Validate journal entry arguments before any item is read. Returns the kind: a reply defaults to ``comment``."""
+    if reply_to is not None:
+        if isinstance(reply_to, bool) or not isinstance(reply_to, int):
+            raise LifecycleError("reply_to must be a comment ID", usage=True)
+        kind = "comment" if kind is None else kind
+        if kind != "comment":
+            raise LifecycleError("a reply has the kind comment; omit the kind or give comment", usage=True)
     if kind not in JOURNAL_KINDS:
         raise LifecycleError("unknown entry kind", usage=True)
     if not actor.strip():
@@ -267,16 +273,26 @@ def check_entry(kind: str, actor: str, result: str | None) -> None:
             "other entries omit it",
             usage=True,
         )
+    return kind
 
 
 @served
-def record(store: Store, item_id: str, kind: str, actor: str, text: str, result: str | None = None) -> Item:
-    check_entry(kind, actor, result)
+def record(store: Store, item_id: str, kind: str | None, actor: str, text: str, result: str | None = None,
+           reply_to: int | None = None) -> Item:
+    """Add a comment. A reply (``reply_to``) has the kind ``comment`` and joins the thread of that comment."""
+    kind = check_entry(kind, actor, result, reply_to)
     item = _require(store, item_id, usage=True)
     _open(item)
     if not text.strip():
         raise LifecycleError("entry must not be empty", usage=True)
     metadata = copy.deepcopy(item.metadata)
+    thread = None
+    if reply_to is not None:
+        target = next((e for e in metadata.get("journal") or [] if e.get("id") == reply_to), None)
+        if target is None:
+            raise LifecycleError(f"comment {reply_to} is not a comment of {item_id}", usage=True)
+        # Threads have one level: a reply to a reply joins the thread of the first comment.
+        thread = target.get("reply_to", reply_to)
     revises = kind in {"progress", "decision"}
     if revises:
         metadata["revision"] = _revision(item) + 1
@@ -289,6 +305,8 @@ def record(store: Store, item_id: str, kind: str, actor: str, text: str, result:
     }
     if result:
         entry["result"] = result
+    if thread is not None:
+        entry["reply_to"] = thread
     metadata.setdefault("journal", []).append(entry)
     item = store.save(item_id, metadata, item.body)
     if revises:

@@ -74,10 +74,12 @@ ITEMS AND KEYS
   without items; --json prints a list of key and name. In the UI, the "+"
   at the Projects heading of the sidebar adds a project.
 
-  A comment has a kind: decision, progress, handoff, summary, verification
-  or review. A verification comment has a result: pass, fail or blocked. A
-  review comment has a result: pass or fail. Nobody can change or delete a
-  comment.
+  A comment has an ID and a kind: comment, decision, progress, handoff,
+  summary, verification or review. A verification comment has a result:
+  pass, fail or blocked. A review comment has a result: pass or fail. A
+  comment of kind comment is discussion: it does not change a revision. A
+  reply (--reply-to ID) has the kind comment and joins the thread of the
+  first comment. Nobody can change or delete a comment.
 
   Each change to a field writes an activity entry with its author and time.
   The author is the --actor value. Without it, the author is the person of
@@ -115,8 +117,9 @@ LIFECYCLE
             List the unfinished dependencies of an item and its ancestors.
   dependents
             List the open items that depend on an item.
-  comment   Add a decision, progress, handoff, summary, verification or
-            review comment. `record` is an alias.
+  comment   Add a comment, decision, progress, handoff, summary,
+            verification or review comment, or a reply with --reply-to ID.
+            `record` is an alias.
   assign    Set the assignee of an open item; `unassign` removes it.
   label     Add or remove labels of an open item.
   repo      Show, replace or clear the repositories of an item: git remote

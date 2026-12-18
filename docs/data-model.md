@@ -49,12 +49,14 @@ A comment replaces a journal entry.
 
 | Field | Rule |
 | --- | --- |
-| kind | `decision`, `progress`, `handoff`, `summary`, `verification` or `review`. |
+| id | An integer that Taskman gives the comment. It is unique across all items and does not change. |
+| kind | `comment`, `decision`, `progress`, `handoff`, `summary`, `verification` or `review`. A `comment` is a discussion comment or a reply. |
 | result | A `verification` comment has `pass`, `fail` or `blocked`. A `review` comment has `pass` or `fail`. Other comments have no result. |
 | author | 1 to 100 characters: the `--actor` value. Without it, the person of the token (decision M1). |
 | text | Markdown text. It must not be empty. |
 | revision | The item revision when Taskman stored the comment. |
 | created | The time of the comment. |
+| reply_to | Only on a reply: the `id` of the first comment of its thread, on the same item. A reply has the kind `comment`. It can answer a comment of any kind. A reply to a reply joins the thread of the first comment, so threads have one level. |
 
 Nobody can change or delete a comment. A comment is evidence.
 
@@ -100,7 +102,7 @@ Each rule of epic requirement R1 applies to the SQL model as follows.
 | Drafts | A new item has draft true. `finalize` sets it to false when the item meets the definition of ready: a title, a description beyond a first heading that repeats the title, at least one repository on the item or an ancestor, and a latest `review` comment with result `pass` at the current revision. Otherwise `finalize` names each check that fails. The review text gives the result of each check of the reviewer checklist: outcome, scope, observable acceptance criteria, local verification for each criterion, reproduction with expected and actual behavior for a bugfix, dependencies with their order, size, code context, and clarity. `taskman help` and plugins/tm/rules/task-composition.md describe each check. A draft can not become active or done. An item can not become active when an ancestor is a draft. `edit` accepts an empty description only while the item is a draft. Without a description, `edit` keeps the current one. |
 | Close gates | `close` needs: no open descendant, no unfinished dependency on the item or an ancestor, a `summary` comment at the current revision, and the latest `verification` comment at the current revision with result `pass`. |
 | Immutability | The change of status to `done` is the last change to an item. After it, the item accepts no change and no comment: no field, link, label, repository, assignee or rank changes (decision M2). |
-| Revision | The revision increases by 1 when the description, type, dependencies or repositories change, and when a `decision` or `progress` comment is added. When an item gets a new revision, a new child, a discarded child, or a status change, the revision of each ancestor increases by 1. Assignee, labels, pull requests and rank do not change the revision: a pull request link is evidence, not scope, so it does not make a review stale. |
+| Revision | The revision increases by 1 when the description, type, dependencies or repositories change, and when a `decision` or `progress` comment is added. A `comment` comment does not change any revision. When an item gets a new revision, a new child, a discarded child, or a status change, the revision of each ancestor increases by 1. Assignee, labels, pull requests and rank do not change the revision: a pull request link is evidence, not scope, so it does not make a review stale. |
 | Cycles | `depend` refuses a link that makes a cycle, with parent completion included. |
 | Task is a leaf | A `task` or `bugfix` can not have children. `convert` to `task` or `bugfix` is refused when the item has children. |
 | Discard | Only a draft with no children and no item that depends on it can be discarded. Discard deletes the item with its comments, links, labels, repositories, pull requests and activity. The key number is not used again. |
@@ -118,7 +120,7 @@ Key numbers come from the project's next number in the same transaction. Two wri
 | Today | SQL backends |
 | --- | --- |
 | `new`, `finalize`, `update`, `edit`, `depend`, `move`, `convert`, `close`, `discard`, `reorder`, `list`, `show`, `context`, `ready`, `dependents`, `waiting-on`, `search`, `browse` | Same commands. They accept and print keys such as `TM-42`. `new` without `--parent` needs `--project KEY`. Listing commands accept `--project KEY`. |
-| `record` | `comment` adds a comment with the same options (`--kind`, `--actor`, `--result`, and `--body` or `--body-file`). `record` remains an alias for older plugin installs; the plugin skills use `comment`. |
+| `record` | `comment` adds a comment with the same options (`--kind`, `--reply-to`, `--actor`, `--result`, and `--body` or `--body-file`). `--kind` is required without `--reply-to`. With `--reply-to ID`, the kind is `comment`, and another kind is refused. `record` remains an alias for older plugin installs; the plugin skills use `comment`. |
 | none | `assign KEY NAME`, `unassign KEY`, `label KEY --add L --remove L`, `repo KEY [ADDRESS...]`, `pr KEY --add URL --remove URL`, `activity KEY`. `list`, `browse` and the UI filter by assignee and label. |
 | `validate` | Checks dependency links for unknown keys and cycles. |
 | none | `taskman project create KEY [--name NAME]` creates a project without items. `taskman project list [--json]` lists the projects in the order of the UI sidebar. |
@@ -133,7 +135,7 @@ The JSON output of `show --json` and `context` keeps today's shape, so the plugi
 
 - `id` is the key.
 - `path` is the location (see below).
-- `frontmatter` has the fields of the work item. Its `journal` list has the comments in the journal entry form (`kind`, `actor`, `at`, `text`, `revision`, `result`).
+- `frontmatter` has the fields of the work item. Its `journal` list has the comments in the journal entry form (`id`, `kind`, `actor`, `at`, `text`, `revision`, `result`, and `reply_to` on a reply). Replies are in the same list, in time order.
 - `body` is the description.
 
 `context` also gives `activity` for the item.
