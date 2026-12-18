@@ -128,6 +128,22 @@ def test_changes_by_others_and_a_close_arrive_but_own_changes_do_not(client):
     assert fields[-1] == "status"
 
 
+def test_comment_edits_and_deletes_by_others_arrive_but_own_do_not(client):
+    key = new("Item")
+    comment(key, "comment", "A question.", actor="alice")
+    comment(key, "comment", "An agent note.", actor="Claude Code")
+    first, own = (e["id"] for e in sql_helpers.show(key)["frontmatter"]["journal"])
+    client.request("initialize")
+    client.request("tools/call", {"name": "watch", "arguments": {"key": key, "me": "Claude Code"}})
+    run("comment", key, "--edit", own, "--body", "Changed note.", "--actor", "Claude Code")
+    assert client.events(wait=1.0) == []
+    run("comment", key, "--edit", first, "--body", "A clearer question.", "--actor", "alice")
+    run("comment", key, "--delete", first, "--actor", "alice")
+    changes = [c for e in client.events(wait=1.5) for c in json.loads(e["params"]["content"])["changes"]]
+    assert [(c["field"], c["old"], c["new"]) for c in changes] == [
+        ("comment", f"#{first}", "edited"), ("comment", f"#{first}", "deleted")]
+
+
 def test_a_discarded_item_is_reported_once_and_the_watch_stops(client):
     key = new("Draft")
     client.request("initialize")

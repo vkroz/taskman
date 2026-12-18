@@ -70,6 +70,7 @@ OPERATIONS: dict[str, Callable] = {
     operation.__name__: operation
     for operation in (
         lifecycle.create, lifecycle.finalize, lifecycle.update_body, lifecycle.record,
+        lifecycle.edit_comment, lifecycle.delete_comment,
         lifecycle.set_dependencies, lifecycle.discard, lifecycle.move, lifecycle.convert,
         lifecycle.close, lifecycle.edit, lifecycle.assign, lifecycle.label, lifecycle.set_repositories,
         lifecycle.link_pull_requests, lifecycle.create_project, reorder_item,

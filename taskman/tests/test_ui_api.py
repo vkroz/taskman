@@ -281,6 +281,53 @@ def test_comment_api_refuses_a_wrong_reply_and_stores_nothing(api, store):
     assert [e["text"] for e in store.get("TM-1").metadata["journal"]] == ["here"]
 
 
+def test_comment_edit_and_delete_routes_change_an_own_comment(api, store):
+    _create(api, "Item", project="TM")
+    api("/api/comment", {"id": "TM-1", "kind": "comment", "text": "Question"})
+    root = store.get("TM-1").metadata["journal"][-1]["id"]
+    api("/api/comment", {"id": "TM-1", "reply_to": root, "text": "Answer"})
+    revision = store.get("TM-1").metadata["revision"]
+
+    answer = api("/api/comment/edit", {"id": "TM-1", "comment": root, "text": "Better question"})
+    assert answer["ok"] is True and answer["row"]["id"] == "TM-1"
+    entry = store.get("TM-1").metadata["journal"][0]
+    assert (entry["text"], entry["edited"]) == ("Better question", True)
+    answer = api("/api/comment/delete", {"id": "TM-1", "comment": root})
+    assert answer["ok"] is True and answer["row"]["id"] == "TM-1"
+    journal = store.get("TM-1").metadata["journal"]
+    assert (journal[0]["text"], journal[0]["deleted"], journal[1]["text"]) == ("", True, "Answer")
+    assert store.get("TM-1").metadata["revision"] == revision
+    shown = api("/api/show/TM-1")
+    assert "Question" not in json.dumps(shown) and "Better question" not in json.dumps(shown)
+    assert [(a["field"], a["old"], a["new"], a["author"]) for a in store.activity("TM-1") if a["field"] == "comment"] == [
+        ("comment", f"#{root}", "edited", "Vlad"), ("comment", f"#{root}", "deleted", "Vlad")]
+
+
+def test_comment_edit_and_delete_routes_refuse_and_change_nothing(api, store):
+    _create(api, "Item", project="TM")
+    lifecycle.record(store, "TM-1", "decision", "Vlad", "Chose X.")
+    lifecycle.record(store, "TM-1", "comment", "Alice", "Alice asks")
+    lifecycle.record(store, "TM-1", "comment", "Vlad", "Gone")
+    decision, foreign, gone = (e["id"] for e in store.get("TM-1").metadata["journal"])
+    api("/api/comment/delete", {"id": "TM-1", "comment": gone})
+    journal = store.get("TM-1").metadata["journal"]
+    refused = [
+        ({"comment": decision, "text": "x"}, "has the kind decision"),
+        ({"comment": foreign, "text": "x"}, "belongs to Alice; only its owner can change it"),
+        ({"comment": gone, "text": "x"}, f"comment {gone} is deleted"),
+        ({"comment": 999999, "text": "x"}, "comment 999999 is not a comment of TM-1"),
+        ({"comment": str(decision), "text": "x"}, "Select a comment ID"),
+        ({"comment": True, "text": "x"}, "Select a comment ID"),
+        ({"comment": foreign, "text": " "}, "Enter the comment text"),
+        ({"comment": foreign}, "Enter the comment text"),
+    ]
+    for fields, message in refused:
+        assert message in api("/api/comment/edit", {"id": "TM-1", **fields}, status=400)["error"]
+        if "text" in fields and fields["text"] == "x":
+            assert message in api("/api/comment/delete", {"id": "TM-1", **fields}, status=400)["error"]
+    assert store.get("TM-1").metadata["journal"] == journal
+
+
 # ---- /api/show and GET routing -----------------------------------------------
 
 

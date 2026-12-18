@@ -498,7 +498,7 @@ def test_upgrade_from_version_10_allows_discussion_comments_and_keeps_every_comm
         with transaction(conn, dialect):
             conn.execute(q(_COMMENT), (2, "comment", None, "pytest", "too early", 1, now))
 
-    assert upgrade(conn, dialect) == [11]
+    assert upgrade(conn, dialect, MIGRATIONS[:11]) == [11]
 
     rows = conn.execute("SELECT id, item_id, kind, result, author, text, revision, created_at, reply_to "
                         "FROM comments ORDER BY id").fetchall()
@@ -512,6 +512,7 @@ def test_upgrade_from_version_10_allows_discussion_comments_and_keeps_every_comm
     if dialect.name == "sqlite":
         assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
 
+    assert upgrade(conn, dialect) == [12]
     from taskman import lifecycle
     from taskman.storage.sql_store import open_sql_store
     store = open_sql_store(sql_settings, actor="pytest")
@@ -554,4 +555,94 @@ def test_db_upgrade_command_from_version_10(tmp_path, monkeypatch):
         conn.close()
     result = runner.invoke(app, ["db", "upgrade"])
     assert result.exit_code == 0, result.output
-    assert "Applied schema versions: 11." in result.output
+    assert "Applied schema versions: 11, 12." in result.output
+
+
+def _version_11_database_with_comments(conn, dialect) -> list[tuple]:
+    """A database at version 11 with a review, a discussion comment and a reply."""
+    q = dialect.sql
+    now = "2026-12-17T00:00:00+00:00"
+    _version_10_database_with_comments(conn, dialect)
+    assert upgrade(conn, dialect, MIGRATIONS[:11]) == [11]
+    with transaction(conn, dialect):
+        root = conn.execute(q(_COMMENT + " RETURNING id"), (2, "comment", None, "Vlad", "a question", 0, now)).fetchone()[0]
+        conn.execute(q("INSERT INTO comments (item_id, kind, author, text, revision, created_at, reply_to) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?)"), (2, "comment", "claude for Vlad", "an answer", 0, now, root))
+    return [tuple(row) for row in conn.execute(
+        "SELECT id, item_id, kind, result, author, text, revision, created_at, reply_to FROM comments ORDER BY id"
+    ).fetchall()]
+
+
+def test_upgrade_from_version_11_keeps_every_comment_unmarked(db, sql_settings):
+    conn, dialect = db
+    q = dialect.sql
+    now = "2026-12-17T00:00:00+00:00"
+    comments = _version_11_database_with_comments(conn, dialect)
+    with pytest.raises(Exception):
+        with transaction(conn, dialect):
+            conn.execute(q(_COMMENT), (2, "comment", None, "Vlad", "", 0, now))
+
+    assert upgrade(conn, dialect) == [12]
+
+    rows = conn.execute("SELECT id, item_id, kind, result, author, text, revision, created_at, reply_to, edited, deleted "
+                        "FROM comments ORDER BY id").fetchall()
+    assert [tuple(row) for row in rows] == [row + (0, 0) for row in comments]
+    insert = ("INSERT INTO comments (item_id, kind, author, text, revision, created_at, edited, deleted) "
+              "VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    with transaction(conn, dialect):
+        conn.execute(q(insert), (2, "comment", "Vlad", "", 0, now, 0, 1))
+    # Only a deleted comment has an empty text, and each mark is 0 or 1.
+    for text, edited, deleted in (("", 0, 0), ("", 1, 0), ("x", 2, 0), ("x", 0, 2)):
+        with pytest.raises(Exception):
+            with transaction(conn, dialect):
+                conn.execute(q(insert), (2, "comment", "Vlad", text, 0, now, edited, deleted))
+    if dialect.name == "sqlite":
+        assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+
+    from taskman.storage.sql_store import open_sql_store
+    store = open_sql_store(sql_settings, actor="pytest")
+    try:
+        journal = store.get("TM-2").metadata["journal"]
+        assert [(e["id"], e["text"], e.get("reply_to")) for e in journal[:len(comments)]] == [
+            (row[0], row[5], row[8]) for row in comments
+        ]
+        assert not any("edited" in e or "deleted" in e for e in journal[:len(comments)])
+        assert journal[-1]["deleted"] is True and "edited" not in journal[-1]
+    finally:
+        store.conn.close()
+
+
+def test_a_failed_comment_mark_migration_leaves_version_11(db):
+    conn, dialect = db
+    _version_11_database_with_comments(conn, dialect)
+    if dialect.name == "sqlite":
+        # A comments table whose definition Taskman did not write.
+        conn.execute("PRAGMA writable_schema = ON")
+        conn.execute("UPDATE sqlite_master SET sql = replace(sql, 'CHECK (length(text) > 0)', "
+                     "'CHECK (length(text) >= 1)') WHERE type = 'table' AND name = 'comments'")
+        version = conn.execute("PRAGMA schema_version").fetchone()[0]
+        conn.execute(f"PRAGMA schema_version = {int(version) + 1}")
+        conn.execute("PRAGMA writable_schema = OFF")
+    else:
+        conn.execute("ALTER TABLE comments RENAME CONSTRAINT comments_text_check TO custom_text_check")
+    rows, before = _rows(conn), _schema_snapshot(conn, dialect)
+    with pytest.raises(Exception, match="unexpected definition" if dialect.name == "sqlite" else "comments_text_check"):
+        upgrade(conn, dialect)
+    assert _rows(conn) == rows
+    assert _schema_snapshot(conn, dialect) == before
+    with transaction(conn, dialect):
+        assert database_version(conn, dialect) == 11
+
+
+def test_db_upgrade_command_from_version_11(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TASKMAN_BACKEND", "sqlite")
+    monkeypatch.setenv("TASKMAN_DATABASE_URL", f"sqlite://{tmp_path / 'cli.db'}")
+    conn, dialect = connect(StorageSettings("sqlite", sqlite_path=tmp_path / "cli.db"))
+    try:
+        _version_11_database_with_comments(conn, dialect)
+    finally:
+        conn.close()
+    result = runner.invoke(app, ["db", "upgrade"])
+    assert result.exit_code == 0, result.output
+    assert "Applied schema versions: 12." in result.output

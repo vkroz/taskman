@@ -79,7 +79,12 @@ ITEMS AND KEYS
   pass, fail or blocked. A review comment has a result: pass or fail. A
   comment of kind comment is discussion: it does not change a revision. A
   reply (--reply-to ID) has the kind comment and joins the thread of the
-  first comment. Nobody can change or delete a comment.
+  first comment. The owner of a comment of kind comment can edit or delete
+  it: the person of the token that added it, also when --actor named an
+  agent. Other kinds do not change. A deleted comment keeps its ID and its
+  replies, with an empty text. An edit or a delete writes an activity entry
+  with field comment, old value #ID and new value edited or deleted, and
+  changes no revision.
 
   Each change to a field writes an activity entry with its author and time.
   The author is the --actor value. Without it, the author is the person of
@@ -109,7 +114,8 @@ LIFECYCLE
             directory is a checkout of one of its repositories.
   context   Read item, ancestors, descendants, dependencies and activity as
             JSON, with a cursor. `--since CURSOR` gives only the comments
-            and field changes after that cursor, and the next cursor.
+            and field changes after that cursor, and the next cursor. The
+            changes include edits and deletes of comments.
   update    Replace an open item's description using --body-file.
   edit      Change an open item's title and description, with a reason.
   depend    Replace dependencies with repeated --on keys, or --clear.
@@ -119,7 +125,8 @@ LIFECYCLE
             List the open items that depend on an item.
   comment   Add a comment, decision, progress, handoff, summary,
             verification or review comment, or a reply with --reply-to ID.
-            `record` is an alias.
+            `--edit ID --body TEXT` replaces the text of your own comment of
+            kind comment; `--delete ID` deletes it. `record` is an alias.
   assign    Set the assignee of an open item; `unassign` removes it.
   label     Add or remove labels of an open item.
   repo      Show, replace or clear the repositories of an item: git remote
@@ -134,7 +141,8 @@ LIFECYCLE
   discard   Remove an unreferenced draft leaf.
   install   Install the shared plugin using repeated --platform targets.
   channel   Run a Claude Code channel (MCP server on stdin and stdout) that
-            pushes new comments of the watched item into the session.
+            pushes new comments of the watched item into the session, and
+            edits and deletes of its comments.
   validate  Check the dependency graph: unknown dependencies and cycles.
 
 ================================================================================

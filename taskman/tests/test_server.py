@@ -392,6 +392,123 @@ def test_an_edit_needs_no_reason(server):
     assert not server.store.get(key).metadata.get("journal")
 
 
+def _discussion(server, key: str, text: str = "A question", actor: str = "", token: str | None = "") -> int:
+    """A comment of kind comment. Without ``actor``, its author is the person of the token."""
+    status, answer = run(server, "record", {"item_id": key, "kind": "comment", "actor": actor, "text": text},
+                         token=token)
+    assert status == 200, answer
+    return answer["item"]["metadata"]["journal"][-1]["id"]
+
+
+def test_the_owner_edits_a_comment_and_another_person_is_refused(server):
+    key = create(server)
+    own = _discussion(server, key)
+    by_agent = _discussion(server, key, actor="claude")
+    _, bob = create_token(server.store, "Bob")
+    bobs = _discussion(server, key, "Bob asks", token=bob)
+    assert [e["actor"] for e in server.store.get(key).metadata["journal"]] == ["Vlad", "claude for Vlad", "Bob"]
+
+    status, answer = run(server, "edit_comment", {"item_id": key, "comment_id": own, "text": "Clearer"})
+    assert status == 200, answer
+    entry = answer["item"]["metadata"]["journal"][0]
+    assert (entry["text"], entry["edited"]) == ("Clearer", True)
+    change = server.store.activity(key)[-1]
+    assert (change["field"], change["old"], change["new"], change["author"]) == ("comment", f"#{own}", "edited", "Vlad")
+    # A comment that an agent added for Vlad is Vlad's, with or without an agent name.
+    assert run(server, "edit_comment", {"item_id": key, "comment_id": by_agent, "text": "By Vlad"})[0] == 200
+    status, _ = run(server, "delete_comment", {"item_id": key, "comment_id": by_agent}, actor="codex")
+    assert status == 200 and server.store.activity(key)[-1]["author"] == "codex for Vlad"
+
+    journal = server.store.get(key).metadata["journal"]
+    for operation, arguments in (("edit_comment", {"text": "Mine now"}), ("delete_comment", {})):
+        # Another person's token is refused, whatever actor name it gives.
+        for actor in (None, "Vlad", "x for Vlad"):
+            status, answer = run(server, operation, {"item_id": key, "comment_id": own, **arguments}, actor=actor,
+                                 token=bob)
+            assert status == 422, answer
+            assert answer["error"]["message"] == f"comment {own} belongs to Vlad; only its owner can change it"
+        status, answer = run(server, operation, {"item_id": key, "comment_id": bobs, **arguments})
+        assert status == 422 and "belongs to Bob" in answer["error"]["message"]
+    assert server.store.get(key).metadata["journal"] == journal
+
+
+def test_the_server_refuses_a_comment_change_by_kind_status_and_deletion(server):
+    key = create(server)
+    run(server, "record", {"item_id": key, "kind": "decision", "actor": "Vlad", "text": "Chose X."})
+    decision = server.store.get(key).metadata["journal"][-1]["id"]
+    comment = _discussion(server, key)
+    for operation, arguments in (("edit_comment", {"text": "x"}), ("delete_comment", {})):
+        status, answer = run(server, operation, {"item_id": key, "comment_id": decision, **arguments})
+        assert status == 422 and "has the kind decision" in answer["error"]["message"]
+    assert run(server, "delete_comment", {"item_id": key, "comment_id": comment})[0] == 200
+    for operation, arguments in (("edit_comment", {"text": "x"}), ("delete_comment", {})):
+        status, answer = run(server, operation, {"item_id": key, "comment_id": comment, **arguments})
+        assert status == 422 and answer["error"]["message"] == f"comment {comment} is deleted"
+    status, answer = run(server, "record", {"item_id": key, "kind": "comment", "actor": "Vlad", "text": "Late",
+                                            "reply_to": comment})
+    assert status == 422 and "is deleted and has no replies" in answer["error"]["message"]
+    status, answer = run(server, "edit_comment", {"item_id": key, "comment_id": "1", "text": "x"})
+    assert status == 400 and "comment_id" in answer["error"]["message"]
+
+    done = create(server, "Done")
+    closing = _discussion(server, done)
+    server.store.actor = "Vlad"
+    from tests import ready
+    from taskman import lifecycle
+    ready.finalize(server.store, done)
+    for kind, result in (("summary", None), ("verification", "pass")):
+        lifecycle.record(server.store, done, kind, "Vlad", kind, result)
+    lifecycle.close(server.store, done)
+    for operation, arguments in (("edit_comment", {"text": "x"}), ("delete_comment", {})):
+        status, answer = run(server, operation, {"item_id": done, "comment_id": closing, **arguments})
+        assert status == 422 and "closed items are immutable" in answer["error"]["message"]
+
+
+def test_the_cli_edits_and_deletes_an_own_comment(remote_env):
+    from tests.sql_helpers import run as cli
+
+    key = create(remote_env)
+    comment = _discussion(remote_env, key)
+    revision = remote_env.store.get(key).metadata["revision"]
+    assert cli("comment", key, "--edit", comment, "--body", "Clearer").strip() == f"Edited comment {comment}: {key}"
+    assert cli("record", key, "--edit", comment, "--body-file", "-", "--actor", "claude",
+               input="From stdin").strip() == f"Edited comment {comment}: {key}"
+    entry = remote_env.store.get(key).metadata["journal"][0]
+    assert (entry["text"], entry["edited"]) == ("From stdin", True)
+    assert remote_env.store.activity(key)[-1]["author"] == "claude for Vlad"
+    assert cli("comment", key, "--delete", comment).strip() == f"Deleted comment {comment}: {key}"
+    entry = remote_env.store.get(key).metadata["journal"][0]
+    assert (entry["text"], entry["deleted"]) == ("", True)
+    assert remote_env.store.get(key).metadata["revision"] == revision
+    assert "comment" in cli("activity", key)
+
+
+@pytest.mark.parametrize("args, message", [
+    (["--edit", "{id}", "--body", "x", "--kind", "comment"], "--edit takes no --kind"),
+    (["--edit", "{id}", "--body", "x", "--kind", ""], "--edit takes no --kind"),
+    (["--delete", "{id}", "--kind", "comment"], "--delete takes no --kind"),
+    (["--edit", "{id}", "--body", "x", "--result", "pass"], "--edit takes no --result"),
+    (["--delete", "{id}", "--result", "pass"], "--delete takes no --result"),
+    (["--edit", "{id}", "--body", "x", "--reply-to", "{id}"], "--edit takes no --reply-to"),
+    (["--delete", "{id}", "--reply-to", "{id}"], "--delete takes no --reply-to"),
+    (["--edit", "{id}", "--delete", "{id}", "--body", "x"], "give --edit or --delete, not both"),
+    (["--delete", "{id}", "--body", "x"], "--delete takes no --body or --body-file"),
+    (["--delete", "{id}", "--body-file", "-"], "--delete takes no --body or --body-file"),
+    (["--edit", "{id}"], "exactly one of --body and --body-file"),
+    (["--edit", "{id}", "--body", "  "], "entry must not be empty"),
+], ids=["edit-kind", "edit-empty-kind", "delete-kind", "edit-result", "delete-result", "edit-reply",
+        "delete-reply", "both", "delete-body", "delete-body-file", "edit-no-text", "edit-empty"])
+def test_the_cli_refuses_a_wrong_combination_of_comment_options(remote_env, args, message):
+    from tests.sql_helpers import run as cli
+
+    key = create(remote_env)
+    comment = _discussion(remote_env, key)
+    journal = remote_env.store.get(key).metadata["journal"]
+    output = cli("comment", key, *[a.replace("{id}", str(comment)) for a in args], input="x", code=2)
+    assert message in " ".join(output.split()), output
+    assert remote_env.store.get(key).metadata["journal"] == journal
+
+
 def test_reorder_returns_the_new_order(server):
     first, second = create(server, "First"), create(server, "Second")
     assert run(server, "reorder_item", {"item_id": second, "position": 1}) == (200, {"order": [second, first]})

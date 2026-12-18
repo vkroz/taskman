@@ -29,6 +29,14 @@ def test_help_leaves_the_schema_upgrade_to_an_administrator() -> None:
     assert "agents use `taskman` only and never run `taskmanctl`" in text
 
 
+def test_help_names_comment_edits_and_deletes() -> None:
+    text = " ".join(_help().split())
+    assert "Nobody can change or delete a comment" not in text
+    assert "`--edit ID --body TEXT` replaces the text of your own comment of kind comment; `--delete ID` deletes it." in text
+    assert "The changes include edits and deletes of comments." in text
+    assert "pushes new comments of the watched item into the session, and edits and deletes of its comments." in text
+
+
 def test_help_documents_invariants() -> None:
     text = _help()
     assert "task = leaf" in text

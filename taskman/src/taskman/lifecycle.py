@@ -291,6 +291,9 @@ def record(store: Store, item_id: str, kind: str | None, actor: str, text: str, 
         target = next((e for e in metadata.get("journal") or [] if e.get("id") == reply_to), None)
         if target is None:
             raise LifecycleError(f"comment {reply_to} is not a comment of {item_id}", usage=True)
+        # A deleted comment stays the start of its thread while it has replies.
+        if target.get("deleted") and not any(e.get("reply_to") == reply_to for e in metadata.get("journal") or []):
+            raise LifecycleError(f"comment {reply_to} is deleted and has no replies; add a new comment", usage=True)
         # Threads have one level: a reply to a reply joins the thread of the first comment.
         thread = target.get("reply_to", reply_to)
     revises = kind in {"progress", "decision"}
@@ -312,6 +315,55 @@ def record(store: Store, item_id: str, kind: str | None, actor: str, text: str, 
     if revises:
         invalidate_ancestors(store, item_id)
     return item
+
+
+def author_person(author: str) -> str:
+    """The person part of an author: ``<person>``, or ``<person>`` of ``NAME for <person>``."""
+    return author.rsplit(" for ", 1)[-1]
+
+
+def _own_comment(store: Store, item_id: str, comment_id: int) -> tuple[Item, dict[str, Any], dict[str, Any]]:
+    """The item, a copy of its metadata and the entry ``comment_id`` in it, when ``store.actor`` may change it."""
+    if isinstance(comment_id, bool) or not isinstance(comment_id, int):
+        raise LifecycleError("the comment ID must be a number", usage=True)
+    item = _require(store, item_id, usage=True)
+    _open(item)
+    metadata = copy.deepcopy(item.metadata)
+    entry = next((e for e in metadata.get("journal") or [] if e.get("id") == comment_id), None)
+    if entry is None:
+        raise LifecycleError(f"comment {comment_id} is not a comment of {item_id}", usage=True)
+    if entry.get("kind") != "comment":
+        raise LifecycleError(
+            f"comment {comment_id} has the kind {entry.get('kind')}; only a comment of kind comment can change",
+            usage=True,
+        )
+    if entry.get("deleted"):
+        raise LifecycleError(f"comment {comment_id} is deleted", usage=True)
+    # The owner is the person of the token that added the comment, with or without an agent name.
+    if author_person(str(entry.get("actor", ""))) != author_person(store.actor):
+        raise LifecycleError(f"comment {comment_id} belongs to {author_person(str(entry.get('actor', '')))}; "
+                             "only its owner can change it", usage=True)
+    return item, metadata, entry
+
+
+@served
+def edit_comment(store: Store, item_id: str, comment_id: int, text: str) -> Item:
+    """Replace the text of an own comment of kind ``comment``. No revision changes."""
+    if not isinstance(text, str) or not text.strip():
+        raise LifecycleError("entry must not be empty", usage=True)
+    item, metadata, entry = _own_comment(store, item_id, comment_id)
+    entry["text"] = text.strip()
+    entry["edited"] = True
+    return store.save(item_id, metadata, item.body)
+
+
+@served
+def delete_comment(store: Store, item_id: str, comment_id: int) -> Item:
+    """Delete an own comment of kind ``comment``: its text becomes empty, the entry and its replies stay."""
+    item, metadata, entry = _own_comment(store, item_id, comment_id)
+    entry["text"] = ""
+    entry["deleted"] = True
+    return store.save(item_id, metadata, item.body)
 
 
 @served
