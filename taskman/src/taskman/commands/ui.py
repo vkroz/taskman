@@ -254,7 +254,8 @@ def _unchanged_ok(change) -> dict:
 
 
 UI_POSTS = ('/api/items', '/api/query', '/api/edit', '/api/discard', '/api/reorder', '/api/comment', '/api/assign',
-            '/api/label', '/api/fields', '/api/move', '/api/repositories', '/api/pull_requests', '/api/finalize')
+            '/api/label', '/api/fields', '/api/move', '/api/repositories', '/api/pull_requests', '/api/finalize',
+            '/api/projects')
 # The errors that a UI request answers with 400 and the message.
 UI_ERRORS = (ValueError, StorageError, OSError, TypeError, KeyError)
 
@@ -331,6 +332,8 @@ def ui_post(store: Store, path: str, data: dict) -> tuple[int, dict[str, Any]]:
             elif path == '/api/discard':
                 lifecycle.discard(store, item_id)
                 result = {'ok': True}
+            elif path == '/api/projects':
+                status, result = new_project(store, data)
             else:
                 position = data.get('position')
                 if not isinstance(data.get('id'), str):
@@ -356,6 +359,32 @@ def ui_post(store: Store, path: str, data: dict) -> tuple[int, dict[str, Any]]:
                                 project=project.strip() if project else None)
         row = _row(*_snapshot(store), item.id)
     return 201, {'id': item.id, 'path': item.location, 'row': row}
+
+
+def _project_field_error(key: Any, name: Any) -> tuple[str, str] | None:
+    """The field and the text of the New project dialog for a key or a name that the rules refuse."""
+    if not isinstance(name, str) or not name.strip():
+        return "name", "Enter a name."
+    if len(name.strip()) > 200:
+        return "name", "A name has 1 to 200 characters."
+    if isinstance(key, str) and key[:1].isdigit():
+        return "key", "A key starts with a letter."
+    if not isinstance(key, str) or not lifecycle._PROJECT_KEY.fullmatch(key):
+        return "key", "A key has 2 to 10 letters or digits."
+    return None
+
+
+def new_project(store: Store, data: dict) -> tuple[int, dict[str, Any]]:
+    """``POST /api/projects``: create a project. A refused key or name answers 400 with the field to mark."""
+    key, name = data.get('key'), data.get('name')
+    refused = _project_field_error(key, name)
+    if refused:
+        return 400, {'error': refused[1], 'field': refused[0]}
+    try:
+        project = lifecycle.create_project(store, key, name)
+    except lifecycle.LifecycleError as exc:
+        return 400, {'error': exc.message, 'field': None if exc.usage else 'key'}
+    return 201, project
 
 
 def ui_show(store: Store, item_id: str, etag: str | None, server: str = "") -> tuple[int, dict[str, Any]]:

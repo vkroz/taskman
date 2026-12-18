@@ -72,7 +72,7 @@ OPERATIONS: dict[str, Callable] = {
         lifecycle.create, lifecycle.finalize, lifecycle.update_body, lifecycle.record,
         lifecycle.set_dependencies, lifecycle.discard, lifecycle.move, lifecycle.convert,
         lifecycle.close, lifecycle.edit, lifecycle.assign, lifecycle.label, lifecycle.set_repositories,
-        lifecycle.link_pull_requests, reorder_item,
+        lifecycle.link_pull_requests, lifecycle.create_project, reorder_item,
     )
 }
 

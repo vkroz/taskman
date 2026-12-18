@@ -200,6 +200,9 @@ class RemoteStore:
     def create(self, **_: Any) -> Item:
         raise StorageError(_NO_RAW_WRITES)
 
+    def create_project(self, key: str, name: str) -> dict[str, str] | None:
+        raise StorageError(_NO_RAW_WRITES)
+
     def save(self, item_id: str, metadata: dict[str, Any], body: str) -> Item:
         raise StorageError(_NO_RAW_WRITES)
 

@@ -35,6 +35,9 @@ from taskman.commands.channel import channel as _channel
 from taskman.commands.locate import locate as _locate
 from taskman.commands.install import install
 from taskman.commands.collection import browse, edit, reorder
+from taskman.commands.project import create as _project_create
+from taskman.commands.project import list_projects as _project_list
+from taskman.commands.project import project_app
 
 app = typer.Typer(
     name="taskman",
@@ -125,6 +128,9 @@ app.command("channel")(_channel)
 app.command("locate")(_storage_errors(_locate))
 # --- auxiliary or temporary commands ---
 app.command("convert")(_storage_errors(mutating(_convert)))
+project_app.command("create")(_storage_errors(_project_create))
+project_app.command("list")(_storage_errors(_project_list))
+app.add_typer(project_app, name="project")
 app.add_typer(auth_app, name="auth")
 app.add_typer(config_app, name="config")
 

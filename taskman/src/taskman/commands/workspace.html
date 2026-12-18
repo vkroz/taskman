@@ -356,6 +356,18 @@
         color: var(--text-2);
         padding: 0 var(--s2) var(--s1);
       }
+      .nav-title.with-action {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      /* The "+" of a heading keeps the height of the heading line. */
+      .nav-title .btn.sm.icon-only {
+        width: 20px;
+        height: 20px;
+        margin: -2px 0;
+        color: var(--text-2);
+      }
       .nav {
         display: grid;
         gap: 1px;
@@ -2133,7 +2145,12 @@
           <div class="nav" id="view-nav"></div>
         </nav>
         <nav aria-label="Projects">
-          <div class="nav-title">Projects</div>
+          <div class="nav-title with-action">
+            <span>Projects</span>
+            <button class="btn ghost sm icon-only" id="new-project" type="button" aria-label="New project" title="New project">
+              <span data-icon="plus"></span>
+            </button>
+          </div>
           <div class="nav" id="project-nav"></div>
         </nav>
         <div class="sidebar-foot">
@@ -3135,8 +3152,12 @@
         if (document.activeElement !== select && select.value !== S.view) select.value = S.view;
         const projectSelect = $("#project-select");
         keyed(projectSelect, all, (p) => p.key || "*", (p) => h("option", { value: p.key }), (node, p) => setText(node, projectLabel(p)));
-        if (document.activeElement !== projectSelect && projectSelect.value !== S.project) projectSelect.value = S.project;
+        // A project created from the select shows in it, though the select has the focus again.
+        const typing = document.activeElement === projectSelect && showProject !== S.project;
+        if (!typing && projectSelect.value !== S.project) projectSelect.value = S.project;
+        if (projectSelect.value === showProject) showProject = null;
       }
+      let showProject = null; // the project that the phone project select shows after it was created there
       /** A project shows its name only when it differs from the key. */
       const projectLabel = (p) => (!p.key ? p.name : p.name && p.name !== p.key ? `${p.key} · ${p.name}` : p.key);
       function renderTop() {
@@ -4967,6 +4988,98 @@
           sync();
         }).catch(() => {});
       }
+      /**
+       * The key that a project name suggests: the first letters of its words, or the first 3 characters of one word.
+       * A word is a run of A–Z and 0–9 in the uppercased name; leading words that start with a digit do not count.
+       */
+      function suggestKey(name) {
+        const words = name.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+        while (words.length && /^[0-9]/.test(words[0])) words.shift();
+        const key = words.length > 1 ? words.map((word) => word[0]).join("").slice(0, 10) : (words[0] || "").slice(0, 3);
+        return key.length >= 2 ? key : "";
+      }
+      /** The "New project" dialog: a name and a key. A project needs no item. Closing it focuses ``opener``. */
+      function openNewProject(opener) {
+        const name = h("input", { id: "new-project-name", name: "name", maxlength: 200, autocomplete: "off" });
+        const nameError = h("span", { id: "new-project-name-error", class: "field-error", hidden: true });
+        const key = h("input", { id: "new-project-key", name: "key", maxlength: 10, autocomplete: "off", autocapitalize: "characters",
+          spellcheck: "false", "aria-describedby": "new-project-key-help" });
+        const keyError = h("span", { id: "new-project-key-error", class: "field-error", hidden: true });
+        const keyHelp = h("span", { id: "new-project-key-help", class: "hint",
+          text: "Starts every item key, for example KEY-1. You cannot change it later." });
+        const fields = { name: [name, nameError, ""], key: [key, keyError, keyHelp.id] };
+        let keyTyped = false;
+        name.addEventListener("input", () => {
+          if (!keyTyped) key.value = suggestKey(name.value);
+        });
+        key.addEventListener("input", () => {
+          keyTyped = true;
+          const value = key.value.toUpperCase().replace(/\s+/g, "").slice(0, 10);
+          if (value === key.value) return;
+          // Keep the caret where the person typed: count the kept characters before it.
+          const caret = Math.min(key.value.slice(0, key.selectionStart).replace(/\s+/g, "").length, value.length);
+          key.value = value;
+          key.setSelectionRange(caret, caret);
+        });
+        /** Show each error under its field; the first field with an error gets the focus. */
+        const showErrors = (errors) => {
+          let first = null;
+          for (const [field, [input, error, help]] of Object.entries(fields)) {
+            const text = errors[field] || "";
+            error.textContent = text;
+            error.hidden = !text;
+            setAttr(input, "aria-invalid", text ? "true" : null);
+            setAttr(input, "aria-describedby", [text ? error.id : "", help].filter(Boolean).join(" ") || null);
+            if (text && !first) first = input;
+          }
+          first?.focus();
+          return !!first;
+        };
+        const dlg = Dialog({
+          title: "New project",
+          submit: "Create project",
+          body: [
+            h("div", { class: "field" }, h("label", { class: "field-label", for: name.id, text: "Name" }), name, nameError),
+            h("div", { class: "field" }, h("label", { class: "field-label", for: key.id, text: "Key" }), key, keyError, keyHelp),
+          ],
+          initialFocus: () => name,
+          onSubmit: async () => {
+            const project = { name: name.value.trim(), key: key.value };
+            const errors = {};
+            if (!project.name) errors.name = "Enter a name.";
+            if (/^[0-9]/.test(project.key)) errors.key = "A key starts with a letter.";
+            else if (!/^[A-Z][A-Z0-9]{1,9}$/.test(project.key)) errors.key = "A key has 2 to 10 letters or digits.";
+            if (showErrors(errors)) return;
+            let result;
+            try {
+              result = await api("/api/projects", project);
+            } catch (error) {
+              // A refused key or name shows under its field; another failure shows in the error area of the dialog.
+              if (error.body && error.body.field in fields) return void showErrors({ [error.body.field]: error.message });
+              throw error;
+            }
+            dlg.resetDirty();
+            dlg.close();
+            projectCreated(result.key);
+          },
+        });
+        dlg.returnFocus = opener;
+        return dlg;
+      }
+      /** After a project is created: a toast, and the list scoped to the project. View, filters and search stay. */
+      function projectCreated(key) {
+        const text = `Project ${key} created`;
+        if (ACCOUNT_PAGE) {
+          // The list opens as a new page: it shows the toast.
+          try {
+            sessionStorage.setItem("taskman.toast", text);
+          } catch (error) {}
+          return setProject(key);
+        }
+        toast(text);
+        showProject = key;
+        setProject(key);
+      }
       /** After create: expand the parent, show and flash the new row, offer the next step. */
       /** After a user's own change: refresh the list and show the open item even if focus is inside it. */
       async function afterChange() {
@@ -5596,6 +5709,7 @@
       function boot() {
         for (const slot of $$("[data-icon]")) slot.append(icon(slot.dataset.icon));
         bootAccount();
+        $("#new-project").onclick = (event) => openNewProject(event.currentTarget);
         if (TOKENS_PAGE) {
           bootTokens();
           return;
@@ -5652,7 +5766,13 @@
         $("#shortcuts-btn").onclick = openShortcuts;
         $("#filters-btn").onclick = openFilterSheet;
         $("#view-select").onchange = (event) => setView(event.target.value);
-        $("#project-select").onchange = (event) => setProject(event.target.value);
+        // The last option of the project select opens the "New project" dialog; the scope stays until a create.
+        $("#project-select").append(h("option", { value: "__new" }, "New project…"));
+        $("#project-select").onchange = (event) => {
+          if (event.target.value !== "__new") return setProject(event.target.value);
+          event.target.value = S.project;
+          openNewProject(event.target);
+        };
         preview.addEventListener("click", (event) => {
           const ref = event.target.closest("a[data-ref]");
           if (ref && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
@@ -5664,6 +5784,11 @@
         history.scrollRestoration = "manual"; // hideItem restores the list's scroll
         if (S.item) showItem(S.item);
         refresh({ force: true });
+        try {
+          const text = sessionStorage.getItem("taskman.toast");
+          sessionStorage.removeItem("taskman.toast");
+          if (text) toast(text);
+        } catch (error) {}
       }
       boot();
     </script>

@@ -167,6 +167,22 @@ def create(
     return item
 
 
+@served
+def create_project(store: Store, key: str, name: str | None = None) -> dict[str, str]:
+    """Create a project without items. Without a name, the name is the key."""
+    if not _PROJECT_KEY.fullmatch(key):
+        raise LifecycleError(
+            "a project key has 2-10 uppercase letters and digits and starts with a letter", usage=True
+        )
+    name = key if name is None else name
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 200:
+        raise LifecycleError("a project name has 1-200 characters", usage=True)
+    project = store.create_project(key, name.strip())
+    if project is None:
+        raise LifecycleError(f"Project {key} exists.")
+    return project
+
+
 def _has_description(item: Item) -> bool:
     """True when the description holds more than a first heading that repeats the title, at any level."""
     lines = item.body.strip().splitlines()

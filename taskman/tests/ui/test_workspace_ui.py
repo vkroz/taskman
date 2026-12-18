@@ -3470,3 +3470,235 @@ def test_a_long_comment_collapses_to_four_lines_and_comment_text_renders_as_mark
     expect(raw).to_contain_text("<img src=x onerror=")
     assert desktop.locator("#preview .timeline script, #preview .timeline img").count() == 0
     assert desktop.evaluate("() => window.pwned") is None
+
+
+# ---- New project from the sidebar (TM-19) ----
+
+
+def new_project_dialog(page):
+    return page.locator("dialog[open]", has=page.get_by_role("heading", name="New project"))
+
+
+def open_new_project(page):
+    """Open the dialog from the sidebar "+", or below 720px from the last option of the project select."""
+    if page.viewport_size["width"] < 720:
+        page.locator("#project-select").select_option("__new")
+    else:
+        page.get_by_role("button", name="New project", exact=True).click()
+    dialog = new_project_dialog(page)
+    expect(dialog).to_be_visible()
+    return dialog
+
+
+def test_the_projects_heading_has_a_new_project_button(ro, desktop):
+    visit(desktop, ro)
+    button = desktop.locator(".sidebar .nav-title #new-project")
+    expect(button).to_be_visible()
+    expect(button).to_have_accessible_name("New project")
+    expect(button).to_have_attribute("title", "New project")
+    # In the Tab order after the heading and before the first project entry.
+    order = desktop.eval_on_selector_all(
+        "#new-project, #project-nav button", "nodes => nodes.map((n) => n.id || n.dataset.project)")
+    assert order[0] == "new-project" and order[1] == ""
+    dialog = open_new_project(desktop)
+    expect(dialog.get_by_label("Name", exact=True)).to_be_focused()
+    expect(dialog.get_by_label("Key", exact=True)).to_have_attribute("aria-describedby", "new-project-key-help")
+    expect(dialog.locator("#new-project-key-help")).to_have_text(
+        "Starts every item key, for example KEY-1. You cannot change it later.")
+
+    # Esc with empty fields closes; Cancel returns the focus to "+".
+    desktop.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    dialog = open_new_project(desktop)
+    dialog.get_by_role("button", name="Cancel").click()
+    expect(dialog).to_have_count(0)
+    expect(desktop.locator("#new-project")).to_be_focused()
+
+    # Typed text asks first.
+    dialog = open_new_project(desktop)
+    dialog.get_by_label("Name", exact=True).fill("Ops")
+    desktop.keyboard.press("Escape")
+    expect(dialog.get_by_text("Discard changes?")).to_be_visible()
+    discard_changes(desktop)
+    expect(desktop.locator("#new-project")).to_be_focused()
+    assert [p["key"] for p in ro.api("/api/query", {})["projects"]] == ["TM", "RES", "DIV"]
+
+
+@pytest.mark.parametrize("viewport", ["desktop", "mobile"])
+def test_the_name_suggests_a_key_until_the_person_types_one(chromium, ro, request, viewport):
+    page = request.getfixturevalue(viewport)
+    visit(page, ro)
+    dialog = open_new_project(page)
+    name, key = dialog.get_by_label("Name", exact=True), dialog.get_by_label("Key", exact=True)
+    examples = {"Reservoir Ops": "RO", "Taskman": "TAS", "ops-tools api": "OTA", "R&D": "RD", "Q4 Roadmap": "QR",
+                "2026 Plan": "PLA", "X": "", "Проект": ""}
+    for text, suggested in examples.items():
+        name.fill(text)
+        expect(key).to_have_value(suggested)
+    key.fill("")
+    key.press_sequentially("ZZ")
+    name.fill("Reservoir Ops")
+    expect(key).to_have_value("ZZ")
+
+    # The key field takes capitals without spaces, and at most 10 characters.
+    key.fill("")
+    key.press_sequentially("a1")
+    expect(key).to_have_value("A1")
+    key.press_sequentially("b c")
+    expect(key).to_have_value("A1BC")
+    key.fill("")
+    key.press_sequentially("ABCDEFGHIJK")
+    expect(key).to_have_value("ABCDEFGHIJ")
+
+    # A lowercase letter or a space typed in the middle keeps the caret after it.
+    key.fill("AC")
+    key.press("ArrowLeft")
+    key.press_sequentially("b")
+    expect(key).to_have_value("ABC")
+    assert key.evaluate("(el) => [el.selectionStart, el.selectionEnd]") == [2, 2]
+    key.press_sequentially(" d")
+    expect(key).to_have_value("ABDC")
+    assert key.evaluate("(el) => [el.selectionStart, el.selectionEnd]") == [3, 3]
+
+
+@pytest.mark.parametrize("viewport", ["desktop", "mobile"])
+def test_a_refused_project_shows_the_error_under_its_field(chromium, rw, request, viewport):
+    page = request.getfixturevalue(viewport)
+    visit(page, rw)
+    dialog = open_new_project(page)
+    name, key = dialog.get_by_label("Name", exact=True), dialog.get_by_label("Key", exact=True)
+    cases = [("Ops", "1AB", key, "A key starts with a letter."),
+             ("Ops", "A", key, "A key has 2 to 10 letters or digits."),
+             ("Ops", "TM", key, "Project TM exists."),
+             ("", "OPS", name, "Enter a name."),
+             ("   ", "OPS", name, "Enter a name.")]
+    for name_text, key_text, field, text in cases:
+        name.fill(name_text)
+        key.fill(key_text)
+        dialog.get_by_role("button", name="Create project").click()
+        error = dialog.locator(f"#{field.get_attribute('id')}-error")
+        expect(error).to_have_text(text)
+        expect(field).to_have_attribute("aria-invalid", "true")
+        assert error.get_attribute("id") in field.get_attribute("aria-describedby").split()
+        expect(field).to_be_focused()
+    # Both fields wrong: the first one gets the focus.
+    name.fill("")
+    key.fill("1")
+    dialog.get_by_role("button", name="Create project").click()
+    expect(name).to_be_focused()
+    expect(dialog.locator("#new-project-key-error")).to_have_text("A key starts with a letter.")
+
+    # A network failure shows in the dialog's error area and keeps the typed values.
+    name.fill("Ops tools")
+    key.fill("OPS")
+    page.route("**/api/projects", lambda route: route.abort())
+    dialog.get_by_role("button", name="Create project").click()
+    expect(dialog.locator(".dlg-error")).to_have_text("Taskman server is not reachable")
+    expect(name).to_have_value("Ops tools")
+    expect(key).to_have_value("OPS")
+    expect(name).not_to_have_attribute("aria-invalid", "true")
+    page.unroute("**/api/projects")
+    assert [p["key"] for p in rw.api("/api/query", {})["projects"]] == ["TM", "RES", "DIV"]
+
+
+def test_create_scopes_the_list_to_the_new_project(rw, desktop):
+    visit(desktop, rw, "/?view=backlog")
+    dialog = open_new_project(desktop)
+    dialog.get_by_label("Name", exact=True).fill("Ops tools")
+    dialog.get_by_label("Key", exact=True).press("Enter")
+    expect(dialog).to_have_count(0)
+    expect(desktop.locator("#toasts")).to_contain_text("Project OT created")
+    last = desktop.locator("#project-nav button").last
+    expect(last).to_have_attribute("data-project", "OT")
+    expect(last.locator(".n-label")).to_have_text("OT · Ops tools")
+    expect(last.locator(".n-count")).to_have_text("0")
+    expect(last).to_have_attribute("aria-current", "true")
+    expect(desktop).to_have_url(re.compile(r"[?&]project=OT(&|$)"))
+    assert "view=backlog" in desktop.url
+    empty = desktop.locator("#empty")
+    expect(empty.get_by_role("heading")).to_have_text("No work yet")
+    expect(empty.get_by_role("button", name="Create first epic")).to_be_visible()
+
+    # The New dialog lists the project, and its first item is OT-1.
+    desktop.click("#new")
+    create = desktop.locator("dialog[open]")
+    expect(create.locator("select[name=project]")).to_have_value("OT")
+    create.get_by_label("Title").fill("First plan")
+    create.locator("button[type=submit]").click()
+    expect(desktop.locator("#toasts")).to_contain_text("OT-1 created as draft")
+    assert [r["id"] for r in rw.api("/api/query", {"project": "OT"})["rows"]] == ["OT-1"]
+
+
+@pytest.mark.parametrize("viewport", ["desktop", "mobile"])
+def test_create_with_a_search_keeps_the_view_and_the_search(chromium, rw, request, viewport):
+    page = request.getfixturevalue(viewport)
+    visit(page, rw, "/?view=active&q=zzz")
+    dialog = open_new_project(page)
+    dialog.get_by_label("Name", exact=True).fill("Ops tools")
+    dialog.get_by_role("button", name="Create project").click()
+    expect(page.locator("#toasts")).to_contain_text("Project OT created")
+    expect(page).to_have_url(re.compile(r"[?&]project=OT(&|$)"))
+    assert "q=zzz" in page.url and "view=" not in page.url  # the default view, Active, stays
+    expect(page.locator("#search")).to_have_value("zzz")
+    expect(page.locator("#empty").get_by_role("heading")).to_have_text("No matching work")
+
+
+def test_create_from_the_tokens_page_opens_the_list_of_the_project(rw, desktop):
+    rw.sign_in(desktop)
+    desktop.goto(rw.base + "/tokens")
+    dialog = open_new_project(desktop)
+    dialog.get_by_label("Name", exact=True).fill("Ops tools")
+    dialog.get_by_role("button", name="Create project").click()
+    expect(desktop).to_have_url(re.compile(r"/\?project=OT$"))
+    expect(desktop.locator("#toasts")).to_contain_text("Project OT created")
+    expect(desktop.locator("#project-nav [data-project=OT]")).to_have_attribute("aria-current", "true")
+
+
+def test_the_phone_project_select_opens_the_new_project_dialog(rw, mobile):
+    visit(mobile, rw, "/?project=RES")
+    select = mobile.locator("#project-select")
+    expect(select.locator("option").last).to_have_text("New project…")
+    url = mobile.url
+    select.select_option("__new")
+    dialog = new_project_dialog(mobile)
+    expect(dialog).to_be_visible()
+    expect(dialog.get_by_label("Name", exact=True)).to_be_focused()
+    assert mobile.url == url
+    expect(select).to_have_value("RES")
+    dialog.get_by_role("button", name="Cancel").click()
+    expect(dialog).to_have_count(0)
+    expect(select).to_have_value("RES")
+    expect(select).to_be_focused()
+    assert mobile.url == url
+
+    # Esc with empty fields closes; Esc after typing asks first.
+    dialog = open_new_project(mobile)
+    mobile.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    dialog = open_new_project(mobile)
+    dialog.get_by_label("Name", exact=True).fill("Ops")
+    mobile.keyboard.press("Escape")
+    expect(dialog.get_by_text("Discard changes?")).to_be_visible()
+    discard_changes(mobile)
+    expect(select).to_have_value("RES")
+
+    select.select_option("__new")
+    dialog = new_project_dialog(mobile)
+    dialog.get_by_label("Name", exact=True).fill("Ops tools")
+    dialog.get_by_role("button", name="Create project").click()
+    expect(dialog).to_have_count(0)
+    expect(mobile.locator("#toasts")).to_contain_text("Project OT created")
+    expect(select).to_have_value("OT")
+    expect(select.locator("option:checked")).to_have_text("OT · Ops tools")
+    expect(select.locator("option").last).to_have_text("New project…")
+    expect(mobile).to_have_url(re.compile(r"[?&]project=OT(&|$)"))
+    expect(mobile.locator("#empty").get_by_role("heading")).to_have_text("No work yet")
+
+    # The New dialog lists the project, and its first item is OT-1.
+    mobile.click("#new-m")
+    create = mobile.locator("dialog[open]")
+    expect(create.locator("select[name=project]")).to_have_value("OT")
+    create.get_by_label("Title").fill("First plan")
+    create.locator("button[type=submit]").click()
+    expect(mobile.locator("#toasts")).to_contain_text("OT-1 created as draft")
+    assert [r["id"] for r in rw.api("/api/query", {"project": "OT"})["rows"]] == ["OT-1"]

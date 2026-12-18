@@ -146,6 +146,43 @@ def test_projects_number_independently_in_one_database(store):
     assert by_project == {"TM": {"TM-1", "TM-2"}, "AB": {"AB-1"}}
 
 
+def test_create_project_without_items(store):
+    _new(store, "First", project="TM")
+    assert lifecycle.create_project(store, "OPS", "  Ops tools  ") == {"key": "OPS", "name": "Ops tools"}
+    assert lifecycle.create_project(store, "AB") == {"key": "AB", "name": "AB"}
+    assert store.projects() == [{"key": "TM", "name": "TM"}, {"key": "OPS", "name": "Ops tools"},
+                                {"key": "AB", "name": "AB"}]
+    assert [item.id for item in store.items()] == ["TM-1"]
+    assert lifecycle.create(store, "First ops item", "task", None, project="OPS").id == "OPS-1"
+    assert store.projects()[1] == {"key": "OPS", "name": "Ops tools"}
+
+
+def test_create_project_refuses_an_existing_key(store):
+    _new(store, "First", project="TM")
+    lifecycle.create_project(store, "OPS", "Ops")
+    for key in ("TM", "OPS"):
+        with pytest.raises(LifecycleError) as refused:
+            lifecycle.create_project(store, key, "Another")
+        assert (refused.value.message, refused.value.usage) == (f"Project {key} exists.", False)
+    assert store.projects() == [{"key": "TM", "name": "TM"}, {"key": "OPS", "name": "Ops"}]
+
+
+@pytest.mark.parametrize("key", ["a1", "tm", "1AB", "A", "ABCDEFGHIJK", "A-B", "AB\n", ""])
+def test_create_project_refuses_an_invalid_key(store, key):
+    with pytest.raises(LifecycleError, match="project key") as refused:
+        lifecycle.create_project(store, key, "Name")
+    assert refused.value.usage
+    assert store.projects() == []
+
+
+@pytest.mark.parametrize("name", ["", "   ", "x" * 201])
+def test_create_project_refuses_an_invalid_name(store, name):
+    with pytest.raises(LifecycleError, match="project name") as refused:
+        lifecycle.create_project(store, "OPS", name)
+    assert refused.value.usage
+    assert store.projects() == []
+
+
 def test_dependencies_stay_inside_one_project(store):
     mine = _new(store, "Mine", project="TM")
     theirs = _new(store, "Theirs", project="AB")
@@ -835,6 +872,17 @@ def _comment_many(settings: StorageSettings, item_id: str, prefix: str, count: i
             lifecycle.record(store, item_id, "decision", prefix, f"{prefix} {n}")
 
 
+def _create_project(settings: StorageSettings, prefix: str, barrier, results) -> None:
+    store = open_sql_store(settings, actor=prefix)
+    barrier.wait(30)
+    try:
+        with store.lock():
+            lifecycle.create_project(store, "OPS", prefix)
+        results.put("created")
+    except LifecycleError as exc:
+        results.put(exc.message)
+
+
 def _run(workers) -> None:
     for worker in workers:
         worker.start()
@@ -849,6 +897,15 @@ def test_concurrent_writers_get_distinct_keys(store, settings, sql_only):
     _run([context.Process(target=_create_many, args=(settings, name, 15, barrier)) for name in ("left", "right")])
     keys = [item.id for item in store.items()]
     assert sorted(keys, key=lambda key: int(key.split("-")[1])) == [f"TM-{n}" for n in range(1, 31)]
+
+
+def test_concurrent_creates_of_one_project_give_one_project_and_one_refusal(store, settings, sql_only):
+    context = multiprocessing.get_context("spawn")
+    barrier, results = context.Barrier(2), context.Queue()
+    _run([context.Process(target=_create_project, args=(settings, name, barrier, results))
+          for name in ("left", "right")])
+    assert sorted(results.get(timeout=5) for _ in range(2)) == ["Project OPS exists.", "created"]
+    assert [project["key"] for project in store.projects()] == ["OPS"]
 
 
 def test_concurrent_comments_lose_no_updates(store, settings, sql_only):
