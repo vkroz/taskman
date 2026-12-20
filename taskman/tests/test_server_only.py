@@ -30,12 +30,12 @@ def _assert_guidance(output: str) -> None:
         assert word not in lowered, word
 
 
-@pytest.mark.parametrize("args", [["list"], ["new", "--title", "Task", "--project", "TM"], ["show", "TM-1"],
-                                  ["validate"], ["config", "token", "list"], ["search", "x"], ["ready"],
-                                  ["context", "TM-1"], ["comment", "TM-1", "--kind", "progress", "--body", "x"],
-                                  ["browse"], ["locate", "TM-1"], ["move", "TM-1", "active"], ["activity", "TM-1"],
-                                  ["dependents", "TM-1"], ["waiting-on", "TM-1"], ["reorder", "TM-1", "--position", "1"],
-                                  ["convert", "TM-1", "feat"]])
+@pytest.mark.parametrize("args", [["task", "list"], ["task", "new", "Task", "--project", "TM"], ["task", "show", "TM-1"],
+                                  ["project", "check"], ["project", "list"], ["auth", "token", "list"],
+                                  ["task", "context", "TM-1"], ["task", "edit", "TM-1", "--type", "feat"],
+                                  ["task", "comment", "TM-1", "--kind", "progress", "--body", "x"],
+                                  ["task", "status", "TM-1", "active"], ["task", "done", "TM-1"],
+                                  ["task", "finalize", "TM-1"]])
 def test_without_a_server_each_work_item_command_exits_2_with_one_message(no_server, args):
     result = runner.invoke(app, args)
     assert result.exit_code == 2, result.output
@@ -44,7 +44,7 @@ def test_without_a_server_each_work_item_command_exits_2_with_one_message(no_ser
 
 
 def test_without_a_server_command_help_still_works(no_server):
-    result = runner.invoke(app, ["list", "--help"])
+    result = runner.invoke(app, ["task", "list", "--help"])
     assert result.exit_code == 0 and "Usage" in result.output
 
 
@@ -60,7 +60,7 @@ def test_the_database_variables_do_not_open_a_database_without_a_server(sqlite_d
 
     monkeypatch.setattr(sql, "connect", refuse)
     monkeypatch.setattr(sql_store, "open_sql_store", refuse)
-    result = runner.invoke(app, ["list"])
+    result = runner.invoke(app, ["task", "list"])
     assert result.exit_code == 2, result.output
     _assert_guidance(result.output)
 
@@ -71,14 +71,14 @@ def test_the_database_variables_do_not_open_a_database_without_a_server(sqlite_d
 def test_with_a_server_wrong_database_variables_change_nothing(sqlite_env, monkeypatch, variable, value):
     key = new("Task")
     monkeypatch.setenv(variable, value)
-    assert key in run("list")
+    assert key in run("task", "list")
 
 
 def test_without_a_server_a_link_names_the_server_of_the_link(no_server):
-    result = runner.invoke(app, ["locate", "https://taskman.example.com/items/TM-1"])
+    result = runner.invoke(app, ["task", "context", "https://taskman.example.com/items/TM-1"])
     assert result.exit_code == 2, result.output
     _assert_guidance(result.output)
-    assert "run `taskman auth login --server https://taskman.example.com`" in result.output
+    assert "The link names the server https://taskman.example.com." in result.output
 
 
 def test_taskman_has_no_token_group(no_server):

@@ -1,4 +1,4 @@
-"""Render an item as Markdown with YAML frontmatter, for `taskman show`."""
+"""Render an item as Markdown with YAML frontmatter, for `taskman task show`."""
 from __future__ import annotations
 
 from io import StringIO

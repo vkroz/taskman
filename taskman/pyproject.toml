@@ -1,6 +1,6 @@
 [project]
 name = "taskman"
-version = "0.2.1210"
+version = "0.5.0"
 description = "Taskman tracks tasks for AI agents and clarifies specs so work is unambiguous and executable."
 readme = "README.md"
 requires-python = ">=3.11"

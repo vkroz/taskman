@@ -3,7 +3,7 @@
 Taskman tracks tasks for AI agents and clarifies specs so work is unambiguous and executable.
 It keeps requirements, plans, dependencies, decisions and verification as shared work items. Coding agents use the same CLI and records, so one agent can implement a task and another can review it without a conversation handoff.
 
-Taskman provides a browser UI and CLI. Both allow creating tasks and viewing their hierarchy, status and evidence. Agents plan and execute through the CLI or MCP.
+Taskman provides a browser UI and CLI. Both allow creating tasks and viewing their hierarchy, status and evidence. Agents plan and execute through the CLI.
 
 ## Install and start
 
@@ -29,17 +29,17 @@ You need:
 
 3. Open `http://127.0.0.1:8080` and paste the token that `taskmanctl init` printed. The browser keeps its session for 30 days. To sign in again or in another browser, see [Troubleshooting](#troubleshooting). Later, `taskmanctl status` shows whether the local server runs and prints the address of the workspace UI.
 
-4. Install the plugin for your coding tools. Choose one platform, or repeat `--platform` for both.
+4. Install the plugin for your coding tools. Name one tool or both. `taskman install` without a tool lists the tools and installs nothing.
 
    ```sh
-   taskman install --platform codex --platform claude-code
+   taskman install claude-code codex
    ```
 
 5. Start a new coding session. `taskman auth status` must print `Logged in to http://127.0.0.1:8080 as <you>`.
 
 If a step fails, read [Troubleshooting](#troubleshooting).
 
-To update Taskman, do steps 1, 2 and 4 again. `taskmanctl init` rebuilds the server and upgrades the database schema. It keeps the data, the database password, the port and the login.
+To update Taskman, do steps 1, 2 and 4 again, and start new coding sessions. `taskmanctl init` rebuilds the server and upgrades the database schema. It keeps the data, the database password, the port and the login.
 
 ### Share work items between computers
 
@@ -64,82 +64,85 @@ taskman project create OPS --name "Ops tools"
 taskman project list
 ```
 
-```sh
-taskman new --type epic --title "Add conversation history" --project TM --body-file requirements.md --json
-taskman new --type feat --title "Persist conversations" --parent EPIC_ID --body-file story.md --json
-taskman new --title "Save messages" --parent STORY_ID --body-file task.md --json
-```
-
-Replace the uppercase placeholders with the keys returned by `new`. `new` also takes the title as an argument, for example `taskman new "Save messages" --parent STORY_ID`. New items are drafts. Finalize items once their scope is agreed; finalize their ancestors too before execution. `finalize` applies the definition of ready: a title, a description beyond the title heading, a repository on the item or an ancestor, and a latest readiness review that passed at the current revision. `taskman help` gives the reviewer checklist.
+`taskman task` lists the commands for tasks, with an example of each step:
 
 ```sh
-taskman repo TASK_ID github.com/OWNER/NAME
-taskman comment TASK_ID --kind review --result pass --body-file review.md
-taskman finalize TASK_ID
-taskman depend REVIEW_ID --on TASK_ID
-taskman ready --json
-taskman context TASK_ID
-taskman move TASK_ID active
+taskman task new "Add conversation history" --type epic --project TM --body-file requirements.md --json
+taskman task new "Persist conversations" --type feat --parent EPIC_ID --body-file story.md --json
+taskman task new "Save messages" --parent STORY_ID --body-file task.md --json
 ```
 
-`ready` lists the open items that can start: the item and all its ancestors are finalized, and their dependencies are done. Without `--json`, `ready` also names on stderr the open items that are not ready, and why.
-
-`list` and `ready` show items in the order that you set in the UI or with `taskman reorder`. Items of one project stay together. Each parent comes before its children. Siblings follow their position. The text output of `list` groups the items by status and keeps this order in each group.
-
-A story uses type `feat`. Taskman permits other nesting shapes; `task` and `bugfix` are always leaves. Independent tasks can run in parallel. Each agent reads `context` and records its contribution through the CLI. Taskman does not launch coding agents itself.
-
-`list`, `ready`, `search` and `browse` show all projects; `--project KEY` limits them to one. Items have assignees, labels and an activity history of every field change:
+Replace the uppercase placeholders with the keys that `task new` returns. New items are drafts. Finalize items once their scope is agreed; finalize their ancestors too before execution. `task finalize` applies the definition of ready: a title, a description beyond the title heading, a repository on the item or an ancestor, and a latest readiness review that passed at the current revision. `taskman guide` gives the reviewer checklist.
 
 ```sh
-taskman assign TM-42 claude-code
-taskman unassign TM-42
-taskman label TM-42 --add backend --remove ui
-taskman repo TM-42 git@github.com:vkroz/taskman.git
-taskman pr TM-42 --add https://github.com/vkroz/taskman/pull/50
-taskman list --assignee claude-code --label backend
-taskman activity TM-42
+taskman task edit TASK_ID --add-repo github.com/OWNER/NAME
+taskman task comment TASK_ID --kind review --result pass --body-file review.md
+taskman task finalize TASK_ID
+taskman task edit REVIEW_ID --add-dependency TASK_ID
+taskman task list --ready --json
+taskman task context TASK_ID
+taskman task status TASK_ID active
 ```
 
-`repo` names the repositories that the work of an item is about. Taskman stores each one as host and path, here `github.com/vkroz/taskman`, and refuses a local or relative path. Without arguments, `repo` shows the repositories of the item. `--clear` removes them. An item without own repositories inherits those of its nearest ancestor; `show`, `context` and `list --json` give them as `inherited_repositories`. A change of repositories makes the revision advance.
+`task list --ready` lists the open items that can start: the item and all its ancestors are finalized, and their dependencies are done. Without `--json`, it also names on stderr the open items that are not ready, and why.
 
-`pr` adds (`--add URL`) and removes (`--remove URL`) the pull request links of an open item. Without options, it lists the links of the item, then those of its descendants as a tree indented by depth, with each descendant's key and title. A link is an https URL; Taskman shows a GitHub pull request as `OWNER/REPO#N` and makes no call to GitHub. A link does not make the revision advance. The item panel of the UI shows the same tree and adds and removes the item's own links.
+`task list` shows items in the order of the plan, which you set in the UI or with `taskman task edit KEY --position N`. Items of one project stay together. Each parent comes before its children. Siblings follow their position. The text output of `task list` groups the items by status and keeps this order in each group.
 
-`context` includes the activity of the item. A done item keeps its position among its siblings.
+A story uses type `feat`. Taskman permits other nesting shapes; `task` and `bugfix` are always leaves. Independent tasks can run in parallel. Each agent reads `task context` and records its contribution through the CLI. Taskman does not launch coding agents itself.
+
+`task list` shows all projects. The filters `--project`, `--parent`, `--status`, `--type`, `--assignee`, `--label` and `--search` combine. `--search` reads the key, the title, the description and the comments. Items have assignees, labels and an activity history of every field change:
+
+```sh
+taskman task edit TM-42 --assignee claude-code --add-label backend --remove-label ui
+taskman task edit TM-42 --add-repo git@github.com:vkroz/taskman.git
+taskman task edit TM-42 --add-pr https://github.com/vkroz/taskman/pull/50
+taskman task list --assignee claude-code --label backend
+taskman task show TM-42 --history
+taskman task show TM-42 --deps
+```
+
+`task edit` changes one or more parts of an open item. If one change fails, nothing is saved. `task show --history` adds the field changes, and `--deps` adds the unfinished dependencies and the items that wait for it.
+
+`--add-repo` names a repository that the work of an item is about. Taskman stores each one as host and path, here `github.com/vkroz/taskman`, and refuses a local or relative path. `--remove-repo` removes one. An item without own repositories inherits those of its nearest ancestor; `task show`, `task context` and `task list --json` give them as `inherited_repositories`. A change of repositories makes the revision advance.
+
+`--add-pr URL` and `--remove-pr URL` change the pull request links of an open item. `task show` lists the links of the item, then those of its descendants as a tree indented by depth, with each descendant's key and title. A link is an https URL; Taskman shows a GitHub pull request as `OWNER/REPO#N` and makes no call to GitHub. A link does not make the revision advance. The item panel of the UI shows the same tree and adds and removes the item's own links.
+
+`task context` includes the activity of the item. Its field `checkout` gives the git remotes of the current directory and the one that is a repository of the item. A done item keeps its position among its siblings.
 
 ## Record work and verify
 
 ```sh
-taskman comment TASK_ID --kind decision --actor Codex --body-file decision.md
-taskman update TASK_ID --body-file refined-requirements.md
-taskman comment TASK_ID --kind summary --actor Codex --body-file summary.md
-taskman comment TASK_ID --kind verification --result pass --actor "Claude Code" --body-file verification.md
-taskman close TASK_ID
+taskman task comment TASK_ID --kind decision --actor Codex --body-file decision.md
+taskman task edit TASK_ID --body-file refined-requirements.md
+taskman task comment TASK_ID --kind summary --actor Codex --body-file summary.md
+taskman task comment TASK_ID --kind verification --result pass --actor "Claude Code" --body-file verification.md
+taskman task done TASK_ID
 ```
 
-`record` is an alias of `comment`. Every command that changes an item accepts `--actor NAME`; without it, the author is the person of the token. `comment` takes its text from `--body TEXT` or from `--body-file FILE`; `--body-file -` reads stdin. Comment on significant choices, their reasons and changes to scope. The completion summary should explain what changed, why, and any limits. Verification comments should name the checks, commands, results and source revision or relevant working-tree changes. Distinguish executed tests from source inspection and another agent's report.
+Every command that changes an item accepts `--actor NAME`; without it, the author is the person of the token. `task comment` takes its text from `--body TEXT` or from `--body-file FILE`; `--body-file -` reads stdin. Comment on significant choices, their reasons and changes to scope. The completion summary should explain what changed, why, and any limits. Verification comments should name the checks, commands, results and source revision or relevant working-tree changes. Distinguish executed tests from source inspection and another agent's report.
 
-Open requirements may be refined to achieve the agreed outcome. Changes to the description, dependencies, type or children, and new decision or progress comments, invalidate earlier completion evidence. Close requires a current summary, a current passing verification, and completed dependencies and descendants. A recorded pass is the agent's assertion: Taskman does not run tests or prove that assertion.
+Open requirements may be refined to achieve the agreed outcome. Changes to the title, description, dependencies, repositories, type or children, and new decision or progress comments, invalidate earlier completion evidence. `task done` requires a current summary, a current passing verification, and completed dependencies and descendants. A recorded pass is the agent's assertion: Taskman does not run tests or prove that assertion.
 
-Closed tasks are immutable. Further changes belong in a new task that references the original key. Only discussion comments (kind `comment`) can change: their owner edits or deletes them with `taskman comment KEY --edit ID` or `--delete ID`. Other comments are evidence and never change; summaries supplement them. `discard` removes only an unreferenced draft leaf.
+Closed tasks are immutable. Further changes belong in a new task that references the original key. Only discussion comments (kind `comment`) can change: their owner edits or deletes them with `taskman task comment KEY --edit ID` or `--delete ID`. Other comments are evidence and never change; summaries supplement them. Only people delete tasks, in the UI: the CLI has no command for it.
 
 ## View and check
 
 ```sh
-taskman list --recursive --json
-taskman context TASK_ID
-taskman context TASK_ID --since CURSOR
-taskman validate
+taskman task list --parent EPIC_ID --recursive --json
+taskman task context TASK_ID
+taskman task context TASK_ID --since CURSOR
+taskman project check
 ```
 
-`context` ends with a `cursor`. `context --since CURSOR` prints only the comments and field changes of the item after that cursor, and the next cursor. A description change shows as a note with the current revision of the item, without its text. When nothing is new, the output is one line. So an agent that refreshes during its work adds only the new content to its context.
+`task context` ends with a `cursor`. `task context --since CURSOR` prints only the comments and field changes of the item after that cursor, and the next cursor. A description change shows as a note with the current revision of the item, without its text. When nothing is new, the output is one line. So an agent that refreshes during its work adds only the new content to its context.
 
-The workspace UI at the server address, which `taskman auth status` prints, refreshes as agents change tasks. `taskman validate` checks the dependency graph for unknown dependencies and cycles; acceptance testing is separate. Use `taskman help` for storage rules and `taskman COMMAND --help` for syntax.
+The workspace UI at the server address, which `taskman auth status` prints, refreshes as agents change tasks. `taskman project check` checks the dependency graph for unknown dependencies and cycles; acceptance testing is separate. Use `taskman guide` for the life cycle and the rules, and `--help` after any command for its syntax.
 
 The plugin supplies define, design, review, plan, implement and validate skills, plus optional code review, commenting, commit and documentation skills. Skills use the same task records on either platform.
 
 ### Push new comments into a Claude Code session
 
-`taskman channel` is a Claude Code channel: a local MCP (Model Context Protocol) server that pushes the new comments of one item into a running Claude Code session. The agent does not poll and does not restart. Channels are a research preview of Claude Code: the flags and the protocol can change.
+`taskman channel` is experimental. It is a Claude Code channel: a local MCP (Model Context Protocol) server that pushes the new comments of one item into a running Claude Code session. The agent does not poll and does not restart. Channels are a research preview of Claude Code: the flags and the protocol can change.
 
 1. Name the server in the `.mcp.json` file of the project:
 
@@ -155,7 +158,7 @@ The plugin supplies define, design, review, plan, implement and validate skills,
 
 3. Give the agent an item. The agent calls the `watch` tool of the channel with the key and its own author name.
 
-Every 10 seconds (`--interval`), the channel reads the item with `context --since` and pushes the read when it holds new comments or field changes by others. Comments on other items and the agent's own comments and changes do not arrive. Claude Code holds an event that arrives during a turn and delivers it on the next turn. Events arrive only while the session is open. On claude.ai Team and Enterprise plans, an Owner must turn on channels (`channelsEnabled`) first. Without the flag, Claude Code runs the server as a plain MCP server, and the agent refreshes with `context --since` at each step.
+Every 10 seconds (`--interval`), the channel reads the item with `task context --since` and pushes the read when it holds new comments or field changes by others. Comments on other items and the agent's own comments and changes do not arrive. Claude Code holds an event that arrives during a turn and delivers it on the next turn. Events arrive only while the session is open. On claude.ai Team and Enterprise plans, an Owner must turn on channels (`channelsEnabled`) first. Without the flag, Claude Code runs the server as a plain MCP server, and the agent refreshes with `task context --since` at each step.
 
 ## Run a Taskman server
 
@@ -169,9 +172,9 @@ taskmanctl token create --person "Ada"      # prints a personal access token one
 taskmanctl serve                            # listens on 127.0.0.1 and the port in PORT, or 8080
 ```
 
-Open the server address, here `http://127.0.0.1:8080`, in a browser for the workspace UI. Without [browser login](#turn-on-browser-login), the page asks for a token: paste one from `taskmanctl token create`. For the local server of `taskmanctl init`, use `taskman config token create NAME`: `taskmanctl token` on your computer does not open the database in Docker. The browser gets a session token of its own for 30 days; **Sign out** revokes it.
+Open the server address, here `http://127.0.0.1:8080`, in a browser for the workspace UI. Without [browser login](#turn-on-browser-login), the page asks for a token: paste one from `taskmanctl token create`. For the local server of `taskmanctl init`, use `taskman auth token create NAME`: `taskmanctl token` on your computer does not open the database in Docker. The browser gets a session token of its own for 30 days; **Sign out** revokes it.
 
-`taskmanctl serve --host 0.0.0.0` accepts calls from other machines. Each person sees and revokes their own tokens, on the Tokens page or with `taskman config token`, as [Manage your tokens](#manage-your-tokens) shows. Only an administrator, named in `TASKMAN_ADMINS`, manages the tokens of other people through the server. On the machine of the server, `taskmanctl token list` lists the tokens of every person and `taskmanctl token revoke ID` revokes any token; both open the database directly.
+`taskmanctl serve --host 0.0.0.0` accepts calls from other machines. Each person sees and revokes their own tokens, on the Tokens page or with `taskman auth token`, as [Manage your tokens](#manage-your-tokens) shows. Only an administrator, named in `TASKMAN_ADMINS`, manages the tokens of other people through the server. On the machine of the server, `taskmanctl token list` lists the tokens of every person and `taskmanctl token revoke ID` revokes any token; both open the database directly.
 
 ### Storage settings
 
@@ -246,7 +249,7 @@ The command opens a browser. You sign in with your Google account, and the CLI s
 
 On a machine without a browser, for example a cloud virtual machine:
 
-1. On any computer, open the Tokens page `https://taskman.example.com/tokens` (account menu > **Tokens**) and sign in. Select **New token** and give it a name. The page shows a personal access token one time. On a computer that is logged in, `taskman config token create NAME` prints one instead.
+1. On any computer, open the Tokens page `https://taskman.example.com/tokens` (account menu > **Tokens**) and sign in. Select **New token** and give it a name. The page shows a personal access token one time. On a computer that is logged in, `taskman auth token create NAME` prints one instead.
 2. On the machine, run `taskman auth login --server https://taskman.example.com --with-token` and paste the token.
 
 An agent cloud environment sets `TASKMAN_SERVER_URL` and `TASKMAN_TOKEN` instead, as [Connect an agent cloud environment](#connect-an-agent-cloud-environment) shows. `TASKMAN_TOKEN` wins over a saved login.
@@ -255,7 +258,7 @@ The person of the token is the author of each change. With `--actor claude`, the
 
 ### Use several servers
 
-The CLI keeps each server as a context: a name, the backend kind `taskman` and the server address, as `kubectl config` does. The file `~/.config/taskman/config.toml` (`$XDG_CONFIG_HOME/taskman/` when that variable is set) holds the contexts and the name of the current one. It holds no token. A context here is a server; it is not `taskman context KEY`, which shows the state of a work item.
+The CLI keeps each server as a context: a name, the backend kind `taskman` and the server address, as `kubectl config` does. The file `~/.config/taskman/config.toml` (`$XDG_CONFIG_HOME/taskman/` when that variable is set) holds the contexts and the name of the current one. It holds no token. A context here is a server; it is not `taskman task context KEY`, which shows the state of a work item.
 
 ```bash
 taskman config set-context work --server https://taskman.example.com   # add a context; the first one becomes current
@@ -286,9 +289,9 @@ The account menu of the workspace UI (your name in the sidebar, or the person ic
 The CLI acts on the same tokens on the server of the current context:
 
 ```bash
-taskman config token list               # ID, name, kind, created, last used, expires, revoked; --json for the API fields
-taskman config token create build-vm    # a personal access token; prints only the token, one time
-taskman config token revoke 7           # the next request with token 7 is refused
+taskman auth token list               # ID, name, kind, created, last used, expires, revoked; --json for the API fields
+taskman auth token create build-vm    # a personal access token; prints only the token, one time
+taskman auth token revoke 7           # the next request with token 7 is refused
 ```
 
 You see and revoke only your own tokens. No command or page shows the value of a token again. When you revoke the token that this computer uses, the next command fails with "refused the token": log in again.
@@ -296,9 +299,9 @@ You see and revoke only your own tokens. No command or page shows the value of a
 An administrator of the server manages the tokens of all people. The server setting `TASKMAN_ADMINS` names the administrators: a comma-separated list of person names, which are email addresses for people who sign in with Google. `taskmanctl init` makes you the administrator of the local server; it writes `TASKMAN_ADMINS` in `~/.local/share/taskman/server/.env` and keeps a value that you change there. The account menu of an administrator leads to the Admin page, `https://taskman.example.com/admin`. It lists each person and their tokens, issues a personal access token for a person, and revokes any token. The CLI does the same:
 
 ```bash
-taskman config token list --all                     # each person and their tokens; --json for the API fields
-taskman config token create ci --person ada@example.com   # a 90-day token for Ada; a new name adds the person
-taskman config token revoke 7 --any-person          # revoke token 7 of any person
+taskman auth token list --all                     # each person and their tokens; --json for the API fields
+taskman auth token create ci --person ada@example.com   # a 90-day token for Ada; a new name adds the person
+taskman auth token revoke 7 --any-person          # revoke token 7 of any person
 ```
 
 Another person gets the error "Only an administrator can manage the tokens of other people."
@@ -310,7 +313,7 @@ A cloud agent session starts without the CLI, the server address and a token. Se
 1. Network access: allow the exact host of the server, for example `taskman.example.com`. Do not allow a wildcard such as `*.run.app`, because it opens every service in that domain. Allow all HTTP methods: the CLI sends each change as a POST request.
 2. Setup step: install the CLI with the `uv tool install` command in [Install and start](#install-and-start).
 3. `TASKMAN_SERVER_URL`: set the server address as a plain variable, for example `https://taskman.example.com`. The address is not a secret.
-4. Token: on your computer, make a personal access token on the Tokens page `https://taskman.example.com/tokens`, or run `taskman config token create NAME`. Taskman shows the token one time. Give it to the environment in one of two ways:
+4. Token: on your computer, make a personal access token on the Tokens page `https://taskman.example.com/tokens`, or run `taskman auth token create NAME`. Taskman shows the token one time. Give it to the environment in one of two ways:
    - The platform proxy adds the token to each request: save the token as a network secret for the host. For a Claude Code network secret, use the header `Authorization` and the prefix `Bearer`. Then set the plain variable `TASKMAN_TOKEN=proxy-injected`. The proxy replaces this placeholder.
    - The platform has no such proxy: save the token in the secret store of the platform as `TASKMAN_TOKEN`.
 5. Check: in a new session, run `taskman auth status`. It must print `Logged in to https://taskman.example.com as <person>`. Any other output means that a setting is missing or wrong.
@@ -358,18 +361,13 @@ taskmanctl init
 
 To delete that data instead, run `docker volume rm taskman_db-data`.
 
-**The browser shows "Sign in to Taskman" and asks for a token.** Each browser needs its own sign-in, and so does each host name: `localhost:8080` and `127.0.0.1:8080` keep separate sessions. The CLI keeps working, because it uses its own login. On a computer where `taskman auth status` prints `Logged in`, run `taskman config token create browser`, and paste the token that it prints. Do not use `taskmanctl token create` for the local server of `taskmanctl init`: on your computer, it does not open the database in Docker.
+**The browser shows "Sign in to Taskman" and asks for a token.** Each browser needs its own sign-in, and so does each host name: `localhost:8080` and `127.0.0.1:8080` keep separate sessions. The CLI keeps working, because it uses its own login. On a computer where `taskman auth status` prints `Logged in`, run `taskman auth token create browser`, and paste the token that it prints. Do not use `taskmanctl token create` for the local server of `taskmanctl init`: on your computer, it does not open the database in Docker.
 
 **A command says that no Taskman server is set.** The CLI works only through a server. Log in to one with `taskman auth login --server URL`, or run `taskmanctl init` for a local server. Earlier versions of Taskman kept work items in `~/.local/share/taskman/taskman.db`, without a server; the CLI no longer reads that file. `taskmanctl init` does not copy the items of that file to the server.
 
 **A command says that the database schema is older or newer than Taskman.** Do steps 1 and 2 of [Install and start](#install-and-start) again.
 
-**`taskman install` reports a conflict.** A host already has a `taskman` marketplace from another source, for example a local checkout or `vkroz/taskman` without `@main`. Remove it, then run `taskman install` again: `claude plugin marketplace remove taskman`, `codex plugin marketplace remove taskman`. For Codex, a second `taskman install` also reports a conflict after its own install. To update the Codex plugin, run:
-
-```sh
-codex plugin marketplace upgrade taskman
-codex plugin add tm@taskman
-```
+**`taskman install` reports a conflict.** A host already has a `taskman` marketplace from another source, for example a local checkout or `vkroz/taskman` without `@main`. Remove it, then run `taskman install` again: `claude plugin marketplace remove taskman`, `codex plugin marketplace remove taskman`.
 
 **Find what an earlier install left.** These commands show the parts of an install:
 
@@ -382,6 +380,8 @@ codex plugin add tm@taskman
 | `taskman config get-contexts` | The contexts of the CLI, and whether a token is saved for each. |
 | `claude plugin list` and `codex plugin list` | The installed `tm@taskman` plugin, its version and, for Claude Code, its scope. |
 | `claude plugin marketplace list` and `codex plugin marketplace list` | The source of the `taskman` marketplace of each host. |
+
+**A command from an earlier version says "No such command".** The commands have new names since version 0.5. `taskman task` lists the task commands. If an agent uses an old name, its plugin is old: run `taskman install TOOL` again and start a new session.
 
 **Skills appear twice.** `taskman install` does not copy skills into a project. A folder such as `.agents/skills/` in a repository or in your home folder can hold copies of the `tm` skills (`define`, `design`, `review`, `plan`, `implement`, `validate` and others) from another tool. These copies do not update with the plugin. Other tools use the same folder names, so compare each `SKILL.md` with `plugins/tm/skills/NAME/SKILL.md` before you remove a copy.
 
@@ -462,7 +462,7 @@ To run the local server and the plugin from your checkout, install the CLI from 
 ```sh
 uv tool install --force --editable ./taskman
 taskmanctl init
-taskman install --platform codex --platform claude-code --source "$PWD"
+taskman install claude-code codex --source "$PWD"
 ```
 
 `taskman/pyproject.toml` is the only file that sets the version. `taskman --version` prints the version that was recorded when the CLI was installed, so an edit of `pyproject.toml` shows only after a reinstall. After you change the version, refresh each install:
@@ -482,17 +482,6 @@ Python code is under `taskman/src/taskman/`; plugin sources are under `plugins/t
 
 The Taskman server hosts the workspace UI. Open its address in a browser; `taskman auth status` prints it, and `taskmanctl status` prints the address of the local server. **Copy link** gives `SERVER/items/KEY`, which opens the item there. The sidebar selects a view (Attention, Active, Ready, Blocked, Drafts, Backlog or Done) and a project. Search, facet filters and the epic scope apply at once and stay in the URL. Sort orders siblings; drag an open item to change its position within its parent and project. Select a row to open its details; Back or Esc closes them. [docs/ui-design.md](docs/ui-design.md) describes the page.
 
-Create work with **New**; a top-level item needs a project key. Details show the state, blockers, close readiness and a timeline of comments; its History filter shows the field changes. In open work, click the title, the description, the status, the assignee, the labels or the repositories to change them. Each field saves when it loses focus; Esc cancels. A reason for a title or description change is optional; a given reason becomes a decision comment. The status offers only the moves that the lifecycle allows now, and Done needs all close checks. The **Leave a comment…** field at the timeline adds a comment with Ctrl+Enter or Cmd+Enter; its kind selector gives the agent kinds (and a result for a verification or a review). Each comment offers **Reply**, and your own discussion comments also offer **Edit** and **Delete**. The menu offers **Delete draft** for draft leaves with no incoming dependencies. Finalized and completed work cannot be deleted. Completed work shows read-only fields. A draft shows its definition of ready: each check with pass or fail, and **Finalize**, which stays disabled while a check fails and names the cause. **Copy link** in the item header copies the server address and the key, for example `https://taskman.example.com/items/TM-42`, to paste into a coding session.
+Create work with **New**; a top-level item needs a project key. Details show the state, blockers, close readiness and a timeline of comments; its History filter shows the field changes. In open work, click the title, the description, the status, the assignee, the labels or the repositories to change them. Each field saves when it loses focus; Esc cancels. A reason for a title or description change is optional; a given reason becomes a decision comment. The status offers only the moves that the lifecycle allows now, and Done needs all close checks. The **Leave a comment…** field at the timeline adds a comment with Ctrl+Enter or Cmd+Enter; its kind selector gives the agent kinds (and a result for a verification or a review). Each comment offers **Reply**, and your own discussion comments also offer **Edit** and **Delete**. The menu offers **Delete draft** for draft leaves with no incoming dependencies. Finalized and completed work cannot be deleted. Only the UI deletes drafts. Completed work shows read-only fields. A draft shows its definition of ready: each check with pass or fail, and **Finalize**, which stays disabled while a check fails and names the cause. **Copy link** in the item header copies the server address and the key, for example `https://taskman.example.com/items/TM-42`, to paste into a coding session.
 
-The same operations are available from the CLI:
-
-```sh
-taskman browse --where status=active,backlog --sort title
-taskman browse --where status=done --epic EPIC_KEY --keyword migration
-taskman browse --contains journal=verification --exists depends_on
-taskman edit TASK_KEY --title "Updated title" --body-file requirements.md --reason "Clarify table coverage"
-taskman reorder TASK_KEY --position 1
-taskman discard DRAFT_KEY
-```
-
-Without `--body-file`, `edit` changes only the title and keeps the description. On the command line, `edit` needs a reason. `browse` emits hierarchy-preserving JSON; contextual ancestors have `context: true` and do not match the query themselves. Use `show` or `context` with a key for the complete record. See [workspace design](docs/ui-design.md) for filtering semantics. In JSON, comments are in `frontmatter.journal`.
+The CLI has the same operations, except deletion and the advanced filters. `taskman task` lists them. In JSON, comments are in `frontmatter.journal`.

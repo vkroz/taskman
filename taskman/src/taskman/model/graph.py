@@ -1,8 +1,8 @@
 """Dependency graph helpers: cycle detection and unknown-reference validation.
 
 A graph here is a ``dict[str, list[str]]`` mapping item IDs to the list of
-IDs they depend on. Used by ``validate`` (cycles + unknown refs) and by the
-upcoming ``ready`` / ``dependents`` / ``waiting-on`` query commands.
+IDs they depend on. Used by ``project check`` (cycles + unknown refs), ``task list
+--ready`` and ``task show --deps``.
 """
 from __future__ import annotations
 

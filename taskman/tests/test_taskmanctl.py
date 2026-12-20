@@ -119,7 +119,7 @@ def test_token_commands_create_list_and_revoke(sqlite_db, monkeypatch):
         revoked = run("token", "revoke", str(row["id"]))
         assert revoked.exit_code == 0 and revoked.output == f"Revoked token {row['id']}.\n"
         assert "revoked " in run("token", "list").output.splitlines()[0]
-        refused = CliRunner().invoke(taskman_app, ["list"])
+        refused = CliRunner().invoke(taskman_app, ["task", "list"])
         assert refused.exit_code == 2 and "refused the token" in refused.output
     finally:
         running.stop()

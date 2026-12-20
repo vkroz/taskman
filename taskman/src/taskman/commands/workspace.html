@@ -4478,7 +4478,7 @@
           case "description":
             return [line("Fill in the description below.")];
           case "repositories":
-            return [line("Add one in Repositories, or run ", h("code", { text: `taskman repo ${key} ADDRESS` }), ".")];
+            return [line("Add one in Repositories, or run ", h("code", { text: `taskman task edit ${key} --add-repo ADDRESS` }), ".")];
           case "review":
             return [line("An agent checks the draft against the definition of ready. Run ",
               CopyCommand(`/tm:review ${key}`), " in Claude Code or Codex.")];
@@ -4574,7 +4574,7 @@
           h("div", { class: "section-title" }, "Close readiness",
             h("span", { class: "right verdict", "data-closable": String(closable), text: verdict })),
           list,
-          closable ? h("p", { class: "close-cmd" }, "Ready to close: an agent can run ", h("code", { text: `taskman close ${d.frontmatter.id}` })) : null);
+          closable ? h("p", { class: "close-cmd" }, "Ready to close: an agent can run ", h("code", { text: `taskman task done ${d.frontmatter.id}` })) : null);
       }
       function subItems(d) {
         const fm = d.frontmatter;

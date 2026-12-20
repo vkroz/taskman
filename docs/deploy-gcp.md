@@ -347,7 +347,7 @@ Each person does these steps on a computer with a browser. They need [uv](https:
 5. Make one call to the server.
 
    ```bash
-   taskman list
+   taskman task list
    ```
 
    Output: `(no items)` while the database has no items, else the items.
@@ -433,13 +433,13 @@ When a login fails, the Taskman page or the Google page names an OAuth error cod
 
 ## Use the server
 
-Each person logs in from a computer with a browser, as [First login from a computer](#first-login-from-a-computer) shows. On a machine without a browser, open the Tokens page `PUBLIC_URL/tokens` on any computer and sign in, then select **New token**. The page shows a personal access token one time. `taskman config token create NAME` on a computer that is logged in prints one too. On the machine, run `taskman auth login --server <PUBLIC_URL> --with-token` and paste the token. To connect an agent cloud environment, follow [Connect an agent cloud environment](../README.md#connect-an-agent-cloud-environment) in the README. Without browser login, an operator creates the token, as "Run operator commands" shows.
+Each person logs in from a computer with a browser, as [First login from a computer](#first-login-from-a-computer) shows. On a machine without a browser, open the Tokens page `PUBLIC_URL/tokens` on any computer and sign in, then select **New token**. The page shows a personal access token one time. `taskman auth token create NAME` on a computer that is logged in prints one too. On the machine, run `taskman auth login --server <PUBLIC_URL> --with-token` and paste the token. To connect an agent cloud environment, follow [Connect an agent cloud environment](../README.md#connect-an-agent-cloud-environment) in the README. Without browser login, an operator creates the token, as "Run operator commands" shows.
 
-Each person lists, creates and revokes their own tokens with `taskman config token list`, `taskman config token create NAME` and `taskman config token revoke ID`, or on the Tokens page. [Manage your tokens](../README.md#manage-your-tokens) in the README gives the steps.
+Each person lists, creates and revokes their own tokens with `taskman auth token list`, `taskman auth token create NAME` and `taskman auth token revoke ID`, or on the Tokens page. [Manage your tokens](../README.md#manage-your-tokens) in the README gives the steps.
 
 ### Administrators
 
-An administrator manages the tokens of all people: on the Admin page `PUBLIC_URL/admin`, or with `taskman config token list --all`, `taskman config token create [NAME] --person PERSON` and `taskman config token revoke ID --any-person`. An administrator issues a personal access token for a person, valid for 90 days, and revokes any token. A token for a new name adds that person. Other people get an authorization error.
+An administrator manages the tokens of all people: on the Admin page `PUBLIC_URL/admin`, or with `taskman auth token list --all`, `taskman auth token create [NAME] --person PERSON` and `taskman auth token revoke ID --any-person`. An administrator issues a personal access token for a person, valid for 90 days, and revokes any token. A token for a new name adds that person. Other people get an authorization error.
 
 Set `ADMINS` in your configuration file: a comma-separated list of person names, without spaces. For a person who signs in with Google, the name is the email address, for example `ADMINS=ana@example.com`. `deploy.sh` passes the list to the service as `TASKMAN_ADMINS`. The server compares the names without case. An empty `ADMINS` is allowed and means no administrator. To change the list, change `ADMINS` and [apply the change](#change-the-configuration): the server reads the list when it starts.
 

@@ -29,23 +29,23 @@ def test_a_work_item_goes_from_new_to_done_through_the_server(remote_env):
     assert key == "TM-1"
     assert show(key)["path"] == "server:TM-1"
     prepare(key)
-    run("move", key, "active", "--actor", "claude")
-    run("close", key)
+    run("task", "status", key, "active", "--actor", "claude")
+    run("task", "done", key)
     assert show(key)["frontmatter"]["status"] == "done"
-    assert key in run("list", "--status", "done")
-    activity = run("activity", key)
+    assert key in run("task", "list", "--status", "done")
+    activity = run("task", "show", key, "--history")
     assert "claude for Vlad" in activity and "Vlad" in activity
     assert remote_env.store.get(key).status == "done"
 
 
 def test_text_output_prints_keys_and_json_keeps_the_location(remote_env):
-    assert run("new", "--title", "Task", "--project", "TM") == "TM-1\n"
-    assert json.loads(run("new", "--title", "Other", "--project", "TM", "--json")) == {"id": "TM-2", "path": "server:TM-2"}
-    assert run("update", "TM-1", "--body-file", "-", input="Spec.\n") == "TM-1\n"
+    assert run("task", "new", "Task", "--project", "TM") == "TM-1\n"
+    assert json.loads(run("task", "new", "Other", "--project", "TM", "--json")) == {"id": "TM-2", "path": "server:TM-2"}
+    assert run("task", "edit", "TM-1", "--body-file", "-", input="Spec.\n") == "Updated: TM-1\n"
     prepare("TM-1")
-    assert run("move", "TM-1", "active") == "TM-1\n"
-    assert run("convert", "TM-1", "feat") == "TM-1\n"
-    refused = run("move", "TM-2", "active", code=2)  # a draft cannot become active
+    assert run("task", "status", "TM-1", "active") == "TM-1: active\n"
+    assert run("task", "edit", "TM-1", "--type", "feat") == "Updated: TM-1\n"
+    refused = run("task", "status", "TM-2", "active", code=2)  # a draft cannot become active
     assert "Error" in refused and "server:" not in refused
 
 
@@ -54,28 +54,28 @@ def test_the_person_of_the_token_is_the_author(remote_env):
     assert show(key)["frontmatter"]["created_by"] == "Vlad"
     comment(key, "decision", "Chose X.", actor="codex")
     assert show(key)["frontmatter"]["journal"][0]["actor"] == "codex for Vlad"
-    run("comment", key, "--kind", "progress", "--body-file", "-", input="Half done.")
+    run("task", "comment", key, "--kind", "progress", "--body-file", "-", input="Half done.")
     assert show(key)["frontmatter"]["journal"][1]["actor"] == "Vlad"
 
 
 def test_errors_and_exit_codes_through_the_server(remote_env):
     key = new("Task")
-    assert "finalize the draft" in run("close", key, code=2)
-    run("assign", key, "codex")
-    assert "No change" in run("assign", key, "codex", code=0)
-    assert "item not found" in run("show", "TM-9", code=1)
-    assert "Position must be between" in run("reorder", key, "--position", "9", code=None)
+    assert "Not finalized" in run("task", "done", key, code=1)
+    run("task", "edit", key, "--assignee", "codex")
+    assert "No change" in run("task", "edit", key, "--assignee", "codex", code=0)
+    assert "item not found" in run("task", "show", "TM-9", code=1)
+    assert "the position must be between" in run("task", "edit", key, "--position", "9", code=None)
 
 
 def test_pull_request_links_are_stored_on_the_server(remote_env):
     url = "https://github.com/vkroz/taskman/pull/7"
     feat = new("Feature", "feat")
     task = new("Task", parent=feat)
-    assert run("pr", task, "--add", url).strip() == f"Pull requests of {task}: {url}"
+    assert run("task", "edit", task, "--add-pr", url)== f"Updated: {task}\n"
     assert remote_env.store.get(task).metadata["pull_requests"] == [url]
-    assert "No change" in run("pr", task, "--add", url)
-    assert "https URL" in run("pr", task, "--add", "http://x.com/1", code=2)
-    assert run("pr", feat) == f"{feat} Feature\n  {task} Task\n    vkroz/taskman#7  {url}\n"
+    assert "No change" in run("task", "edit", task, "--add-pr", url)
+    assert "https URL" in run("task", "edit", task, "--add-pr", "http://x.com/1", code=2)
+    assert f"  {task} Task\n    vkroz/taskman#7  {url}\n" in run("task", "show", feat)
     assert [e["field"] for e in remote_env.store.activity(task)].count("pull_requests") == 1
     assert remote_env.store.activity(task)[-1]["author"] == "Vlad"
 
@@ -83,12 +83,12 @@ def test_pull_request_links_are_stored_on_the_server(remote_env):
 def test_read_commands_work_through_the_server(remote_env):
     feat = new("Feature", "feat")
     task = new("Task", parent=feat)
-    assert task in run("list")
-    assert run("validate").strip() == "OK"
-    assert "title: Task" in run("show", task)
-    assert json.loads(run("context", task))["item"]["id"] == task
-    run("reorder", task, "--position", "1")
-    assert task in run("search", "Task")
+    assert task in run("task", "list")
+    assert run("project", "check").strip() == "OK"
+    assert "title: Task" in run("task", "show", task)
+    assert json.loads(run("task", "context", task))["item"]["id"] == task
+    run("task", "edit", task, "--position", "1")
+    assert task in run("task", "list", "--search", "Task")
 
 
 def test_list_and_ready_follow_the_order_set_with_reorder_through_the_server(remote_env):
@@ -96,21 +96,22 @@ def test_list_and_ready_follow_the_order_set_with_reorder_through_the_server(rem
     first, second = new("First", parent=feat), new("Second", parent=feat)
     for key in (feat, first, second):
         sql_helpers.finalize(key)
-    run("reorder", second, "--position", "1")
+    run("task", "edit", second, "--position", "1")
 
     def keys(*args):
-        return [row["id"] for row in json.loads(run(*args, "--json"))]
+        return [row["id"] for row in json.loads(run("task", "list", *args, "--json"))]
 
-    assert keys("list") == keys("ready") == [feat, second, first]
-    assert keys("list", "--parent", feat) == [second, first]
-    assert [line.split()[2] for line in run("list", "--parent", feat).splitlines() if line.startswith("  ")] == [
+    assert keys() == keys("--ready") == [feat, second, first]
+    assert keys("--parent", feat) == [second, first]
+    assert [line.split()[2] for line in run("task", "list", "--parent", feat).splitlines() if line.startswith("  ")] == [
         second, first]
 
 
 @pytest.mark.parametrize(
     "command",
-    [["list"], ["ready"], ["show", "TM-1"], ["context", "TM-1"], ["search", "x"], ["validate"],
-     ["dependents", "TM-1"], ["waiting-on", "TM-1"], ["activity", "TM-1"], ["browse"]],
+    [["task", "list"], ["task", "list", "--ready"], ["task", "show", "TM-1"], ["task", "context", "TM-1"],
+     ["task", "list", "--search", "x"], ["project", "check"], ["task", "show", "TM-1", "--deps", "--history"],
+     ["task", "status", "TM-1"]],
 )
 def test_a_read_command_reports_a_server_error_in_one_line(remote_env, sqlite_env, command):
     new("Task")
@@ -125,7 +126,7 @@ def test_a_read_command_reports_a_server_error_in_one_line(remote_env, sqlite_en
 
 def test_a_read_command_still_reports_a_settings_error_with_exit_2(remote_env, monkeypatch):
     monkeypatch.setenv("TASKMAN_TOKEN", "tmn_wrong")
-    output = run("show", "TM-1", code=2)
+    output = run("task", "show", "TM-1", code=2)
     assert output.startswith("Error: ") and "Traceback" not in output
 
 
@@ -136,9 +137,9 @@ def test_a_newer_server_that_adds_item_fields_does_not_break_the_cli(remote_env,
     monkeypatch.setattr(server, "_public", lambda item: public(item) | {"estimate": 3})
     key = new("Task", body="Spec.\n")
     sql_helpers.finalize(key)
-    assert key in run("list") and key in run("ready")
+    assert key in run("task", "list") and key in run("task", "list", "--ready")
     assert show(key)["body"] == "Spec.\n"
-    assert json.loads(run("context", key))["item"]["id"] == key
+    assert json.loads(run("task", "context", key))["item"]["id"] == key
 
 
 def test_an_item_without_a_known_field_is_still_refused(remote_env):
@@ -166,10 +167,10 @@ def test_two_processes_in_different_directories_share_one_project(remote_env, tm
         assert done.returncode == 0, done.stderr
         return done.stdout
 
-    first = json.loads(taskman("one", "new", "--title", "From one", "--project", "TM", "--json"))["id"]
-    second = json.loads(taskman("two", "new", "--title", "From two", "--project", "TM", "--json"))["id"]
+    first = json.loads(taskman("one", "task", "new", "From one", "--project", "TM", "--json"))["id"]
+    second = json.loads(taskman("two", "task", "new", "From two", "--project", "TM", "--json"))["id"]
     assert (first, second) == ("TM-1", "TM-2")
-    assert "From two" in taskman("one", "list") and "From one" in taskman("two", "list")
+    assert "From two" in taskman("one", "task", "list") and "From one" in taskman("two", "task", "list")
 
 
 # ---- settings -------------------------------------------------------------
@@ -178,7 +179,7 @@ def test_two_processes_in_different_directories_share_one_project(remote_env, tm
 def test_a_missing_token_stops_the_command(remote_env, monkeypatch):
     monkeypatch.delenv("TASKMAN_TOKEN")
     message = f"Error: Not logged in to {remote_env.url}. Set TASKMAN_TOKEN, or run: taskman auth login --server {remote_env.url}\n"
-    assert run("list", code=2) == message
+    assert run("task", "list", code=2) == message
     assert run("auth", "status", code=1) == message
 
 
@@ -187,15 +188,15 @@ def test_a_refused_token_stops_the_command(remote_env, monkeypatch):
     message = (f"Error: The Taskman server at {remote_env.url} refused the token: it is unknown, expired or revoked. "
                f"Run: taskman auth login --server {remote_env.url}, or make a token on the Tokens page "
                f"{remote_env.url}/tokens and set TASKMAN_TOKEN to it\n")
-    assert run("list", code=2) == message
-    assert run("new", "--title", "T", "--project", "TM", code=2) == message
+    assert run("task", "list", code=2) == message
+    assert run("task", "new", "T", "--project", "TM", code=2) == message
     assert remote_env.store.items() == []
 
 
 def test_a_server_that_does_not_answer_stops_the_command(sqlite_env, monkeypatch):
     monkeypatch.setenv("TASKMAN_SERVER_URL", "http://127.0.0.1:1")
     monkeypatch.setenv("TASKMAN_TOKEN", "tmn_any")
-    output = run("list", code=2)
+    output = run("task", "list", code=2)
     assert "Cannot reach the Taskman server" in output and "network settings" not in output
 
 
@@ -217,7 +218,7 @@ def test_a_proxy_that_refuses_the_host_names_the_network_settings(sqlite_env, mo
     monkeypatch.setenv("TASKMAN_SERVER_URL", "https://taskman.example.com")
     monkeypatch.setenv("TASKMAN_TOKEN", "tmn_any")
     try:
-        output = run("list", code=2)
+        output = run("task", "list", code=2)
     finally:
         proxy.shutdown()
         proxy.server_close()
@@ -419,12 +420,12 @@ def test_a_read_command_goes_to_the_server_of_the_current_context_with_its_token
         assert new("On the first server") == "TM-1"
         assert show("TM-1")["frontmatter"]["created_by"] == "Vlad"
         run("config", "use-context", "second")
-        assert run("list") == "(no items)\n"
+        assert run("task", "list") == "(no tasks)\n"
         assert new("On the second server") == "TM-1"
         assert show("TM-1")["frontmatter"]["created_by"] == "Ada"
-        assert "On the second server" in run("list") and "On the first server" not in run("list")
+        assert "On the second server" in run("task", "list") and "On the first server" not in run("task", "list")
         run("config", "use-context", "first")
-        assert "On the first server" in run("list")
+        assert "On the first server" in run("task", "list")
     finally:
         second.stop()
         first.stop()

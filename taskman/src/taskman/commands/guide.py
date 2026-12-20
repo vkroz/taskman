@@ -1,21 +1,20 @@
-"""`help` command — print the taskman storage model documentation.
+"""`guide` command: the life cycle, the rules and the settings.
 
-This is the in-tool source of truth for the storage model, keys, lifecycle
-and invariants. For per-command syntax, use
-``taskman <command> --help``.
-
-Module named ``help_cmd`` (not ``help``) to avoid shadowing the builtin.
+This is the in-tool source of truth for the model, keys, life cycle and
+invariants. For the syntax of a command, use ``taskman COMMAND --help``.
 """
 from __future__ import annotations
 
 import typer
 
-_HELP_TEXT = """\
+_GUIDE = """\
 TASKMAN — Shared work items for coding agents and people
 
-This help documents the storage model and the lifecycle rules. For command
-syntax, run `taskman <command> --help`. For the command list, run
-`taskman --help`.
+This guide explains the life cycle and the rules. For the commands, run
+`taskman --help` and `taskman task`. For one command, add `--help`.
+
+Taskman calls each unit of work a task. A task of type epic or feat can have
+child tasks. This guide also says item for a task of any type.
 
 ================================================================================
 STORAGE
@@ -55,11 +54,12 @@ ITEMS AND KEYS
   key        <PROJECT>-<number>, for example TM-42. The project key has 2-10
              uppercase letters or digits and starts with a letter. Numbers
              count up per project and are never used again, even after a
-             discard.
+             person deletes a draft.
   type       epic | feat | task | bugfix. A bugfix is a task that fixes a
-             bug. Change the type with `convert`.
+             bug. To change the type: `taskman task edit KEY --type TYPE`.
   status     backlog | active | done.
-  draft      A new item is a draft until `finalize`. See DEFINITION OF READY.
+  draft      A new item is a draft until `task finalize`. See DEFINITION OF
+             READY.
 
   A new top-level item needs --project KEY; Taskman creates the project on
   first use. A child gets the project of its parent. Dependencies stay inside
@@ -94,73 +94,73 @@ ITEMS AND KEYS
 LIFECYCLE
 ================================================================================
 
-  new       Create a draft work item (top-level with --project, or nested
-            with --parent). Give the title as TITLE or with --title.
-  finalize  Clear the draft marker when the item meets the definition of
-            ready. Otherwise name each check that fails.
-  move      Change status. Children keep their own status.
-  convert   Change an item's type. An item with children cannot become a task.
-  close     Mark a completed item done. Requires all descendants and
-            dependencies done, a current summary, and a current passing
-            verification.
-  list      List items in the order set in the UI or with `reorder`; --json
-            for agents.
-  ready     List the items that can start: open and finalized, with
-            finalized ancestors and no unfinished dependency.
-  search    Find items by key, slug, title or description text.
-  browse    Query items by field and emit JSON that keeps the hierarchy.
-  show      Print an item's fields and description.
-  locate    Find the item of a key or a copied link, and check that this
-            directory is a checkout of one of its repositories.
+  The commands of `taskman task`, in the order of the work:
+
+  new       Create a draft: with --project, or with --parent for a child.
+  edit      Change the parts of an open item. Options that start with --add-
+            and --remove- change one entry of a list; the rest stays. If one
+            change fails, nothing is saved.
+  finalize  Approve a draft that meets the definition of ready. Otherwise
+            name each check that fails.
+  list      List items in the order of the plan, which you set in the UI or
+            with `task edit --position`. Filters combine. --search reads the
+            key, title, description and comments. --ready lists the items
+            that can start: finalized, not done, with finalized parents and
+            no unfinished dependency.
   context   Read item, ancestors, descendants, dependencies and activity as
             JSON, with a cursor. `--since CURSOR` gives only the comments
             and field changes after that cursor, and the next cursor. The
-            changes include edits and deletes of comments.
-  update    Replace an open item's description using --body-file.
-  edit      Change an open item's title and description, with a reason.
-  depend    Replace dependencies with repeated --on keys, or --clear.
-  waiting-on
-            List the unfinished dependencies of an item and its ancestors.
-  dependents
-            List the open items that depend on an item.
+            changes include edits and deletes of comments. It takes a key or
+            a link from Copy link and refuses a link to another server. Its
+            field `checkout` gives the git remotes of this directory and the
+            one that is a repository of the item, or null.
+  show      Print one item. --history adds its field changes. --deps adds
+            its unfinished dependencies and the items that wait for it.
+  status    Print the status, or set it. Children keep their own status.
   comment   Add a comment, decision, progress, handoff, summary,
             verification or review comment, or a reply with --reply-to ID.
             `--edit ID --body TEXT` replaces the text of your own comment of
-            kind comment; `--delete ID` deletes it. `record` is an alias.
-  assign    Set the assignee of an open item; `unassign` removes it.
-  label     Add or remove labels of an open item.
-  repo      Show, replace or clear the repositories of an item: git remote
-            addresses such as github.com/OWNER/NAME. Without own
-            repositories, an item inherits those of its nearest ancestor.
-  pr        Add (--add URL) or remove (--remove URL) pull request links of
-            an open item; without options, list the links of the item and
-            its descendants as a tree. A link is an https URL. It does not
-            change the revision.
-  activity  Show the field changes of an item.
-  reorder   Move an open item to another position among its siblings.
-  discard   Remove an unreferenced draft leaf.
-  install   Install the shared plugin using repeated --platform targets.
-  channel   Run a Claude Code channel (MCP server on stdin and stdout) that
-            pushes new comments of the watched item into the session, and
-            edits and deletes of its comments.
-  validate  Check the dependency graph: unknown dependencies and cycles.
+            kind comment; `--delete ID` deletes it.
+  done      Finish an item. Requires all descendants and dependencies done,
+            a current summary, and a current passing verification. It is
+            short for `task status KEY done`.
+
+  A summary, verification or review is current when the item did not change
+  after it. These changes make it out of date: title, description, type,
+  dependencies, repositories, decision and progress comments, and changes
+  of child items. Changes of the assignee, labels, pull requests and
+  position do not.
+
+  Repositories are git addresses such as github.com/OWNER/NAME. Without its
+  own repositories, an item uses those of its nearest ancestor. A pull
+  request is an https URL.
+
+  Only people delete tasks, in the UI. Agents never do, and the CLI has no
+  command for it.
+
+  `taskman project check` checks the dependencies of all items: unknown
+  items and cycles. `taskman install TOOL` installs the plugin with the
+  skills. `taskman channel` is experimental: Claude Code runs it as a
+  channel (MCP server on stdin and stdout) that pushes new comments of the
+  watched item into the session, and edits and deletes of its comments.
 
 ================================================================================
 DEFINITION OF READY
 ================================================================================
 
-  `finalize` succeeds only when all of these are true:
+  `task finalize` succeeds only when all of these are true:
 
   - The description holds more than a first heading that repeats the title.
-  - The item or an ancestor names at least one repository (`repo`).
+  - The item or an ancestor names at least one repository
+    (`task edit --add-repo`).
   - The title is not empty.
   - The latest `review` comment has result `pass` and was recorded at the
     current revision. A change that makes the revision advance makes the
     review stale.
 
   The reviewer, an agent or a person, records the review with
-  `taskman comment KEY --kind review --result pass|fail`. Its text gives the
-  result of each check of the reviewer checklist:
+  `taskman task comment KEY --kind review --result pass|fail`. Its text gives
+  the result of each check of the reviewer checklist:
 
   - Outcome: what is true when the item is done.
   - Scope: what is in and what is out.
@@ -181,13 +181,11 @@ INVARIANTS
 
   - Closed items are immutable. A done item accepts no change, no comment
     and no new position. Subsequent changes require a new linked item.
-    Open items may change; description, dependency, type, decision and
-    progress changes, and child changes, invalidate prior completion
-    evidence. Summarize decisions and results before closing. Taskman
-    records checks but does not run them.
+    Open items may change. Summarize decisions and results before you finish
+    an item. Taskman records checks but does not run them.
 
   - task = leaf. A `task` or `bugfix` item has no children. To add a child
-    to one, first `convert` it to `feat` or `epic`.
+    to one, first change its type to `feat` or `epic`.
 
   - Free type ladder. Any nesting is allowed: epic > feat > task is one
     shape; epic > task and feat > task and feat > feat are equally valid.
@@ -213,7 +211,7 @@ ENVIRONMENT
   `taskmanctl` and the server. README.md describes them for operators.
 
   CONTEXTS. A context is a named Taskman server: a name, a backend kind
-  (only `taskman`) and a server address. It is not `taskman context KEY`,
+  (only `taskman`) and a server address. It is not `taskman task context KEY`,
   which shows the state of a work item. ~/.config/taskman/config.toml
   ($XDG_CONFIG_HOME/taskman/ when set) holds the contexts and the name of the
   current one, never a token. Commands use the server of the current context.
@@ -245,17 +243,17 @@ ENVIRONMENT
   replaces. A personal access token expires after 90 days; you make one on
   purpose. A browser session of the workspace UI expires after 30 days.
 
-    taskman config token list [--json]   your tokens on the server of the
+    taskman auth token list [--json]   your tokens on the server of the
                                          current context: ID, name, kind,
                                          created, last used, expires, revoked
-    taskman config token create NAME     a personal access token; prints only
+    taskman auth token create NAME     a personal access token; prints only
                                          the token, one time
-    taskman config token revoke ID       the next call with the token fails
+    taskman auth token revoke ID       the next call with the token fails
 
   The Tokens page of the workspace UI (SERVER/tokens, also in the account
   menu) shows the same list, makes personal access tokens and revokes
   tokens. On a machine without a browser, make a personal access token there
-  or with `taskman config token create`, then run `taskman auth login
+  or with `taskman auth token create`, then run `taskman auth login
   --with-token` on that machine. No command or page shows a token's value
   again.
 
@@ -263,22 +261,22 @@ ENVIRONMENT
   revoke the tokens of other people, on the Admin page (SERVER/admin) or
   with these commands. Other people get an authorization error (exit code 1).
 
-    taskman config token list --all              each person and their tokens
-    taskman config token create [NAME] --person PERSON
+    taskman auth token list --all              each person and their tokens
+    taskman auth token create [NAME] --person PERSON
                                                  a 90-day personal access token
                                                  for PERSON; a new name adds
                                                  the person
-    taskman config token revoke ID --any-person  revoke the token of anyone
+    taskman auth token revoke ID --any-person  revoke the token of anyone
 
   On the machine of the server, an operator runs `taskmanctl token create
   --person NAME`, `taskmanctl token list` and `taskmanctl token revoke ID`.
   They open the server's database directly and reach the tokens of every
   person, for example before the server has an administrator. On the
   computer of the local server of `taskmanctl init`, they do not open the
-  database in Docker: use `taskman config token create` there.
+  database in Docker: use `taskman auth token create` there.
 """
 
 
-def help_cmd() -> None:
-    """Print the taskman persistence model documentation."""
-    typer.echo(_HELP_TEXT)
+def guide() -> None:
+    """Explain the life cycle and the rules."""
+    typer.echo(_GUIDE)

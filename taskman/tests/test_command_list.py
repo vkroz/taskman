@@ -13,12 +13,12 @@ def _new(title: str, item_type: str = "task") -> str:
 
 
 def test_list_empty(sqlite_env) -> None:
-    assert "no items" in sql.run("list")
+    assert "no tasks" in sql.run("task", "list")
 
 
 def test_list_single_item(sqlite_env) -> None:
     key = _new("Foo", "task")
-    out = sql.run("list")
+    out = sql.run("task", "list")
     assert "BACKLOG" in out
     assert key in out
     assert "foo" in out
@@ -28,7 +28,7 @@ def test_list_single_item(sqlite_env) -> None:
 def test_list_text_marks_drafts_in_the_priority_column(sqlite_env) -> None:
     finalized = _new("Finalized")
     draft = sql.new("Draft")
-    lines = sql.run("list").splitlines()
+    lines = sql.run("task", "list").splitlines()
     assert f"  00 task   {finalized} finalized                      Finalized" in lines
     assert f"  draft task   {draft} draft                          Draft" in lines
 
@@ -36,18 +36,18 @@ def test_list_text_marks_drafts_in_the_priority_column(sqlite_env) -> None:
 def test_list_shows_and_filters_bugfix_items(sqlite_env) -> None:
     bugfix = _new("Fix Crash", "bugfix")
     task = _new("A Task", "task")
-    lines = sql.run("list").splitlines()
+    lines = sql.run("task", "list").splitlines()
     assert f"  00 bugfix {bugfix} fix_crash                      Fix Crash" in lines
     assert f"  00 task   {task} a_task                         A Task" in lines
-    out = sql.run("list", "--type", "bugfix")
+    out = sql.run("task", "list", "--type", "bugfix")
     assert "fix_crash" in out and "a_task" not in out
 
 
 def test_list_groups_by_status(sqlite_env) -> None:
     key = _new("A", "task")
     _new("B", "task")
-    sql.run("move", key, "active")
-    out = sql.run("list")
+    sql.run("task", "status", key, "active")
+    out = sql.run("task", "list")
     assert "BACKLOG" in out
     assert "ACTIVE" in out
 
@@ -55,8 +55,8 @@ def test_list_groups_by_status(sqlite_env) -> None:
 def test_list_filter_by_status(sqlite_env) -> None:
     key = _new("A", "task")
     other = _new("B", "task")
-    sql.run("move", key, "active")
-    out = sql.run("list", "--status", "active")
+    sql.run("task", "status", key, "active")
+    out = sql.run("task", "list", "--status", "active")
     assert "ACTIVE" in out
     assert "BACKLOG" not in out
     assert other not in out
@@ -65,14 +65,14 @@ def test_list_filter_by_status(sqlite_env) -> None:
 def test_list_filter_by_type(sqlite_env) -> None:
     _new("An Epic", "epic")
     _new("A Task", "task")
-    out = sql.run("list", "--type", "epic")
+    out = sql.run("task", "list", "--type", "epic")
     assert "an_epic" in out
     assert "a_task" not in out
 
 
 def test_list_json_output(sqlite_env) -> None:
     key = _new("Foo", "task")
-    data = json.loads(sql.run("list", "--json"))
+    data = json.loads(sql.run("task", "list", "--json"))
     assert isinstance(data, list)
     assert len(data) == 1
     row = data[0]
@@ -87,17 +87,17 @@ def test_list_json_output(sqlite_env) -> None:
 def test_list_json_rows_have_draft_and_dependencies_like_ready_rows(sqlite_env) -> None:
     finalized = _new("Finalized")
     draft = sql.new("Draft")
-    sql.run("depend", draft, "--on", finalized)
-    rows = {row["id"]: row for row in json.loads(sql.run("list", "--json"))}
+    sql.run("task", "edit", draft, "--add-dependency", finalized)
+    rows = {row["id"]: row for row in json.loads(sql.run("task", "list", "--json"))}
     assert (rows[finalized]["draft"], rows[finalized]["depends_on"]) == (False, [])
     assert (rows[draft]["draft"], rows[draft]["depends_on"]) == (True, [finalized])
-    assert json.loads(sql.run("ready", "--json")) == [rows[finalized]]
+    assert json.loads(sql.run("task", "list", "--ready", "--json")) == [rows[finalized]]
 
 
 def test_list_json_includes_all_items_in_nested_tree(sqlite_env) -> None:
     epic = _new("E", "epic")
     child = sql.new("Child", parent=epic)
-    data = json.loads(sql.run("list", "--json"))
+    data = json.loads(sql.run("task", "list", "--json"))
     assert len(data) == 2
     assert sorted(row["type"] for row in data) == ["epic", "task"]
     assert {row["id"]: row["parent_id"] for row in data} == {epic: None, child: epic}
@@ -105,11 +105,11 @@ def test_list_json_includes_all_items_in_nested_tree(sqlite_env) -> None:
 
 def _text_keys(*args: str) -> list[str]:
     """The keys of the text rows, in output order."""
-    return [line.split()[2] for line in sql.run("list", *args).splitlines() if line.startswith("  ")]
+    return [line.split()[2] for line in sql.run("task", "list", *args).splitlines() if line.startswith("  ")]
 
 
 def _json_keys(*args: str) -> list[str]:
-    return [row["id"] for row in json.loads(sql.run("list", *args, "--json"))]
+    return [row["id"] for row in json.loads(sql.run("task", "list", *args, "--json"))]
 
 
 def test_list_follows_the_order_set_with_reorder(sqlite_env) -> None:
@@ -119,8 +119,8 @@ def test_list_follows_the_order_set_with_reorder(sqlite_env) -> None:
     other = sql.new("Other epic", "epic")
     other_child = sql.new("Other child", parent=other)
     assert _json_keys() == [epic, feat, first, second, third, other, other_child]
-    sql.run("reorder", third, "--position", "1")
-    sql.run("reorder", other, "--position", "1")
+    sql.run("task", "edit", third, "--position", "1")
+    sql.run("task", "edit", other, "--position", "1")
     # Each parent comes before its children; siblings follow their position.
     order = [other, other_child, epic, feat, third, first, second]
     assert _json_keys() == order
@@ -131,9 +131,9 @@ def test_list_follows_the_order_set_with_reorder(sqlite_env) -> None:
 
 def test_list_text_keeps_the_status_groups_and_orders_each_group_by_position(sqlite_env) -> None:
     first, second, third = (_new(title) for title in ("First", "Second", "Third"))
-    sql.run("move", second, "active")
-    sql.run("reorder", third, "--position", "1")
-    out = sql.run("list")
+    sql.run("task", "status", second, "active")
+    sql.run("task", "edit", third, "--position", "1")
+    out = sql.run("task", "list")
     assert out.index("[BACKLOG]") < out.index(third) < out.index(first) < out.index("[ACTIVE]") < out.index(second)
     # JSON has no status groups: it is the order of the UI.
     assert _json_keys() == [third, first, second]
@@ -143,20 +143,42 @@ def test_list_keeps_the_projects_apart_in_project_order(sqlite_env) -> None:
     tm_first = sql.new("TM first")
     ops = sql.new("OPS first", project="OPS")
     tm_second = sql.new("TM second")
-    sql.run("reorder", tm_second, "--position", "1")
+    sql.run("task", "edit", tm_second, "--position", "1")
     assert _json_keys() == [tm_second, tm_first, ops]
     assert _json_keys("--project", "OPS") == [ops]
 
 
 def test_list_help_says_how_items_are_ordered(sqlite_env) -> None:
-    text = " ".join(sql.run("list", "--help").split())
-    assert "Items show in the order that you set in the UI or with `taskman reorder`" in text
-    assert "Text output groups the items by status and keeps this order in each group" in text
+    text = " ".join(sql.run("task", "list", "--help").split())
+    assert "Tasks show in the order of the plan, which you set in the UI or with `taskman task edit --position`" in text
+    assert "Text output groups them by status" in text
 
 
 def test_list_keeps_its_order_when_reorder_is_refused(sqlite_env) -> None:
     first, second = _new("First"), _new("Second")
-    sql.run("close", first)
-    assert "closed items are immutable" in sql.run("reorder", first, "--position", "2", code=2)
-    assert "Position must be between 1 and 2" in sql.run("reorder", second, "--position", "3", code=2)
+    sql.run("task", "done", first)
+    assert "closed items are immutable" in sql.run("task", "edit", first, "--position", "2", code=2)
+    assert "the position must be between 1 and 2" in sql.run("task", "edit", second, "--position", "3", code=2)
     assert _json_keys() == [first, second]
+
+
+def test_list_combines_filters_and_repeats_the_status(sqlite_env) -> None:
+    backlog, active, done = (_new(title) for title in ("One", "Two", "Three"))
+    sql.run("task", "status", active, "active")
+    sql.run("task", "done", done)
+    sql.run("task", "edit", active, "--add-label", "ui", "--assignee", "codex")
+    assert _json_keys("--status", "backlog", "--status", "active") == [backlog, active]
+    assert _json_keys("--status", "active", "--label", "ui", "--assignee", "codex", "--search", "two") == [active]
+    assert _json_keys("--status", "backlog", "--label", "ui") == []
+
+
+def test_list_recursive_needs_a_parent(sqlite_env) -> None:
+    assert "--recursive needs --parent" in sql.run("task", "list", "--recursive", code=2)
+
+
+def test_list_json_has_every_field_except_the_description_and_the_comments(sqlite_env) -> None:
+    key = _new("Foo")
+    row = json.loads(sql.run("task", "list", "--json"))[0]
+    fields = set(sql.show(key)["frontmatter"]) - {"journal"}
+    assert fields <= set(row) and not {"journal", "body"} & set(row)
+    assert (row["project"], row["parent_id"], row["assignee"], row["labels"]) == ("TM", None, None, [])

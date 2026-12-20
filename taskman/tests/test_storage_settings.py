@@ -194,7 +194,7 @@ def test_taskmanctl_reads_settings_from_env_file_and_taskman_does_not(tmp_path, 
     os.environ.pop("TASKMAN_BACKEND", None)  # the CLI loaded it into this process
     assert result.exit_code == 2
     assert "Unknown storage backend 'nosuch'" in result.output
-    result = runner.invoke(app, ["list"])
+    result = runner.invoke(app, ["task", "list"])
     os.environ.pop("TASKMAN_BACKEND", None)
     assert result.exit_code == 2
     assert result.output.startswith("Error: No Taskman server is set.") and "nosuch" not in result.output
@@ -203,16 +203,16 @@ def test_taskmanctl_reads_settings_from_env_file_and_taskman_does_not(tmp_path, 
 def test_help_works_with_wrong_settings(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("TASKMAN_BACKEND", "nosuch")
-    result = runner.invoke(app, ["help"])
+    result = runner.invoke(app, ["guide"])
     assert result.exit_code == 0
     assert "TASKMAN_SERVER_URL" in result.output
 
 
-def _command_names() -> list[str]:
+def _command_names() -> list[list[str]]:
     from typer.main import get_command
 
-    group = get_command(app)
-    return sorted(name for name in group.commands if name not in ("help", "version", "install", "auth", "config"))
+    commands = get_command(app).commands
+    return [["task", name] for name in commands["task"].commands] + [["project", name] for name in commands["project"].commands]
 
 
 @pytest.mark.parametrize(
@@ -226,8 +226,8 @@ def test_taskmanctl_refuses_the_file_backend_settings_and_taskman_ignores_them(t
             monkeypatch.delenv(key)
     monkeypatch.setenv(variable, value)
     names = _command_names()
-    assert {"list", "new", "close", "comment"} <= set(names)
-    for args in [[name] for name in names if name != "channel"]:
+    assert ["task", "list"] in names and ["project", "check"] in names
+    for args in names:
         result = runner.invoke(app, args)
         # Without a server, each command stops at the server setting or at its own usage; never at the variable.
         assert expected not in result.output and "TASKMAN_BACKEND" not in result.output, (args, result.output)
@@ -235,5 +235,5 @@ def test_taskmanctl_refuses_the_file_backend_settings_and_taskman_ignores_them(t
         result = runner.invoke(ctl_app, args)
         assert result.exit_code == 2, (args, result.output)
         assert expected in result.output and "TASKMAN_BACKEND=sqlite" in result.output, (args, result.output)
-    for args in (["help"], ["version"], ["--help"]):
+    for args in (["guide"], ["--version"], ["--help"]):
         assert runner.invoke(app, args).exit_code == 0, args

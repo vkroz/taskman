@@ -1,9 +1,4 @@
-"""`new` and `finalize` commands.
-
-``new`` creates a work item — top-level or nested under a parent.
-``finalize`` clears the ``draft: true`` marker on an item after the user
-(or agent) has reviewed and approved the auto-generated stub.
-"""
+"""`task new` and `task finalize`: create a draft, and approve it."""
 from __future__ import annotations
 
 import json
@@ -18,24 +13,21 @@ from taskman.storage.store import open_store
 
 
 def new(
-    title: str | None = typer.Argument(None, metavar="[TITLE]", help="Human title. Give this or --title."),
-    title_option: str | None = typer.Option(None, "--title", help="Human title."),
-    item_type: str = typer.Option("task", "--type", help="One of: epic, feat, task, bugfix."),
+    title: str = typer.Argument(..., metavar="TITLE", help="Title of the task."),
+    item_type: str = typer.Option("task", "--type", help="epic, feat, task or bugfix."),
     parent: str | None = typer.Option(
-        None,
-        "--parent",
-        help="Parent item ID or key. Omit for a top-level item.",
+        None, "--parent", metavar="ID", help="Parent task. The new task gets its project."
     ),
     project: str | None = typer.Option(
-        None, "--project", help="Project key of a new top-level item, for example TM (SQL backends)."
+        None, "--project", metavar="KEY", help="Project of a task without a parent, for example TM."
     ),
-    body_file: str | None = typer.Option(None, "--body-file", help="Markdown body file; - reads stdin."),
-    as_json: bool = typer.Option(False, "--json", help="Emit ID and path as JSON."),
+    body_file: str | None = typer.Option(None, "--body-file", metavar="FILE", help="Markdown description; - reads stdin."),
+    as_json: bool = typer.Option(False, "--json", help="Print the ID and the path as JSON."),
 ) -> None:
-    """Create a new work item (draft)."""
-    if (title is None) == (title_option is None):
-        raise typer.BadParameter("give exactly one of TITLE and --title")
-    title = title if title is not None else title_option
+    """Create a draft. Give --project, or --parent for a child task.
+
+    The output is the ID of the task. Taskman creates the project on first use.
+    """
     if item_type not in lifecycle.ITEM_TYPES:
         typer.echo(
             f"Error: --type must be one of {'|'.join(lifecycle.ITEM_TYPES)}, got: {item_type!r}",
@@ -53,9 +45,12 @@ def new(
 
 
 def finalize(
-    item_id: str = typer.Argument(..., help="Item ID to clear the draft marker on."),
+    item_id: str = typer.Argument(..., metavar="ID", help="Task ID, for example TM-42."),
 ) -> None:
-    """Clear ``draft: true`` on an item."""
+    """Approve a draft. Needs a description, a repository and a passing review.
+
+    The repository can be on a parent. The review must cover the current text. Only a person approves a draft, or an agent after the person said yes. The command names each check that fails.
+    """
     with reported():
         lifecycle.finalize(open_store(), item_id)
     typer.echo(f"Finalized: {item_id}")

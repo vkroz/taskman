@@ -22,6 +22,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import typer
 
+from taskman.commands.auth_token import token_app
 from taskman.login import challenge_for, page
 from taskman.storage.config import Context, load_config, name_for_address, save_config
 from taskman.storage.credentials import credentials_path, forget_token, save_token, saved_token
@@ -29,7 +30,8 @@ from taskman.storage.accounts import MACHINE_LOGIN
 from taskman.storage.remote import RemoteStore, TokenRefused, check_server_url, remote_settings, server_url
 from taskman.storage.store import NO_SERVER, StorageConfigError, StorageError
 
-auth_app = typer.Typer(help="Log in to a Taskman server.", no_args_is_help=True)
+auth_app = typer.Typer(help="Log in, log out and manage access tokens.", no_args_is_help=True)
+auth_app.add_typer(token_app, name="token")
 
 LOGIN_WAIT_SECONDS = 300
 

@@ -116,7 +116,7 @@ def test_an_earlier_login_file_becomes_one_current_context_and_the_server_mirror
     assert run("auth", "status") == f"Logged in to {server.url} as Vlad (context local). Token from {credentials_path()}.\n"
     assert _file() == {"current-context": "local", "contexts": {"local": {"backend": "taskman", "server": server.url}}}
     assert credentials_path().read_bytes() == before
-    assert run("list") == "(no items)\n"
+    assert run("task", "list") == "(no tasks)\n"
 
     run("config", "set-context", "work", "--server", WORK)
     run("config", "use-context", "work")
@@ -136,7 +136,7 @@ def test_an_earlier_login_to_a_remote_server_gets_the_host_name(sqlite_db):
 def test_a_login_file_without_a_server_creates_no_configuration(sqlite_db):
     credentials_path().parent.mkdir(parents=True)
     credentials_path().write_text(json.dumps({"tokens": {WORK: "tmn_work"}}))
-    assert "No Taskman server is set" in run("list", code=2)
+    assert "No Taskman server is set" in run("task", "list", code=2)
     assert not config_path().exists()
 
 
@@ -145,7 +145,7 @@ def test_a_damaged_configuration_file_is_reported_in_one_line(sqlite_db):
     path.parent.mkdir(parents=True)
     path.write_text("current-context = \n")
     assert run("config", "get-contexts", code=2).startswith(f"Error: Taskman cannot read {path}:")
-    assert f"Taskman cannot read {path}" in run("list", code=2)
+    assert f"Taskman cannot read {path}" in run("task", "list", code=2)
 
 
 @pytest.mark.parametrize("url, name", [
@@ -162,7 +162,7 @@ def test_the_address_name_rule(url, name):
 
 def test_config_help_says_that_a_context_is_a_server():
     text = " ".join(run("config", "--help").split())
-    assert "A context here is a server, not the item state of `taskman context KEY`." in text
+    assert "A context here is a server, not the item state of `taskman task context KEY`." in text
     for command in ("set-context", "use-context", "get-contexts", "current-context", "delete-context"):
         assert command in text
         assert "Usage:" in run("config", command, "--help")

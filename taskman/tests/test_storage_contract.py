@@ -329,10 +329,10 @@ def test_verification_comments_require_a_result(store):
 def test_close_requires_summary_and_passing_verification(store):
     item = _new(store, "Item")
     ready.finalize(store, item)
-    with pytest.raises(LifecycleError, match="passing verification"):
+    with pytest.raises(LifecycleError, match="Verification for rev"):
         lifecycle.close(store, item)
     lifecycle.record(store, item, "verification", "pytest", "failed", "fail")
-    with pytest.raises(LifecycleError, match="passing verification"):
+    with pytest.raises(LifecycleError, match="Verification for rev"):
         lifecycle.close(store, item)
     lifecycle.record(store, item, "verification", "pytest", "passed", "pass")
     with pytest.raises(LifecycleError, match="summary"):
@@ -348,7 +348,7 @@ def test_close_requires_finished_descendants(store):
     _new(store, "Child", "task", feat)
     ready.finalize(store, feat)
     _ready_to_close(store, feat)
-    with pytest.raises(LifecycleError, match="descendants not in done"):
+    with pytest.raises(LifecycleError, match="not done"):
         lifecycle.close(store, feat)
 
 
@@ -357,7 +357,7 @@ def test_body_change_invalidates_earlier_evidence(store):
     ready.finalize(store, item)
     _ready_to_close(store, item)
     lifecycle.update_body(store, item, "Changed requirements.\n")
-    with pytest.raises(LifecycleError, match="current revision"):
+    with pytest.raises(LifecycleError, match="stale"):
         lifecycle.close(store, item)
 
 
@@ -431,7 +431,7 @@ def test_finalize_names_each_check_that_fails(store):
     assert message.startswith(f"cannot finalize {item}")
     for text in ("Description is empty", "No repository on the item or an ancestor",
                  "Readiness review for rev 0: missing", "Review the item against the checklist",
-                 f"taskman comment {item} --kind review --result pass|fail"):
+                 f"taskman task comment {item} --kind review --result pass|fail"):
         assert text in message
     assert store.get(item).draft
 

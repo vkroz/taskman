@@ -93,7 +93,7 @@ def test_a_page_without_a_session_goes_to_the_sign_in_and_back(browser, path):
     status, headers, body = browser.get(headers["Location"])
     assert status == 200 and 'action="/auth/web"' in body and 'type="password"' in body
     # The page names the ways to make a personal access token, and no removed command.
-    assert "Tokens page" in body and "taskman config token create NAME" in body and "token list" not in body
+    assert "Tokens page" in body and "taskman auth token create NAME" in body and "token list" not in body
     # On the local server of taskmanctl init, taskmanctl on the host does not open the database in Docker.
     assert "taskmanctl" not in body
     # With "no-referrer", a browser sends the form with the Origin "null", and the server refuses it.

@@ -1,4 +1,4 @@
-"""Tests for the ready, dependents, and waiting-on query commands."""
+"""Tests for `task list --ready` and `task show --deps`."""
 from __future__ import annotations
 
 import json
@@ -27,12 +27,16 @@ def _item_under(title: str, parent: str) -> str:
 
 
 def _depend(key: str, *deps: str) -> None:
-    sql.run("depend", key, *[arg for dep in deps for arg in ("--on", dep)])
+    sql.run("task", "edit", key, *[arg for dep in deps for arg in ("--add-dependency", dep)])
 
 
 def _done(key: str) -> None:
     sql.prepare(key)
-    sql.run("close", key)
+    sql.run("task", "done", key)
+
+
+def _deps(key: str, field: str) -> list[str]:
+    return [row["id"] for row in json.loads(sql.run("task", "show", key, "--deps", "--json"))[field]]
 
 
 def _ids(*args: str) -> list[str]:
@@ -43,18 +47,18 @@ def _ids(*args: str) -> list[str]:
 
 
 def test_ready_empty_tree(sqlite_env) -> None:
-    assert "(none)" in sql.run("ready")
+    assert "(no tasks)" in sql.run("task", "list", "--ready")
 
 
 def test_ready_includes_items_with_no_deps(sqlite_env) -> None:
     a = _item("A")
-    assert f" {a} " in sql.run("ready")
+    assert f" {a} " in sql.run("task", "list", "--ready")
 
 
 def test_ready_excludes_done_items(sqlite_env) -> None:
     a = _item("A")
     _done(a)
-    assert "(none)" in sql.run("ready")
+    assert "(no tasks)" in sql.run("task", "list", "--ready")
 
 
 def test_ready_excludes_items_with_open_deps(sqlite_env) -> None:
@@ -62,7 +66,7 @@ def test_ready_excludes_items_with_open_deps(sqlite_env) -> None:
     b = _item("B")
     _depend(b, a)
     # A is ready (no deps), B is not (depends on open A).
-    ids = _ids("ready")
+    ids = _ids("task", "list", "--ready")
     assert a in ids
     assert b not in ids
 
@@ -72,7 +76,7 @@ def test_ready_includes_items_after_deps_done(sqlite_env) -> None:
     b = _item("B")
     _depend(b, a)
     _done(a)
-    assert b in _ids("ready")
+    assert b in _ids("task", "list", "--ready")
 
 
 def test_ready_transitive_chain(sqlite_env) -> None:
@@ -82,7 +86,7 @@ def test_ready_transitive_chain(sqlite_env) -> None:
     _depend(b, a)
     _depend(c, b)
     # Only A is ready initially.
-    assert _ids("ready") == [a]
+    assert _ids("task", "list", "--ready") == [a]
 
 
 def test_ready_no_infinite_loop_on_cycle(sqlite_env) -> None:
@@ -97,11 +101,11 @@ def test_ready_no_infinite_loop_on_cycle(sqlite_env) -> None:
     finally:
         store.close()
     # Both have open deps; neither is ready. Should complete.
-    assert _ids("ready") == []
+    assert _ids("task", "list", "--ready") == []
 
 
 def _ready(*args: str):
-    result = runner.invoke(app, ["ready", *args])
+    result = runner.invoke(app, ["task", "list", "--ready", *args])
     assert result.exit_code == 0, result.output
     return result
 
@@ -119,7 +123,7 @@ def test_ready_names_the_open_items_it_leaves_out_on_stderr(sqlite_env) -> None:
     assert [line.split()[2] for line in result.stdout.splitlines()] == [feat, first]
     assert result.stderr == (
         f"Not ready: {draft}, {draft_feat} (draft); {under_draft} (under a draft); "
-        f"{blocked} (waiting on dependencies). To see them, run: taskman list\n"
+        f"{blocked} (waiting on dependencies). To see them, run: taskman task list\n"
     )
     json_result = _ready("--json")
     assert [row["id"] for row in json.loads(json_result.stdout)] == [feat, first]
@@ -129,9 +133,9 @@ def test_ready_names_the_open_items_it_leaves_out_on_stderr(sqlite_env) -> None:
 def test_ready_names_at_most_ten_left_out_items(sqlite_env) -> None:
     keys = [sql.new(f"Draft {n}") for n in range(12)]
     result = _ready()
-    assert result.stdout == "(none)\n"
+    assert result.stdout == "(no tasks)\n"
     assert result.stderr == (
-        f"Not ready: {', '.join(keys[:10])} (draft); and 2 more. To see them, run: taskman list\n"
+        f"Not ready: {', '.join(keys[:10])} (draft); and 2 more. To see them, run: taskman task list\n"
     )
 
 
@@ -151,28 +155,19 @@ def test_ready_follows_the_order_set_with_reorder(sqlite_env) -> None:
     blocked = _item_under("Blocked", feat)
     _depend(blocked, first)
     other = _item("Other")
-    assert _ids("ready") == [feat, first, second, third, other]
-    sql.run("reorder", third, "--position", "1")
-    sql.run("reorder", other, "--position", "1")
+    assert _ids("task", "list", "--ready") == [feat, first, second, third, other]
+    sql.run("task", "edit", third, "--position", "1")
+    sql.run("task", "edit", other, "--position", "1")
     # The same items as before, in the new order; the blocked item stays out.
     order = [other, feat, third, first, second]
-    assert _ids("ready") == order
+    assert _ids("task", "list", "--ready") == order
     assert [line.split()[2] for line in _ready().stdout.splitlines()] == order
 
 
 def test_ready_keeps_its_order_when_reorder_is_refused(sqlite_env) -> None:
     first, second = _item("First"), _item("Second")
-    assert "Position must be between 1 and 2" in sql.run("reorder", second, "--position", "3", code=2)
-    assert _ids("ready") == [first, second]
-
-
-def test_ready_help_says_what_ready_means(sqlite_env) -> None:
-    text = " ".join(runner.invoke(app, ["ready", "--help"]).output.split())
-    assert "the item and all its ancestors are finalized, not done, and have no unfinished dependency" in text
-    assert "When open items are not ready, text output ends with one line on stderr that names them" in text
-    assert "Items show in the order that you set in the UI or with `taskman reorder`" in text
-    # The text output of ready has no status groups, so the help does not compare it with list.
-    assert "taskman list" not in text
+    assert "the position must be between 1 and 2" in sql.run("task", "edit", second, "--position", "3", code=2)
+    assert _ids("task", "list", "--ready") == [first, second]
 
 
 # ---- dependents ----
@@ -184,7 +179,7 @@ def test_dependents_returns_items_referencing_target(sqlite_env) -> None:
     c = _item("C")
     _depend(b, a)
     _depend(c, a)
-    assert set(_ids("dependents", a)) == {b, c}
+    assert set(_deps(a, "dependents")) == {b, c}
 
 
 def test_dependents_excludes_done_items(sqlite_env) -> None:
@@ -193,11 +188,7 @@ def test_dependents_excludes_done_items(sqlite_env) -> None:
     _depend(b, a)
     _done(a)
     _done(b)
-    assert _ids("dependents", a) == []
-
-
-def test_dependents_missing_target(sqlite_env) -> None:
-    assert "not found" in sql.run("dependents", "TM-99", code=1)
+    assert _deps(a, "dependents") == []
 
 
 # ---- waiting-on ----
@@ -208,7 +199,7 @@ def test_waiting_on_returns_open_deps_of_target(sqlite_env) -> None:
     b = _item("B")
     c = _item("C")
     _depend(c, a, b)
-    assert set(_ids("waiting-on", c)) == {a, b}
+    assert set(_deps(c, "waiting_on")) == {a, b}
 
 
 def test_waiting_on_excludes_done_deps(sqlite_env) -> None:
@@ -217,11 +208,7 @@ def test_waiting_on_excludes_done_deps(sqlite_env) -> None:
     c = _item("C")
     _depend(c, a, b)
     _done(a)
-    assert set(_ids("waiting-on", c)) == {b}
-
-
-def test_waiting_on_missing_target(sqlite_env) -> None:
-    assert "not found" in sql.run("waiting-on", "TM-99", code=1)
+    assert set(_deps(c, "waiting_on")) == {b}
 
 
 def test_dependents_and_waiting_on_follow_the_order_set_with_reorder(sqlite_env) -> None:
@@ -231,19 +218,29 @@ def test_dependents_and_waiting_on_follow_the_order_set_with_reorder(sqlite_env)
         _depend(key, target)
     waiting = _item("Waiting")
     _depend(waiting, first, second, third)
-    sql.run("reorder", third, "--position", "1")
-    assert _ids("dependents", target) == [third, first, second]
-    assert _ids("waiting-on", waiting) == [third, first, second]
-    for command, key in (("dependents", target), ("waiting-on", waiting)):
-        lines = sql.run(command, key).splitlines()
-        assert [line.split()[2] for line in lines] == [third, first, second]
-        text = " ".join(sql.run(command, "--help").split())
-        assert "Items show in the order that you set in the UI or with `taskman reorder`" in text
+    sql.run("task", "edit", third, "--position", "1")
+    assert _deps(target, "dependents") == [third, first, second]
+    assert _deps(waiting, "waiting_on") == [third, first, second]
+    lines = sql.run("task", "show", waiting, "--deps").split("Waits for:")[1].splitlines()
+    assert [line.split()[2] for line in lines if line.startswith("  ")] == [third, first, second]
+    lines = sql.run("task", "show", target, "--deps").split("Open tasks that wait for it:")[1].splitlines()
+    assert [line.split()[2] for line in lines if line.startswith("  ")] == [third, first, second]
+
+
+def test_show_deps_says_none_and_names_inherited_dependencies(sqlite_env) -> None:
+    dependency = _item("Dependency")
+    parent = sql.new("Parent", "feat")
+    child = sql.new("Child", parent=parent)
+    assert "Waits for: none" in sql.run("task", "show", child, "--deps")
+    assert "Open tasks that wait for it: none" in sql.run("task", "show", child, "--deps")
+    _depend(parent, dependency)
+    assert _deps(child, "waiting_on") == [dependency]
+    assert "waiting_on" not in sql.show(child)
 
 
 def test_ready_shows_a_bugfix_in_an_aligned_type_column(sqlite_env) -> None:
     bugfix, task = _item("Fix Crash"), _item("A Task")
-    sql.run("convert", bugfix, "bugfix")
-    lines = sql.run("ready").splitlines()
+    sql.run("task", "edit", bugfix, "--type", "bugfix")
+    lines = sql.run("task", "list", "--ready").splitlines()
     assert f"  00 bugfix {bugfix} backlog fix_crash                      Fix Crash" in lines
     assert f"  00 task   {task} backlog a_task                         A Task" in lines
