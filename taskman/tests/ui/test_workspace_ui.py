@@ -3966,10 +3966,16 @@ def test_edit_and_delete_change_the_comment_in_place(rw, desktop):
         dialog.get_by_role("button", name="Delete comment").click()
         expect(comment_entry(desktop, text)).to_have_count(0)
     expect(comment_entry(desktop, "Comment deleted")).to_have_count(1)
-    # The last reply goes, and the placeholder with it.
+    # The last reply goes. The placeholder stays, because the server still takes a reply to it.
     comment_entry(desktop, "Still valid").get_by_role("button", name="Delete", exact=True).click()
     dialog.get_by_role("button", name="Delete comment").click()
-    expect(comment_entry(desktop, "Comment deleted")).to_have_count(0)
+    expect(comment_entry(desktop, "Still valid")).to_have_count(0)
+    expect(desktop.locator("#preview .thread-toggle")).to_have_count(0)
+    expect(gone.get_by_role("button")).to_have_text(["Reply"])
+    _reply_button(gone).click()
+    desktop.keyboard.type("Once more")
+    desktop.keyboard.press("Control+Enter")
+    expect(comment_entry(desktop, "Once more")).to_be_visible()
 
     timeline_filter(desktop, "History").click()
     history = desktop.locator("#preview .timeline")

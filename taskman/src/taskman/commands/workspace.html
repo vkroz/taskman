@@ -4768,12 +4768,14 @@
           },
         }));
       }
-      /** A comment with its replies under it, oldest first. Null for a deleted comment with nothing under it. */
+      /** A comment with its replies under it, oldest first. Null for a deleted comment without replies.
+       * As in the store, a deleted reply still counts as a reply, but it does not show. */
       function threadNode(d, e) {
         const id = d.frontmatter.id;
-        const replies = d.frontmatter.journal.filter((r) => r.reply_to === e.id && (!r.deleted || S.forms.has(`edit:${r.id}`)));
+        const stored = d.frontmatter.journal.filter((r) => r.reply_to === e.id);
+        const replies = stored.filter((r) => !r.deleted || S.forms.has(`edit:${r.id}`));
         const form = S.forms.get(`reply:${e.id}`);
-        if (e.deleted && !replies.length && !form && !S.forms.has(`edit:${e.id}`)) return null;
+        if (e.deleted && !stored.length && !form && !S.forms.has(`edit:${e.id}`)) return null;
         const reply = (opener) => {
           S.folded.delete(e.id);
           const opened = openForm(`reply:${e.id}`, () => CommentForm({
