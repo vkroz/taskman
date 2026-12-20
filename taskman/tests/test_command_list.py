@@ -188,3 +188,10 @@ def test_list_json_has_every_field_except_the_description_and_the_comments(sqlit
 @pytest.mark.parametrize("args", [("--status", "Done"), ("--type", "bogus")])
 def test_list_refuses_an_unknown_status_or_type(sqlite_env, args) -> None:
     assert "must be one of" in sql.run("task", "list", *args, code=2)
+
+
+def test_list_refuses_an_unknown_project(sqlite_env) -> None:
+    sql.new("Item")
+    assert "project not found: NONE" in sql.run("task", "list", "--project", "NONE", code=2)
+    sql.run("project", "create", "AB")
+    assert sql.run("task", "list", "--project", "AB") == "(no tasks)\n"

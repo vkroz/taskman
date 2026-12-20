@@ -101,6 +101,8 @@ def list_items(
     items = {item.id: item for item in store.items()}
     if parent and parent not in items:
         raise typer.BadParameter(f"parent not found: {parent}")
+    if project is not None and project not in {row["key"] for row in store.projects()}:
+        raise typer.BadParameter(f"project not found: {project}. To see the projects, run: taskman project list")
 
     def under_parent(item: Item) -> bool:
         current = item.parent_id
