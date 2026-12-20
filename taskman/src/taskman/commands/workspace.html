@@ -2601,7 +2601,6 @@
       function readURL() {
         const url = new URL(location.href);
         const p = url.searchParams;
-        const pathKey = url.pathname.replace(/^\/(items\/)?/, "");
         S.view = VIEWS.some((v) => v.key === p.get("view")) ? p.get("view") : DEFAULT_VIEW;
         S.project = p.get("project") || "";
         S.q = p.get("q") || "";
@@ -2617,8 +2616,14 @@
               .map((r) => ({ field: r.field, op: r.op, value: String(r.value ?? "") }));
           }
         } catch (error) {}
-        S.item = p.get("item") || (KEY_RE.test(pathKey) ? pathKey : null);
+        S.item = itemInURL();
       }
+      function itemInURL() {
+        const pathKey = location.pathname.replace(/^\/(items\/)?/, "");
+        return new URLSearchParams(location.search).get("item") || (KEY_RE.test(pathKey) ? pathKey : null);
+      }
+      /** The place of the current entry in the history: each push adds 1. */
+      const historyPlace = () => (history.state && history.state.place) || 0;
       function buildURL() {
         const p = new URLSearchParams();
         if (S.project) p.set("project", S.project);
@@ -2638,10 +2643,33 @@
         const url = buildURL();
         const panel = !!S.item && (mode === "push" || !!(history.state && history.state.panel));
         if (url === location.pathname + location.search && !!(history.state && history.state.panel) === panel) return;
-        history[mode === "push" ? "pushState" : "replaceState"]({ panel }, "", url);
+        place = historyPlace() + (mode === "push" ? 1 : 0);
+        history[mode === "push" ? "pushState" : "replaceState"]({ panel, place }, "", url);
       }
+      // A reload, a link to another page and a closed tab ask through the browser.
+      window.addEventListener("beforeunload", (event) => {
+        if (S.item && unsavedField()) event.preventDefault();
+      });
       const queryKey = () => JSON.stringify(queryBody());
+      let place = historyPlace(); // the place that the page shows
+      let leaving = false; // the person chose to discard the text: the next popstate leaves the item
+      let question = null; // the dialog of the last Back or Forward that asked
       window.addEventListener("popstate", () => {
+        const steps = historyPlace() - place;
+        const target = itemInURL();
+        const unsaved = !leaving && S.item && target !== S.item && unsavedField();
+        leaving = false;
+        if (unsaved && steps) {
+          // Return to the entry of the item first, so the URL and the page agree while the question shows.
+          history.go(-steps);
+          if (question && question.open) return;
+          question = askDiscard(unsaved, target, () => {
+            leaving = true;
+            history.go(steps);
+          });
+          return;
+        }
+        place = historyPlace();
         const before = queryKey();
         const item = S.item;
         readURL();
@@ -3701,21 +3729,31 @@
       /** A field of the open item with unsaved text. A timeline filter can hide a reply or edit field that has text. */
       const unsavedField = () => preview.querySelector("[data-unsaved]")
         || [...S.forms.values()].map((form) => form.field).find((field) => field.hasAttribute("data-unsaved"));
+      /** Ask before ``leave`` discards the text of a field. ``target`` is the item that opens, or null for the list. */
+      function askDiscard(unsaved, target, leave, onStay = () => {}) {
+        const field = unsaved.getAttribute("aria-label") || "A field";
+        let left = false;
+        const dlg = Dialog({
+          title: "Discard the unsaved change?",
+          submit: target ? `Discard and open ${target}` : "Discard and show the list",
+          danger: true,
+          body: [h("p", { text: `${field} of ${S.item} was not saved. ${target ? `Opening ${target}` : "Showing the list"} discards your text.` })],
+          onSubmit: async () => {
+            left = true;
+            dlg.close();
+            await leave();
+          },
+        });
+        dlg.dialog.addEventListener("close", () => {
+          if (!left) onStay();
+        });
+        return dlg.dialog;
+      }
       /** Open an item: push a history entry when the item view was closed, so Back closes it. */
       async function openItem(id, { discard = false } = {}) {
         const unsaved = !discard && id !== S.item && unsavedField();
         if (unsaved) {
-          const field = unsaved.getAttribute("aria-label") || "A field";
-          const dlg = Dialog({
-            title: "Discard the unsaved change?",
-            submit: `Discard and open ${id}`,
-            danger: true,
-            body: [h("p", { text: `${field} of ${S.item} was not saved. Opening ${id} discards your text.` })],
-            onSubmit: async () => {
-              dlg.close();
-              await openItem(id, { discard: true });
-            },
-          });
+          askDiscard(unsaved, id, () => openItem(id, { discard: true }));
           return;
         }
         const wasOpen = !!S.item;
@@ -3775,22 +3813,7 @@
         };
         const unsaved = unsavedField();
         if (!unsaved) return leave();
-        const field = unsaved.getAttribute("aria-label") || "A field";
-        let left = false;
-        const dlg = Dialog({
-          title: "Discard the unsaved change?",
-          submit: "Discard and show the list",
-          danger: true,
-          body: [h("p", { text: `${field} of ${S.item} was not saved. Showing the list discards your text.` })],
-          onSubmit: async () => {
-            left = true;
-            dlg.close();
-            leave();
-          },
-        });
-        dlg.dialog.addEventListener("close", () => {
-          if (!left) onStay();
-        });
+        askDiscard(unsaved, null, leave, onStay);
       }
       /** Close the item view and return to the list. A field with unsaved text asks first, unless the item is gone. */
       function closeItem({ gone = false } = {}) {
@@ -3853,6 +3876,8 @@
         if (typeof force === "function") force = force();
         if (!force && panelBusy()) {
           refreshStatusChoices(result);
+          // A closed item takes no comment: the fields without typed text go at once.
+          if (result.frontmatter.status === "done" && untouchedForms().length) drawTimeline(result);
           return; // retried on the next poll
         }
         S.detailSig = signature;
@@ -3869,6 +3894,7 @@
             h("div", { class: "message error", role: "alert" }, `${id} was not found. It was deleted or discarded, or the link is wrong.`)));
           return;
         }
+        const restoreScroll = keepFormScroll();
         const nodes = [detailHeader(id, d)];
         if (S.missing) nodes.push(h("div", { class: "message error notice", role: "alert" }, `${id} was deleted or discarded`));
         nodes.push(h("div", { class: "d-body" }, detailBody(d)));
@@ -3878,6 +3904,7 @@
           const again = (focusedId && preview.querySelector(`[id="${CSS.escape(focusedId)}"]`)) || $("#detail-title", preview);
           if (again) again.focus({ preventScroll: true });
         }
+        restoreScroll();
       }
       function detailHeader(id, d) {
         const type = d ? d.frontmatter.type : null;
@@ -3928,7 +3955,14 @@
         const groups = () => [lead, side, h("div", { class: "d-rest" }, out)];
         const actions = detailActions(d);
         if (actions) out.push(actions);
-        if (S.missing) return groups();
+        if (S.missing) {
+          // The item is gone, but the person can still copy the typed text.
+          drawTimeline = () => {};
+          const kept = [...S.forms.values()].filter((form) => form.field.hasAttribute("data-unsaved"));
+          if (kept.length) out.push(h("section", { "aria-label": "Unsaved text" }, h("div", { class: "section-title" }, "Unsaved text"),
+            kept.map((form) => form.el)));
+          return groups();
+        }
         if (d.ready_gates) out.push(readyCard(d));
         if (d.close_gates) out.push(readinessCard(d));
         if (open) out.push(descriptionEditor(d, live));
@@ -4730,6 +4764,13 @@
           d = next;
           const filter = S.timeline;
           const focused = list.contains(document.activeElement) ? document.activeElement : null;
+          const restoreScroll = keepFormScroll();
+          if (d.frontmatter.status === "done") {
+            for (const [key, form] of untouchedForms()) {
+              form.el.remove();
+              S.forms.delete(key);
+            }
+          }
           // History holds the field changes and the revision dividers; every other filter holds comments only.
           const entries = timelineEntries(d).filter((e) => e.type === "entry" ? !e.reply_to && keepsKind(filter, e.kind)
             : filter === "history");
@@ -4741,6 +4782,7 @@
           if (focused && document.activeElement !== focused) {
             (focused.isConnected ? focused : document.getElementById(focused.id))?.focus({ preventScroll: true });
           }
+          restoreScroll();
         };
         for (const [key, label] of TIMELINE_FILTERS) {
           chips.append(h("button", { type: "button", "data-filter": key, onclick: () => { S.timeline = key; draw(); } }, label));
@@ -4754,6 +4796,15 @@
       function openForm(key, build) {
         if (!S.forms.has(key)) S.forms.set(key, build());
         return S.forms.get(key);
+      }
+      /** The open forms without typed or refused text, as [key, form]. */
+      const untouchedForms = () => [...S.forms].filter(([, form]) => !form.field.hasAttribute("data-unsaved"));
+      /** A moved field loses its scroll position. Call the result after the redraw to set it back. */
+      function keepFormScroll() {
+        const tops = [...S.forms.values()].map(({ field }) => [field, field.scrollTop]);
+        return () => {
+          for (const [field, top] of tops) field.scrollTop = top;
+        };
       }
       /** The always visible field that adds a comment of any kind. */
       function commentBox(id) {
@@ -4810,6 +4861,7 @@
         const form = S.forms.get(key);
         const inside = !!form && form.el.contains(document.activeElement);
         S.forms.delete(key);
+        form?.el.remove();
         drawTimeline();
         if (inside) document.getElementById(opener)?.focus({ preventScroll: true });
       }
@@ -4954,6 +5006,7 @@
             field.focus();
             return;
           }
+          if (text && field.value.trim() === text.trim()) return close(); // an edit without a change
           report(null);
           const focused = el.contains(document.activeElement);
           for (const control of [button, cancel, kind]) if (control) control.disabled = true;
@@ -4984,10 +5037,17 @@
           initialFocus: (self) => self.submitButton,
           onSubmit: async () => {
             await api("/api/comment/delete", { id, comment: e.id });
+            const shown = $$(".timeline article.entry", preview).map((entry) => entry.dataset.comment);
+            const at = shown.indexOf(String(e.id));
             dlg.close();
             const reply = S.forms.get(`reply:${e.id}`);
             if (reply && !reply.field.value.trim()) S.forms.delete(`reply:${e.id}`);
             await afterComment(id);
+            // The Delete button is gone: focus the placeholder, else the neighbour entry, else the comment box.
+            const active = document.activeElement;
+            if (S.item !== id || (active !== document.body && active.id !== "detail-title")) return;
+            const near = [e.id, shown[at + 1], shown[at - 1]].map((key) => document.getElementById(`reply-${key}`)).find(Boolean);
+            (near || $("#comment-field", preview))?.focus();
           },
         });
       }

@@ -4087,3 +4087,193 @@ def test_the_comment_box_and_threads_fit_a_phone(rw, mobile):
     _reply_button(comment_entry(mobile, "An answer")).click()
     expect(mobile.get_by_role("textbox", name="Reply")).to_be_focused()
     assert mobile.evaluate("document.documentElement.scrollWidth") <= 390
+
+
+def _typed_draft(rw, page, text="Half a comment"):
+    """Open a task from the list, so Back closes it, and type in the comment box."""
+    key = _open_task(rw)
+    visit(page, rw, "/?view=backlog")
+    row(page, key).click()
+    expect(detail_key(page)).to_have_text(key)
+    comment_box(page).locator("textarea").click()
+    page.keyboard.type(text)
+    return key
+
+
+def test_back_and_forward_ask_before_typed_comments_go(rw, desktop):
+    key = _typed_draft(rw, desktop)
+    field = comment_box(desktop).locator("textarea")
+    url, length = desktop.url, desktop.evaluate("history.length")
+    dialog = desktop.get_by_role("dialog", name="Discard the unsaved change?")
+    for _ in range(2):  # Cancel leaves the history as it was, so the next Back asks again
+        desktop.evaluate("history.back()")
+        expect(dialog).to_contain_text(f"Comment of {key} was not saved. Showing the list discards your text.")
+        expect(desktop).to_have_url(url)
+        dialog.get_by_role("button", name="Cancel").click()
+        expect(field).to_have_value("Half a comment")
+        expect(detail_key(desktop)).to_have_text(key)
+        assert desktop.evaluate("history.length") == length
+        assert desktop.url == url
+    desktop.evaluate("history.back()")
+    dialog.get_by_role("button", name="Discard and show the list").click()
+    expect(desktop.locator("#preview")).to_be_hidden()
+    assert "item=" not in desktop.url
+    # Forward opens the item again, with an empty field: the person chose to discard the text.
+    desktop.evaluate("history.forward()")
+    expect(detail_key(desktop)).to_have_text(key)
+    expect(field).to_have_value("")
+    # Without typed text, Back does not ask.
+    desktop.evaluate("history.back()")
+    expect(desktop.locator("#preview")).to_be_hidden()
+    expect(dialog).to_have_count(0)
+
+    # Forward from an item to another one asks too.
+    desktop.evaluate("""key => {
+        const state = (place) => ({ panel: true, place });
+        history.replaceState(state(0), "", `/?item=${key}`);
+        history.pushState(state(1), "", "/?item=RES-5");
+    }""", key)
+    desktop.evaluate("history.back()")
+    expect(detail_key(desktop)).to_have_text(key)
+    field.click()
+    desktop.keyboard.type("Another half")
+    desktop.evaluate("history.forward()")
+    expect(dialog).to_contain_text("Opening RES-5 discards your text.")
+    expect(desktop).to_have_url(re.compile(f"item={key}$"))
+    dialog.get_by_role("button", name="Cancel").click()
+    expect(field).to_have_value("Another half")
+    desktop.evaluate("history.forward()")
+    dialog.get_by_role("button", name="Discard and open RES-5").click()
+    expect(detail_key(desktop)).to_have_text("RES-5")
+    expect(desktop).to_have_url(re.compile("item=RES-5$"))
+
+
+def test_a_reload_and_the_account_links_ask_before_typed_comments_go(rw, desktop):
+    key = _typed_draft(rw, desktop)
+    field = comment_box(desktop).locator("textarea")
+    asked = []
+
+    def stay(dialog):
+        asked.append(dialog.type)
+        dialog.dismiss()
+
+    desktop.on("dialog", stay)
+    desktop.evaluate("setTimeout(() => location.reload())")
+    eventually(lambda: desktop.evaluate("1") and asked == ["beforeunload"])
+    desktop.locator("#sidebar, .sidebar").get_by_role("button", name="Vlad").click()
+    desktop.get_by_role("menuitem", name="Tokens").click()
+    eventually(lambda: desktop.evaluate("1") and asked == ["beforeunload"] * 2)
+    expect(detail_key(desktop)).to_have_text(key)
+    expect(field).to_have_value("Half a comment")
+    # Without typed text, the link opens the page.
+    field.fill("")
+    desktop.locator("#sidebar, .sidebar").get_by_role("button", name="Vlad").click()
+    desktop.get_by_role("menuitem", name="Tokens").click()
+    expect(desktop).to_have_url(re.compile("/tokens$"))
+    assert len(asked) == 2
+
+
+def test_saving_an_unchanged_edit_sends_nothing(rw, desktop):
+    key = _open_task(rw)
+    _say(rw, key, "My question")
+    seen = queries(desktop)
+    visit(desktop, rw, f"/?item={key}")
+    entry = comment_entry(desktop, "My question")
+    entry.get_by_role("button", name="Edit", exact=True).click()
+    desktop.keyboard.press("Control+Enter")
+    expect(desktop.get_by_role("textbox", name="Comment text")).to_have_count(0)
+    expect(entry.get_by_role("button", name="Edit", exact=True)).to_be_focused()
+    expect(entry.locator(".edited")).to_have_count(0)
+    assert not [url for url in seen if url.endswith("/api/comment/edit")]
+
+
+@pytest.mark.parametrize("typed", [False, True])
+def test_untouched_fields_go_when_another_session_closes_the_item(rw, desktop, typed):
+    key = _open_task(rw)
+    _say(rw, key, "My question")
+    desktop.clock.install()
+    visit(desktop, rw, f"/?item={key}")
+    if typed:  # a field with text holds the redraw of the panel back
+        comment_box(desktop).locator("textarea").fill("A late comment")
+    _reply_button(comment_entry(desktop, "Ready as written.")).click()
+    comment_entry(desktop, "My question").get_by_role("button", name="Edit", exact=True).click()
+    _close(rw, key)
+    polls(desktop, 2)
+    for name in ("Reply", "Comment text"):
+        expect(desktop.get_by_role("textbox", name=name, exact=True)).to_have_count(0)
+    for name in ("Reply", "Edit", "Delete"):
+        expect(desktop.locator("#preview").get_by_role("button", name=name, exact=True)).to_have_count(0)
+    expect(desktop.locator("#preview .comment-form")).to_have_count(1 if typed else 0)
+    if typed:
+        expect(comment_box(desktop).locator("textarea")).to_have_value("A late comment")
+
+
+def test_a_redraw_keeps_the_scroll_position_of_a_long_draft(rw, desktop, tmp_path):
+    key = _open_task(rw)
+    _say(rw, key, "My question")
+    desktop.clock.install()
+    visit(desktop, rw, f"/?item={key}")
+    box = comment_box(desktop).locator("textarea")
+    long = "\n".join(f"Line {n}" for n in range(60))
+    box.fill(long)
+    _reply_button(comment_entry(desktop, "Ready as written.")).click()
+    reply = desktop.get_by_role("textbox", name="Reply")
+    reply.fill(long)
+    for field in (box, reply):
+        field.evaluate("f => { f.scrollTop = 300; }")
+    desktop.evaluate("document.activeElement.blur()")
+    agent = agent_store(tmp_path)
+    lifecycle.record(agent, key, "comment", "Codex", "From another session")
+    agent.close()
+    polls(desktop, 2)
+    expect(comment_entry(desktop, "From another session")).to_be_visible()
+    assert [field.evaluate("f => f.scrollTop") for field in (box, reply)] == [300, 300]
+    # A submitted reply redraws the item too.
+    reply.fill("Short")
+    reply.press("Control+Enter")
+    expect(comment_entry(desktop, "Short")).to_be_visible()
+    expect(reply).to_have_count(0)
+    assert box.evaluate("f => f.scrollTop") == 300
+
+
+def test_focus_stays_near_a_deleted_comment(rw, desktop):
+    key = _open_task(rw)
+    _say(rw, key, "Older question")
+    top = _say(rw, key, "With an answer")
+    _say(rw, key, "An answer", reply_to=top)
+    _say(rw, key, "Alone here")
+    visit(desktop, rw, f"/?item={key}")
+
+    def delete(text):
+        comment_entry(desktop, text).get_by_role("button", name="Delete", exact=True).click()
+        desktop.get_by_role("dialog").get_by_role("button", name="Delete comment").click()
+        expect(comment_entry(desktop, text)).to_have_count(0)
+
+    delete("Alone here")  # the next entry
+    expect(_reply_button(comment_entry(desktop, "With an answer"))).to_be_focused()
+    delete("With an answer")  # its placeholder
+    expect(_reply_button(comment_entry(desktop, "Comment deleted"))).to_be_focused()
+    expect(_reply_button(comment_entry(desktop, "Comment deleted"))).to_be_in_viewport()
+
+
+def test_typed_text_stays_visible_when_another_session_discards_the_draft(rw, desktop):
+    key = _open_task(rw, final=False)
+    _say(rw, key, "My question")
+    desktop.clock.install()
+    visit(desktop, rw, f"/?item={key}")
+    comment_box(desktop).locator("textarea").fill("Half a comment")
+    _reply_button(comment_entry(desktop, "My question")).click()
+    desktop.get_by_role("textbox", name="Reply").fill("Half a reply")
+    rw.api("/api/discard", {"id": key})
+    polls(desktop, 2)
+    expect(desktop.locator("#preview .notice")).to_have_text(f"{key} was deleted or discarded")
+    kept = desktop.get_by_role("region", name="Unsaved text")
+    expect(kept.locator("textarea")).to_have_count(2)
+    expect(comment_box(desktop).locator("textarea")).to_be_visible()
+    expect(comment_box(desktop).locator("textarea")).to_have_value("Half a comment")
+    # Cancel removes one field and keeps the other.
+    kept.get_by_role("button", name="Cancel").click()
+    expect(kept.locator("textarea")).to_have_count(1)
+    expect(comment_box(desktop).locator("textarea")).to_have_value("Half a comment")
+    polls(desktop, 1)
+    expect(comment_box(desktop).locator("textarea")).to_be_visible()
