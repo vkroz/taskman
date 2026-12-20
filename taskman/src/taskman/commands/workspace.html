@@ -1519,6 +1519,53 @@
       .entry.change {
         border-left-color: transparent;
       }
+      .entry-actions {
+        display: flex;
+        gap: var(--s3);
+        font-size: 12px;
+        line-height: 16px;
+      }
+      .entry-actions .linklike {
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--text-2);
+      }
+      .entry-actions .linklike:hover {
+        color: var(--text);
+      }
+      /* A comment with its replies: the replies and the reply field are indented under the comment. */
+      .thread,
+      .replies {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--s2);
+      }
+      .replies,
+      .thread-toggle {
+        margin-left: var(--s4);
+      }
+      .thread-toggle {
+        justify-self: start;
+        font-size: 12px;
+        line-height: 16px;
+      }
+      .comment-form {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--s2);
+      }
+      .comment-form .md-preview {
+        min-height: 78px;
+      }
+      .comment-foot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--s2);
+      }
+      .comment-foot .hint {
+        flex: 1 1 160px;
+      }
       .entry.change .entry-head {
         color: var(--text-2);
       }
@@ -2447,6 +2494,7 @@
         ["depends_on", "Dependencies"], ["created_at", "Created"], ["updated_at", "Updated"]];
       const OPS = [["eq", "is"], ["neq", "is not"], ["contains", "contains"], ["exists", "exists"]];
       const KINDS = {
+        comment: ["Comment", "A question, a note or an answer. Evidence stays current."],
         progress: ["Progress", "What changed since the last entry. Starts a new revision."],
         decision: ["Decision", "A choice and the reason for it. Starts a new revision."],
         handoff: ["Handoff", "Where the work stopped and what the next agent needs."],
@@ -2473,6 +2521,8 @@
         failures: 0, offlineSince: null, nextPoll: 0, error: null,
         agents: new Set(["Claude Code", "Codex"]),
         timeline: "comments", expanded: new Set(), listScroll: 0,
+        // The open comment, reply and edit fields of the item, and the threads that are collapsed.
+        forms: new Map(), folded: new Set(),
       };
       const isFlat = () => FLAT_VIEWS.has(S.view);
       const viewName = () => (VIEWS.find((v) => v.key === S.view) || VIEWS[0]).name;
@@ -2551,7 +2601,6 @@
       function readURL() {
         const url = new URL(location.href);
         const p = url.searchParams;
-        const pathKey = url.pathname.replace(/^\/(items\/)?/, "");
         S.view = VIEWS.some((v) => v.key === p.get("view")) ? p.get("view") : DEFAULT_VIEW;
         S.project = p.get("project") || "";
         S.q = p.get("q") || "";
@@ -2567,8 +2616,14 @@
               .map((r) => ({ field: r.field, op: r.op, value: String(r.value ?? "") }));
           }
         } catch (error) {}
-        S.item = p.get("item") || (KEY_RE.test(pathKey) ? pathKey : null);
+        S.item = itemInURL();
       }
+      function itemInURL() {
+        const pathKey = location.pathname.replace(/^\/(items\/)?/, "");
+        return new URLSearchParams(location.search).get("item") || (KEY_RE.test(pathKey) ? pathKey : null);
+      }
+      /** The place of the current entry in the history: each push adds 1. */
+      const historyPlace = () => (history.state && history.state.place) || 0;
       function buildURL() {
         const p = new URLSearchParams();
         if (S.project) p.set("project", S.project);
@@ -2588,10 +2643,33 @@
         const url = buildURL();
         const panel = !!S.item && (mode === "push" || !!(history.state && history.state.panel));
         if (url === location.pathname + location.search && !!(history.state && history.state.panel) === panel) return;
-        history[mode === "push" ? "pushState" : "replaceState"]({ panel }, "", url);
+        place = historyPlace() + (mode === "push" ? 1 : 0);
+        history[mode === "push" ? "pushState" : "replaceState"]({ panel, place }, "", url);
       }
+      // A reload, a link to another page and a closed tab ask through the browser.
+      window.addEventListener("beforeunload", (event) => {
+        if (S.item && unsavedField()) event.preventDefault();
+      });
       const queryKey = () => JSON.stringify(queryBody());
+      let place = historyPlace(); // the place that the page shows
+      let leaving = false; // the person chose to discard the text: the next popstate leaves the item
+      let question = null; // the dialog of the last Back or Forward that asked
       window.addEventListener("popstate", () => {
+        const steps = historyPlace() - place;
+        const target = itemInURL();
+        const unsaved = !leaving && S.item && target !== S.item && unsavedField();
+        leaving = false;
+        if (unsaved && steps) {
+          // Return to the entry of the item first, so the URL and the page agree while the question shows.
+          history.go(-steps);
+          if (question && question.open) return;
+          question = askDiscard(unsaved, target, () => {
+            leaving = true;
+            history.go(steps);
+          });
+          return;
+        }
+        place = historyPlace();
         const before = queryKey();
         const item = S.item;
         readURL();
@@ -2624,8 +2702,10 @@
           const result = await api("/api/query", body, controller.signal);
           if (inflight !== controller) return;
           if (!result.unchanged) {
+            const actor = S.data && S.data.actor;
             S.data = result;
             render();
+            if (result.actor !== actor) drawTimeline(); // the person's own comments offer Edit and Delete
           }
           S.etag = result.etag;
           if (S.item) await loadDetail(S.item, { signal: controller.signal });
@@ -3070,9 +3150,9 @@
         flush();
         return out;
       }
-      /** Write and Preview modes of a description field. Preview uses the renderer of the saved view. */
-      function writePreview(field, title) {
-        const pane = h("div", { class: "desc md-preview", tabindex: "-1", "aria-label": "Preview", hidden: true });
+      /** Write and Preview modes of a Markdown field. Preview uses the renderer of the saved view. */
+      function writePreview(field, title, name) {
+        const pane = h("div", { class: "desc md-preview", tabindex: "-1", "aria-label": name ? `${name} preview` : "Preview", hidden: true });
         // A press keeps the focus in the field: Safari and Firefox on macOS do not focus a clicked button,
         // so the focus would leave the field and an in-place field would save.
         const keep = (event) => event.preventDefault();
@@ -3095,7 +3175,7 @@
           field.focus();
         };
         show.onclick = () => mode(true);
-        const tabs = h("div", { class: "md-tabs", role: "group", "aria-label": "Description mode" }, write, show);
+        const tabs = h("div", { class: "md-tabs", role: "group", "aria-label": `${name || "Description"} mode` }, write, show);
         field.addEventListener("paste", pasteLink);
         return { tabs, pane, write: () => mode(false) };
       }
@@ -3646,21 +3726,34 @@
         preview.hidden = false;
         $("#app").classList.add("has-detail");
       }
+      /** A field of the open item with unsaved text. A timeline filter can hide a reply or edit field that has text. */
+      const unsavedField = () => preview.querySelector("[data-unsaved]")
+        || [...S.forms.values()].map((form) => form.field).find((field) => field.hasAttribute("data-unsaved"));
+      /** Ask before ``leave`` discards the text of a field. ``target`` is the item that opens, or null for the list. */
+      function askDiscard(unsaved, target, leave, onStay = () => {}) {
+        const field = unsaved.getAttribute("aria-label") || "A field";
+        let left = false;
+        const dlg = Dialog({
+          title: "Discard the unsaved change?",
+          submit: target ? `Discard and open ${target}` : "Discard and show the list",
+          danger: true,
+          body: [h("p", { text: `${field} of ${S.item} was not saved. ${target ? `Opening ${target}` : "Showing the list"} discards your text.` })],
+          onSubmit: async () => {
+            left = true;
+            dlg.close();
+            await leave();
+          },
+        });
+        dlg.dialog.addEventListener("close", () => {
+          if (!left) onStay();
+        });
+        return dlg.dialog;
+      }
       /** Open an item: push a history entry when the item view was closed, so Back closes it. */
       async function openItem(id, { discard = false } = {}) {
-        const unsaved = !discard && id !== S.item && preview.querySelector("[data-unsaved]");
+        const unsaved = !discard && id !== S.item && unsavedField();
         if (unsaved) {
-          const field = unsaved.getAttribute("aria-label") || "A field";
-          const dlg = Dialog({
-            title: "Discard the unsaved change?",
-            submit: `Discard and open ${id}`,
-            danger: true,
-            body: [h("p", { text: `${field} of ${S.item} was not saved. Opening ${id} discards your text.` })],
-            onSubmit: async () => {
-              dlg.close();
-              await openItem(id, { discard: true });
-            },
-          });
+          askDiscard(unsaved, id, () => openItem(id, { discard: true }));
           return;
         }
         const wasOpen = !!S.item;
@@ -3680,6 +3773,8 @@
           S.detailSig = "";
           S.timeline = "comments";
           S.expanded = new Set();
+          S.forms = new Map();
+          S.folded = new Set();
           scrollTo(0, 0);
           preview.replaceChildren(detailHeader(id, null), h("div", { class: "d-body" }, h("p", { class: "muted", text: "Loading…" })));
         }
@@ -3696,6 +3791,7 @@
         S.item = null;
         S.detailId = null;
         S.detail = null;
+        S.forms = new Map();
         const focusLost = preview.contains(document.activeElement) || document.activeElement === document.body;
         preview.hidden = true;
         preview.replaceChildren();
@@ -3715,38 +3811,30 @@
           hideItem();
           onLeave();
         };
-        const unsaved = preview.querySelector("[data-unsaved]");
+        const unsaved = unsavedField();
         if (!unsaved) return leave();
-        const field = unsaved.getAttribute("aria-label") || "A field";
-        let left = false;
-        const dlg = Dialog({
-          title: "Discard the unsaved change?",
-          submit: "Discard and show the list",
-          danger: true,
-          body: [h("p", { text: `${field} of ${S.item} was not saved. Showing the list discards your text.` })],
-          onSubmit: async () => {
-            left = true;
-            dlg.close();
-            leave();
-          },
-        });
-        dlg.dialog.addEventListener("close", () => {
-          if (!left) onStay();
-        });
+        askDiscard(unsaved, null, leave, onStay);
       }
-      /** Close the item view and return to the list. */
-      function closeItem() {
+      /** Close the item view and return to the list. A field with unsaved text asks first, unless the item is gone. */
+      function closeItem({ gone = false } = {}) {
         if (!S.item) return;
-        const pushed = !!(history.state && history.state.panel);
-        S.item = null;
-        if (pushed) history.back(); // popstate finds no item and changes nothing more
-        else writeURL("replace");
+        const close = () => {
+          const pushed = !!(history.state && history.state.panel);
+          S.item = null;
+          if (pushed) history.back(); // popstate finds no item and changes nothing more
+          else writeURL("replace");
+        };
+        if (!gone) return leaveItem(close);
         hideItem();
+        close();
       }
+      /** Whether a redraw loses unsaved text. A comment field keeps its text in a redraw, but a done item shows none. */
+      const unsavedAtRisk = () => $$("[data-unsaved]", preview).some((field) => !field.closest(".comment-form")
+        || S.detail.frontmatter.status === "done");
       const panelBusy = () => {
         const selection = getSelection();
         const selected = selection && !selection.isCollapsed && preview.contains(selection.anchorNode);
-        return selected || preview.contains(document.activeElement) || !!preview.querySelector("[data-unsaved]");
+        return selected || preview.contains(document.activeElement) || unsavedAtRisk();
       };
       // Each fetch of the open item takes a ticket. A response with a ticket below detailFloor left before a
       // response already taken or before a field save ended, so it is dropped: it can show values before the save.
@@ -3788,6 +3876,8 @@
         if (typeof force === "function") force = force();
         if (!force && panelBusy()) {
           refreshStatusChoices(result);
+          // A closed item takes no comment: the fields without typed text go at once.
+          if (result.frontmatter.status === "done" && untouchedForms().length) drawTimeline(result);
           return; // retried on the next poll
         }
         S.detailSig = signature;
@@ -3804,6 +3894,7 @@
             h("div", { class: "message error", role: "alert" }, `${id} was not found. It was deleted or discarded, or the link is wrong.`)));
           return;
         }
+        const restoreScroll = keepFormScroll();
         const nodes = [detailHeader(id, d)];
         if (S.missing) nodes.push(h("div", { class: "message error notice", role: "alert" }, `${id} was deleted or discarded`));
         nodes.push(h("div", { class: "d-body" }, detailBody(d)));
@@ -3813,6 +3904,7 @@
           const again = (focusedId && preview.querySelector(`[id="${CSS.escape(focusedId)}"]`)) || $("#detail-title", preview);
           if (again) again.focus({ preventScroll: true });
         }
+        restoreScroll();
       }
       function detailHeader(id, d) {
         const type = d ? d.frontmatter.type : null;
@@ -3861,8 +3953,16 @@
         if (row.updated_at && row.updated_at !== fm.created_at) meta.append(" · updated ", timeEl(row.updated_at));
         side.append(meta);
         const groups = () => [lead, side, h("div", { class: "d-rest" }, out)];
-        out.push(detailActions(d));
-        if (S.missing) return groups();
+        const actions = detailActions(d);
+        if (actions) out.push(actions);
+        if (S.missing) {
+          // The item is gone, but the person can still copy the typed text.
+          drawTimeline = () => {};
+          const kept = [...S.forms.values()].filter((form) => form.field.hasAttribute("data-unsaved"));
+          if (kept.length) out.push(h("section", { "aria-label": "Unsaved text" }, h("div", { class: "section-title" }, "Unsaved text"),
+            kept.map((form) => form.el)));
+          return groups();
+        }
         if (d.ready_gates) out.push(readyCard(d));
         if (d.close_gates) out.push(readinessCard(d));
         if (open) out.push(descriptionEditor(d, live));
@@ -3884,17 +3984,15 @@
         if (fm.status === "done") {
           return h("div", { class: "actions" }, h("span", { class: "locked" }, icon("lock"), "Closed with evidence"));
         }
-        const disabled = S.missing;
-        const more = Button("", { kind: "ghost", size: "sm", icon: "more", title: "More actions", attrs: { disabled, "aria-haspopup": "menu", id: "more-actions" } });
-        more.onclick = () => togglePopover(more, () => {
-          const items = [
-            ["Add comment", () => openComment(d), { icon: "plus" }],
-          ];
-          if (!LEAF_TYPES.includes(fm.type)) items.push(["Show only its sub-items", () => { S.epic = id; filtersChanged(); }, { icon: "filter" }]);
-          if (d.can_discard) items.push("-", ["Delete draft", () => confirmDiscard(d), { danger: true }]);
-          else if (fm.draft) items.push("-", [`Delete draft: ${d.discard_blocked_reason}`, () => {}, { disabled: true }]);
-          menu(more, items, `Actions for ${id}`);
-        });
+        const items = [];
+        if (!LEAF_TYPES.includes(fm.type)) items.push(["Show only its sub-items", () => { S.epic = id; filtersChanged(); }, { icon: "filter" }]);
+        if (items.length && fm.draft) items.push("-");
+        if (d.can_discard) items.push(["Delete draft", () => confirmDiscard(d), { danger: true }]);
+        else if (fm.draft) items.push([`Delete draft: ${d.discard_blocked_reason}`, () => {}, { disabled: true }]);
+        if (!items.length) return null;
+        const more = Button("", { kind: "ghost", size: "sm", icon: "more", title: "More actions",
+          attrs: { disabled: S.missing, "aria-haspopup": "menu", id: "more-actions" } });
+        more.onclick = () => togglePopover(more, () => menu(more, items, `Actions for ${id}`));
         return h("div", { class: "actions" }, more);
       }
       // ---- in-place editing of open work ----
@@ -3992,7 +4090,7 @@
         const editing = () => {
           const active = document.activeElement;
           return (preview.contains(active) && active.matches("input,textarea,select,[contenteditable=plaintext-only]"))
-            || !!preview.querySelector("[data-unsaved]");
+            || unsavedAtRisk();
         };
         if (S.item) await loadDetail(S.item, { force: () => !editing() }).catch(() => {});
       }
@@ -4622,6 +4720,8 @@
             return `${who} renamed it to “${a.new}”`;
           case "description":
             return `${who} edited the description`;
+          case "comment":
+            return `${who} ${a.new === "deleted" ? "deleted" : "edited"} a comment`;
           case "type":
             return `${who} changed the type from ${TYPE_NAME[a.old] || a.old} to ${TYPE_NAME[a.new] || a.new}`;
           default:
@@ -4649,33 +4749,165 @@
         }
         return out.reverse();
       }
+      /** Whether a timeline filter keeps a comment. A reply shows with the first comment of its thread. */
+      function keepsKind(filter, kind) {
+        if (filter === "history") return false;
+        return filter === "evidence" ? REVISION_KINDS.includes(kind)
+          : filter === "decisions" ? kind === "decision" : filter === "handoffs" ? kind === "handoff" : true;
+      }
+      /** Draw the timeline list of the open item again, with the item ``next`` when it is given. */
+      let drawTimeline = () => {};
       function timelineSection(d) {
-        const current = d.frontmatter.revision || 0;
         const list = h("div", { class: "timeline" });
         const chips = h("div", { class: "tl-filters", role: "group", "aria-label": "Timeline filter" });
-        const draw = () => {
+        const draw = (next = d) => {
+          d = next;
           const filter = S.timeline;
+          const focused = list.contains(document.activeElement) ? document.activeElement : null;
+          const restoreScroll = keepFormScroll();
+          if (d.frontmatter.status === "done") {
+            for (const [key, form] of untouchedForms()) {
+              form.el.remove();
+              S.forms.delete(key);
+            }
+          }
           // History holds the field changes and the revision dividers; every other filter holds comments only.
-          const keep = (e) => filter === "history" ? e.type === "change" || e.type === "divider"
-            : e.type !== "entry" ? false
-            : filter === "evidence" ? e.kind === "summary" || e.kind === "verification" || e.kind === "review"
-            : filter === "decisions" ? e.kind === "decision" : filter === "handoffs" ? e.kind === "handoff" : true;
-          const entries = timelineEntries(d).filter(keep);
-          list.replaceChildren(...entries.map((e) => timelineEntry(e, current)));
-          if (!entries.length) list.append(h("p", { class: "muted", text: "Nothing here yet." }));
+          const entries = timelineEntries(d).filter((e) => e.type === "entry" ? !e.reply_to && keepsKind(filter, e.kind)
+            : filter === "history");
+          const nodes = entries.map((e) => e.type === "entry" ? threadNode(d, e) : timelineEntry(d, e)).filter(Boolean);
+          list.replaceChildren(...nodes);
+          if (!nodes.length) list.append(h("p", { class: "muted", text: "Nothing here yet." }));
           for (const button of chips.children) setAttr(button, "aria-pressed", String(button.dataset.filter === filter));
+          // An open field moves to the new list as it is, but a moved element loses the focus.
+          if (focused && document.activeElement !== focused) {
+            (focused.isConnected ? focused : document.getElementById(focused.id))?.focus({ preventScroll: true });
+          }
+          restoreScroll();
         };
         for (const [key, label] of TIMELINE_FILTERS) {
           chips.append(h("button", { type: "button", "data-filter": key, onclick: () => { S.timeline = key; draw(); } }, label));
         }
         draw();
-        return h("section", { "aria-label": "Timeline" }, h("div", { class: "section-title" }, "Timeline"), chips, list);
+        drawTimeline = draw;
+        return h("section", { "aria-label": "Timeline" }, h("div", { class: "section-title" }, "Timeline"),
+          d.frontmatter.status !== "done" ? commentBox(d.frontmatter.id).el : null, chips, list);
       }
-      function timelineEntry(e, current) {
+      /** The open form ``key`` of the item. ``S.forms`` keeps it, so a redraw of the panel keeps its text and its error. */
+      function openForm(key, build) {
+        if (!S.forms.has(key)) S.forms.set(key, build());
+        return S.forms.get(key);
+      }
+      /** The open forms without typed or refused text, as [key, form]. */
+      const untouchedForms = () => [...S.forms].filter(([, form]) => !form.field.hasAttribute("data-unsaved"));
+      /** A moved field loses its scroll position. Call the result after the redraw to set it back. */
+      function keepFormScroll() {
+        const tops = [...S.forms.values()].map(({ field }) => [field, field.scrollTop]);
+        return () => {
+          for (const [field, top] of tops) field.scrollTop = top;
+        };
+      }
+      /** The always visible field that adds a comment of any kind. */
+      function commentBox(id) {
+        return openForm("new", () => CommentForm({
+          id: "comment-field", label: "Comment", placeholder: "Leave a comment…", submit: "Comment", kinds: true,
+          save: (text, kind, result) => api("/api/comment", { id, kind, text, result }),
+          done: async (form, kind) => {
+            form.reset();
+            if (!keepsKind(S.timeline, kind)) S.timeline = "comments"; // the new comment shows
+            toast(`Comment added to ${id}`);
+            await afterComment(id);
+          },
+        }));
+      }
+      /** A comment with its replies under it, oldest first. Null for a deleted comment without replies.
+       * As in the store, a deleted reply still counts as a reply, but it does not show. */
+      function threadNode(d, e) {
+        const id = d.frontmatter.id;
+        const stored = d.frontmatter.journal.filter((r) => r.reply_to === e.id);
+        const replies = stored.filter((r) => !r.deleted || S.forms.has(`edit:${r.id}`));
+        const form = S.forms.get(`reply:${e.id}`);
+        if (e.deleted && !stored.length && !form && !S.forms.has(`edit:${e.id}`)) return null;
+        const reply = (opener) => {
+          S.folded.delete(e.id);
+          const opened = openForm(`reply:${e.id}`, () => CommentForm({
+            id: `reply-field-${e.id}`, label: "Reply", placeholder: "Leave a reply…", submit: "Reply",
+            save: (text) => api("/api/comment", { id, reply_to: e.id, text }),
+            close: () => closeForm(`reply:${e.id}`, opener),
+            done: async () => {
+              closeForm(`reply:${e.id}`, opener);
+              await afterComment(id);
+            },
+          }));
+          drawTimeline();
+          opened.focus();
+        };
+        const thread = h("div", { class: "thread" }, timelineEntry(d, e, reply));
+        if (!replies.length && !form) return thread;
+        const under = h("div", { class: "replies", id: `replies-${e.id}`, hidden: S.folded.has(e.id) },
+          replies.map((r) => timelineEntry(d, r, reply)), form ? form.el : null);
+        if (replies.length) {
+          thread.append(h("button", { type: "button", class: "linklike thread-toggle", id: `thread-${e.id}`,
+            "aria-expanded": String(!S.folded.has(e.id)), "aria-controls": under.id,
+            onclick: () => {
+              if (!S.folded.delete(e.id)) S.folded.add(e.id);
+              drawTimeline();
+            } }, `${S.folded.has(e.id) ? "Show" : "Hide"} ${replies.length === 1 ? "1 reply" : `${replies.length} replies`}`));
+        }
+        thread.append(under);
+        return thread;
+      }
+      /** Close a reply or edit field; the focus goes from it to the control that opened it. */
+      function closeForm(key, opener) {
+        const form = S.forms.get(key);
+        const inside = !!form && form.el.contains(document.activeElement);
+        S.forms.delete(key);
+        form?.el.remove();
+        drawTimeline();
+        if (inside) document.getElementById(opener)?.focus({ preventScroll: true });
+      }
+      /** After a comment change: refresh the list and the item. Text in another field of the item stays. */
+      async function afterComment(id) {
+        await refresh({ force: true });
+        if (S.item !== id) return;
+        const editing = () => {
+          const active = document.activeElement;
+          return (preview.contains(active) && !active.closest(".comment-form")
+            && active.matches("input,textarea,select,[contenteditable=plaintext-only]")) || unsavedAtRisk();
+        };
+        await loadDetail(id, { force: () => !editing() }).catch(() => {});
+        // When a field in use holds the panel back, the timeline still shows the change.
+        if (S.item === id && S.detail) drawTimeline(S.detail);
+      }
+      /** The person owns a comment added with their token, also one by an agent: "NAME for <person>". */
+      function ownEntry(e) {
+        const person = S.data && S.data.actor;
+        return !!person && (e.actor === person || e.actor.endsWith(` for ${person}`));
+      }
+      /** One comment, field change or revision divider. ``reply`` opens the reply field of the thread. */
+      function timelineEntry(d, e, reply) {
         if (e.type === "divider") return h("div", { class: "divider", text: e.text });
         if (e.type === "change") {
           return h("div", { class: "entry change", "data-kind": "change" },
             h("div", { class: "entry-head" }, Avatar(e.author || "?"), h("span", { text: changeText(e) }), "·", timeEl(e.at)));
+        }
+        const id = d.frontmatter.id;
+        const current = d.frontmatter.revision || 0;
+        const form = S.forms.get(`edit:${e.id}`);
+        const actions = h("div", { class: "entry-actions" });
+        const action = (name, label, run) => actions.append(h("button", { type: "button", class: "linklike", id: `${name}-${e.id}`,
+          onclick: run }, label));
+        if (d.frontmatter.status !== "done") {
+          action("reply", "Reply", () => reply(`reply-${e.id}`));
+          if (e.kind === "comment" && !e.deleted && !form && ownEntry(e)) {
+            action("edit", "Edit", () => editComment(id, e));
+            action("delete", "Delete", () => confirmDeleteComment(id, e));
+          }
+        }
+        const article = h("article", { class: "entry", "data-kind": e.kind, "data-result": e.result || null, "data-at": e.at,
+          "data-comment": e.id });
+        if (e.deleted && !form) {
+          article.append(h("p", { class: "muted", text: "Comment deleted" }), actions);
+          return article;
         }
         const head = h("div", { class: "entry-head" }, h("span", { class: "kind", text: (KINDS[e.kind] || [cap(e.kind)])[0] }));
         if (e.result) head.append(h("span", { class: "result", "data-result": e.result }, cap(e.result)));
@@ -4685,8 +4917,139 @@
             text: "Out of date" }));
         }
         head.append("·", timeEl(e.at));
-        return h("article", { class: "entry", "data-kind": e.kind, "data-result": e.result || null, "data-at": e.at },
-          head, ...collapsible(h("div", { class: "desc" }, markdown(e.text, "")), `${e.at}|${e.actor}|${e.kind}`));
+        if (e.edited) head.append("·", h("span", { class: "edited", text: "edited" }));
+        article.append(head, ...(form ? [form.el]
+          : collapsible(h("div", { class: "desc" }, markdown(e.text, "")), `${e.at}|${e.actor}|${e.kind}`)));
+        if (actions.childElementCount) article.append(actions);
+        return article;
+      }
+      function editComment(id, e) {
+        const key = `edit:${e.id}`;
+        const form = openForm(key, () => CommentForm({
+          id: `edit-field-${e.id}`, label: "Comment text", submit: "Save", text: e.text,
+          save: (text) => api("/api/comment/edit", { id, comment: e.id, text }),
+          close: () => closeForm(key, `edit-${e.id}`),
+          done: async () => {
+            closeForm(key, `edit-${e.id}`);
+            await afterComment(id);
+          },
+        }));
+        drawTimeline();
+        form.focus();
+      }
+      /**
+       * A Markdown field with Write and Preview for a comment, a reply or an edit. Ctrl+Enter or Cmd+Enter submits it.
+       * ``close`` closes the field on Cancel and Esc; the comment box has none. ``kinds`` adds the kind and the result.
+       * A refused request keeps the field open with its text and shows the cause.
+       */
+      function CommentForm({ id, label, placeholder, submit, text = "", kinds = false, save, close, done }) {
+        const field = h("textarea", { id, name: "text", rows: Math.min(16, Math.max(3, text.split("\n").length + 1)),
+          "aria-label": label, placeholder });
+        field.value = text;
+        const modes = writePreview(field, () => "", label);
+        const error = h("span", { class: "field-error", role: "alert", hidden: true });
+        const report = (message) => {
+          error.textContent = message || "";
+          error.hidden = !message;
+        };
+        const hint = h("span", { class: "hint" });
+        const kind = kinds ? h("select", { name: "kind", "aria-label": "Kind" },
+          Object.entries(KINDS).map(([key, [name]]) => h("option", { value: key }, name))) : null;
+        const results = kinds ? h("fieldset", { class: "pills", hidden: true }, h("legend", { class: "field-label", text: "Result" }),
+          ["pass", "fail", "blocked"].map((r) => h("label", { class: "pill", "data-result": r },
+            h("input", { type: "radio", name: "result", value: r }), cap(r)))) : null;
+        const button = h("button", { class: "btn sm primary", type: "submit" }, submit);
+        const cancel = close ? h("button", { class: "btn sm", type: "button", onclick: close }, "Cancel") : null;
+        const el = h("form", { class: "comment-form", novalidate: true, "aria-label": label }, modes.tabs, field, modes.pane, results, error,
+          h("div", { class: "comment-foot" }, kind, hint, cancel, button));
+        const sync = () => {
+          hint.textContent = `${kinds ? `${KINDS[kind.value][1]} ` : ""}Ctrl+Enter submits.${close ? " Esc cancels." : ""}`;
+          if (!kinds) return;
+          const allowed = KIND_RESULTS[kind.value] || [];
+          results.hidden = !allowed.length;
+          for (const pill of results.querySelectorAll(".pill")) {
+            pill.hidden = !allowed.includes(pill.dataset.result);
+            if (pill.hidden) pill.querySelector("input").checked = false;
+          }
+        };
+        const self = {
+          el, field,
+          focus: () => (field.hidden ? modes.pane : field).focus(),
+          reset: () => {
+            modes.write();
+            field.value = "";
+            setAttr(field, "data-unsaved", null);
+            if (kinds) kind.value = "comment";
+            sync();
+          },
+        };
+        field.addEventListener("input", () => setAttr(field, "data-unsaved", field.value !== text));
+        kind?.addEventListener("change", sync);
+        el.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+            event.preventDefault();
+            el.requestSubmit();
+          } else if (event.key === "Escape" && close) {
+            event.preventDefault();
+            if (!button.disabled) close();
+          }
+        });
+        el.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          if (button.disabled) return; // a second submit while saving does nothing
+          const chosen = kinds ? kind.value : "comment";
+          const result = kinds && KIND_RESULTS[chosen] ? results.querySelector("input:checked")?.value : null;
+          if (result === undefined) return report(`Choose the ${chosen} result`);
+          if (!field.value.trim()) {
+            report("Enter the comment text");
+            modes.write();
+            field.focus();
+            return;
+          }
+          if (text && field.value.trim() === text.trim()) return close(); // an edit without a change
+          report(null);
+          const focused = el.contains(document.activeElement);
+          for (const control of [button, cancel, kind]) if (control) control.disabled = true;
+          field.readOnly = true;
+          let failure = null;
+          try {
+            await save(field.value, chosen, result);
+          } catch (cause) {
+            failure = cause;
+          }
+          for (const control of [button, cancel, kind]) if (control) control.disabled = false;
+          field.readOnly = false;
+          // A disabled control loses the focus: give it back, so that it does not fall to the page.
+          if (focused && document.activeElement === document.body) self.focus();
+          if (!failure) return done(self, chosen);
+          setAttr(field, "data-unsaved", true); // a poll does not replace the kept text
+          report(failure.message);
+        });
+        sync();
+        return self;
+      }
+      function confirmDeleteComment(id, e) {
+        const dlg = Dialog({
+          title: "Delete this comment?",
+          submit: "Delete comment",
+          danger: true,
+          body: [h("p", { text: "This removes the text of the comment. You cannot undo it. Its replies stay." })],
+          initialFocus: (self) => self.submitButton,
+          onSubmit: async () => {
+            await api("/api/comment/delete", { id, comment: e.id });
+            const shown = $$(".timeline article.entry", preview).map((entry) => entry.dataset.comment);
+            const at = shown.indexOf(String(e.id));
+            dlg.close();
+            const reply = S.forms.get(`reply:${e.id}`);
+            if (reply && !reply.field.value.trim()) S.forms.delete(`reply:${e.id}`);
+            await afterComment(id);
+            // The Delete button is gone: focus the placeholder, else the neighbour entry, else the comment box.
+            const active = document.activeElement;
+            if (S.item !== id || (active !== document.body && active.id !== "detail-title")) return;
+            const near = [e.id, shown[at + 1], shown[at - 1]].map((key) => document.getElementById(`reply-${key}`)).find(Boolean);
+            (near || $("#comment-field", preview))?.focus();
+          },
+        });
       }
       /** The top and bottom of each rendered line of text in ``el``, relative to its top, in order. */
       function textLines(el) {
@@ -5116,63 +5479,6 @@
           });
         } else await showRow();
       }
-      function openComment(d) {
-        const id = d.frontmatter.id;
-        const kind = h("select", { name: "kind", "aria-label": "Kind" },
-          Object.entries(KINDS).map(([key, [label]]) => h("option", { value: key, selected: key === "progress" }, label)));
-        const kindHint = h("span", { class: "hint" });
-        const results = h("fieldset", { class: "pills", hidden: true }, h("legend", { class: "field-label", text: "Result" }),
-          ["pass", "fail", "blocked"].map((r) => h("label", { class: "pill", "data-result": r },
-            h("input", { type: "radio", name: "result", value: r }), cap(r))));
-        const resultError = h("span", { class: "field-error", hidden: true });
-        const resultField = h("div", { class: "field", hidden: true }, results, resultError);
-        const text = h("textarea", { name: "text", rows: 6, "aria-label": "Comment text" });
-        const textError = h("span", { class: "field-error", hidden: true });
-        const sync = () => {
-          kindHint.textContent = KINDS[kind.value][1];
-          const allowed = KIND_RESULTS[kind.value] || [];
-          results.hidden = resultField.hidden = !allowed.length;
-          for (const pill of results.querySelectorAll(".pill")) {
-            pill.hidden = !allowed.includes(pill.dataset.result);
-            if (pill.hidden) pill.querySelector("input").checked = false;
-          }
-        };
-        const dlg = Dialog({
-          title: `Comment on ${id}`,
-          submit: "Add comment",
-          body: [
-            h("label", { class: "field" }, h("span", { text: "Kind" }), kind, kindHint),
-            resultField,
-            h("label", { class: "field" }, h("span", { text: "Text" }), text, textError),
-            h("span", { class: "hint", text: "Comments cannot change after you add them. Ctrl+Enter adds the comment." }),
-          ],
-          initialFocus: () => text,
-          onSubmit: async () => {
-            resultError.hidden = textError.hidden = true;
-            const result = $("input[name=result]:checked", dlg.form);
-            if (KIND_RESULTS[kind.value] && !result) {
-              resultError.textContent = `Choose the ${kind.value} result`;
-              resultError.hidden = false;
-              return;
-            }
-            if (!text.value.trim()) {
-              textError.textContent = "Enter the comment text";
-              textError.hidden = false;
-              text.focus();
-              return;
-            }
-            await api("/api/comment", { id, kind: kind.value, text: text.value,
-              result: KIND_RESULTS[kind.value] ? result.value : null });
-            dlg.resetDirty();
-            dlg.close();
-            toast(`Comment added to ${id}`);
-            await afterChange();
-          },
-        });
-        kind.addEventListener("change", sync);
-        sync();
-        dlg.resetDirty();
-      }
       function confirmDiscard(d) {
         const id = d.frontmatter.id;
         const dlg = Dialog({
@@ -5187,7 +5493,7 @@
             await api("/api/discard", { id });
             dlg.close();
             toast(`${id} deleted`);
-            if (S.item === id) closeItem();
+            if (S.item === id) closeItem({ gone: true });
             await refresh({ force: true });
             if (rowNode(neighbour)) focusRow(neighbour);
           },
@@ -5203,7 +5509,7 @@
           [["/"], "Search"],
           [["c"], "Create an item under the focused epic or feature"],
           [["?"], "Show these shortcuts"],
-          [["Ctrl", "Enter"], "Submit a dialog"],
+          [["Ctrl", "Enter"], "Submit a dialog or a comment"],
         ];
         Dialog({
           title: "Keyboard shortcuts",
