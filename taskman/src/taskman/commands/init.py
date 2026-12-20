@@ -147,9 +147,9 @@ def check_no_old_database(folder: Path, password: Path) -> None:
 
 def init(
     port: int | None = typer.Option(None, "--port", help=f"Port of the server on 127.0.0.1. Default: the port of the last init, or {DEFAULT_PORT}."),
-    switch: bool = typer.Option(False, "--switch", help="Make the context local current when the current context names another server. The other context and its login stay saved."),
+    switch: bool = typer.Option(False, "--switch", help="Use the local server when this computer uses another one. The other login stays saved."),
 ) -> None:
-    """Start the local Taskman server in Docker and log the CLI in to it as the context local. Run again to upgrade."""
+    """Start the local Taskman server in Docker and log the CLI in to it. Run again to upgrade."""
     folder = server_dir()
     try:
         settings = read_env(folder / ".env")
@@ -157,17 +157,12 @@ def init(
         url = f"http://127.0.0.1:{port}"
         config = load_config()
         current = config.current_server()
-        # The context `local` names the one local server, also when its port changes.
+        # The configuration names the one local server `local`, also when its port changes.
         local_moves = config.current == "local" and name_for_address(current or "") == "local"
         if current and current != url and not local_moves and not switch:
-            if config.current == "local":
-                raise InitError(
-                    f"The current context local names {current}. To change it to the local server, run: "
-                    f"taskmanctl init --switch. The login of {current} stays saved."
-                )
             raise InitError(
-                f"The current context {config.current} names {current}. To make the context local current, run: "
-                f"taskmanctl init --switch. The context {config.current} and its login stay saved."
+                f"This computer uses the server {current}. To use the local server instead, run: "
+                f"taskmanctl init --switch. The login of {current} stays saved."
             )
         context = build_context()
         folder.mkdir(parents=True, exist_ok=True)
@@ -220,7 +215,9 @@ def init(
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from None
 
-    typer.echo(f"The CLI is logged in to {url} as {person}. The current context is local.")
+    typer.echo(f"The CLI is logged in to {url} as {person}.")
+    if current and current != url and not local_moves:
+        typer.echo(f"To use the earlier server again, run: taskman configure --server {current}")
     if new_token:
         typer.echo(f"To open the workspace UI, open {url} and paste this token. It is shown only now:\n{token}")
     else:

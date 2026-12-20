@@ -11,7 +11,7 @@ from taskman import lifecycle
 from taskman.storage.remote import server_url
 from taskman.storage.store import NO_SERVER
 
-_LINK = re.compile(r"^(?P<server>https?://[^/]+)/items/(?P<key>[^/?#]+)/?$")
+_LINK = re.compile(r"^(?P<server>https?://[^/]+)/items/(?P<key>[^/?#]+)/?(?:[?#].*)?$", re.IGNORECASE)
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
@@ -25,12 +25,12 @@ def _origin(url: str) -> str:
 
     A default port is left out, so https://host:443 and https://host name the same server.
     """
-    parts = urlsplit(url.strip())
-    scheme = parts.scheme.lower()
     try:
+        parts = urlsplit(url.strip())
         port = parts.port
     except ValueError:
-        _fail(f"the link has an invalid port: {url}")
+        _fail(f"the link has an invalid address or port: {url}")
+    scheme = parts.scheme.lower()
     port_text = f":{port}" if port and port != _DEFAULT_PORTS.get(scheme) else ""
     return f"{scheme}://{(parts.hostname or '').lower()}{port_text}"
 
@@ -59,7 +59,7 @@ def _remotes() -> list[str]:
     addresses = []
     for line in output.splitlines():
         fields = line.split()
-        if len(fields) == 3 and fields[2] == "(fetch)":
+        if len(fields) >= 3 and fields[2] == "(fetch)":
             try:
                 addresses.append(lifecycle.repository_address(fields[1]))
             except lifecycle.LifecycleError:

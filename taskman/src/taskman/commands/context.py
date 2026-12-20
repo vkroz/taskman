@@ -16,9 +16,14 @@ from taskman.storage.store import key_order, open_store
 
 def read_body(source: str) -> str:
     try:
-        return sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
+        if source == "-":
+            sys.stdin.reconfigure(encoding="utf-8", errors="strict")  # for any locale
+            return sys.stdin.read()
+        return Path(source).read_text(encoding="utf-8")
     except OSError as exc:
         raise typer.BadParameter(str(exc)) from exc
+    except UnicodeDecodeError as exc:
+        raise typer.BadParameter(f"{'the standard input' if source == '-' else source} is not UTF-8 text") from exc
 
 
 def comment(

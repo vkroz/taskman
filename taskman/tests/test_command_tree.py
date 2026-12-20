@@ -64,7 +64,7 @@ def test_every_help_screen_works_before_login(tmp_path, monkeypatch, environment
 @pytest.mark.parametrize("name", [
     "new", "finalize", "move", "close", "discard", "list", "ready", "search", "browse", "show", "activity", "waiting-on",
     "dependents", "context", "locate", "edit", "update", "assign", "unassign", "label", "depend", "repo", "pr", "convert",
-    "reorder", "comment", "record", "validate", "help", "version", "serve", "db", "token",
+    "reorder", "comment", "record", "validate", "help", "version", "serve", "db", "token", "config",
 ])
 def test_a_removed_command_exits_2(name) -> None:
     result = runner.invoke(app, [name])
@@ -133,3 +133,9 @@ def test_every_command_in_a_text_exists() -> None:
                 unknown.append(f"{name}: {match[0]}")
     assert unknown == []
     assert count > 100
+
+
+@pytest.mark.parametrize("group", [(), ("task",), ("project",), ("auth",), ("auth", "token")])
+def test_a_group_without_a_command_prints_its_help(group) -> None:
+    result = CliRunner().invoke(app, list(group))
+    assert (result.exit_code, "--help" in result.output) == (0, True)

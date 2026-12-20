@@ -110,8 +110,8 @@ def test_token_commands_create_list_and_revoke(sqlite_db, monkeypatch):
 
         # The token works for a login against a server on that database.
         monkeypatch.delenv("TASKMAN_TOKEN", raising=False)
-        login = CliRunner().invoke(taskman_app, ["auth", "login", "--server", running.url, "--with-token"],
-                                   input=token + "\n")
+        CliRunner().invoke(taskman_app, ["configure", "--server", running.url])
+        login = CliRunner().invoke(taskman_app, ["auth", "login", "--with-token"], input=token + "\n")
         assert login.exit_code == 0 and "as Ada" in login.output, login.output
         assert new("By Ada") == "TM-1"
         assert show("TM-1")["frontmatter"]["created_by"] == "Ada"
@@ -184,7 +184,7 @@ def test_start_on_another_port_writes_it_and_moves_the_local_login(docker, stack
     assert result.exit_code == 0, result.output
     assert "TASKMAN_PORT=8095" in (stack_folder / ".env").read_text()
     assert "TASKMAN_BUILD_CONTEXT=/src/taskman" in (stack_folder / ".env").read_text()
-    assert "The CLI login moves to http://127.0.0.1:8095: context local." in result.output
+    assert "The CLI login moves to http://127.0.0.1:8095." in result.output
     assert load_credentials()["server"] == "http://127.0.0.1:8095"
     assert load_credentials()["tokens"]["http://127.0.0.1:8095"] == "tmn_local"
     assert load_config().contexts["local"].server == "http://127.0.0.1:8095"

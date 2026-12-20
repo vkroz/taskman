@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from typer.testing import CliRunner
 
 from tests import sql_helpers as sql
@@ -140,3 +141,28 @@ def test_new_names_bugfix_among_the_types(sqlite_env) -> None:
     out = sql.run("task", "new", "X", "--type", "bug", "--project", "TM", code=2)
     assert "--type must be one of epic|feat|task|bugfix, got: 'bug'" in out
     assert "epic, feat, task or bugfix" in sql.run("task", "new", "--help")
+
+
+@pytest.mark.parametrize("title", ["", "   ", "x" * 201])
+def test_new_refuses_a_title_that_is_empty_or_too_long(sqlite_env, title) -> None:
+    assert "a title has 1-200 characters" in sql.run("task", "new", title, "--project", "TM", code=2)
+    assert sql.run("task", "list") == "(no tasks)\n"
+
+
+def test_new_refuses_a_project_key_with_a_line_break(sqlite_env) -> None:
+    assert "a project key has" in sql.run("task", "new", "Foo", "--project", "AB\n", code=2)
+
+
+@pytest.mark.parametrize("command", [("new", "Foo", "--project", "TM"), ("edit", "TM-1"),
+                                     ("comment", "TM-1", "--kind", "progress")])
+def test_a_body_file_must_be_readable_utf8_text(sqlite_env, tmp_path, command) -> None:
+    sql.new("Item")
+    path = tmp_path / "body.md"
+    path.write_bytes(b"\xff\xfe")
+    assert "is not UTF-8 text" in " ".join(sql.run("task", *command, "--body-file", str(path), code=2).replace("│", " ").split())
+    assert "Error" in sql.run("task", *command, "--body-file", str(tmp_path / "none.md"), code=2)
+
+
+def test_standard_input_must_be_utf8_text(sqlite_env) -> None:
+    out = sql.run("task", "new", "Foo", "--project", "TM", "--body-file", "-", code=2, input=b"\xff\xfe")
+    assert "is not UTF-8 text" in out

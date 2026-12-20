@@ -60,3 +60,29 @@ def test_edit_names_a_server_that_is_too_old(remote_env, monkeypatch) -> None:
     monkeypatch.delitem(server.OPERATIONS, "change")
     out = sql.run("task", "edit", key, "--title", "New", code=1)
     assert out.startswith("Error: the Taskman server is older than this CLI") and out.count("\n") == 1
+
+
+@pytest.mark.parametrize("args", [
+    ["--title", "New"], ["--body-file", "-"], ["--type", "feat"], ["--position", "1"], ["--assignee", "codex"],
+    ["--no-assignee"], ["--add-label", "ui"], ["--add-dependency", "TM-2"], ["--add-repo", "github.com/o/new"],
+    ["--add-pr", "https://example.com/1"],
+])
+def test_edit_refuses_each_change_of_a_done_task(sqlite_env, args) -> None:
+    key = sql.new("Item")
+    sql.new("Other")
+    sql.prepare(key)
+    sql.run("task", "done", key)
+    before = sql.show(key)
+    sql.run("task", "edit", key, *args, code=2, input="New.\n")
+    assert sql.show(key) == before
+
+
+def test_edit_refuses_a_pull_request_link_that_is_not_a_url(sqlite_env) -> None:
+    assert "a pull request link is an https URL" in sql.run("task", "edit", sql.new("Item"), "--add-pr", "https://[bad", code=2)
+
+
+def test_edit_with_a_pull_request_keeps_the_revision(sqlite_env) -> None:
+    key = sql.new("Item")
+    revision = sql.show(key)["frontmatter"]["revision"]
+    sql.run("task", "edit", key, "--add-pr", "https://example.com/1")
+    assert sql.show(key)["frontmatter"]["revision"] == revision

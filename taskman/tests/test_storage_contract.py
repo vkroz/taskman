@@ -557,7 +557,13 @@ def test_a_title_heading_alone_is_no_description(store, body):
 
 
 def test_a_blank_title_fails_the_gate(store):
-    item = lifecycle.create(store, "   ", "task", None, "The outcome.\n", project="TM").id
+    with pytest.raises(LifecycleError, match="a title has 1-200 characters"):
+        lifecycle.create(store, "   ", "task", None, "The outcome.\n", project="TM")
+    if isinstance(store, RemoteStore):
+        return  # A client cannot write a record directly.
+    # A record from before the check of the title.
+    item = store.create(item_type="task", title="   ", body="The outcome.\n", parent_id=None, status="backlog",
+                        draft=True, project="TM").id
     lifecycle.set_repositories(store, item, ["github.com/o/r"])
     lifecycle.record(store, item, "review", "pytest", "checklist passes", "pass")
     with pytest.raises(LifecycleError, match="Title is empty"):

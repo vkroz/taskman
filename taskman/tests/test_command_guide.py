@@ -75,8 +75,7 @@ def test_guide_documents_server_mode_and_the_proxy_token() -> None:
     assert "The `taskman` CLI works only through a Taskman server." in flat
     assert "The CLI never opens a database." in flat and "`taskman auth status`" in flat
     assert "With no server set, every work-item command exits with code 2." in flat
-    for way in ("taskman config set-context NAME --server URL, then taskman auth login",
-                "taskman auth login --server URL", "taskmanctl init"):
+    for way in ("taskman configure, then taskman auth login", "taskmanctl init"):
         assert way in storage
     assert "TASKMAN_TOKEN=proxy-injected" in text
 
@@ -129,7 +128,7 @@ def test_guide_keeps_the_unknown_key_error_with_the_project_rules() -> None:
     rules = next(p for p in paragraphs if p.startswith("A new top-level item needs --project KEY"))
     assert rules.endswith("Dependencies stay inside one project. A command finds the item and its project "
                           "from the key. For an unknown key, every command prints `Error: item not found: KEY` "
-                          "and exits with code 1.")
+                          "and exits with code 1. An unknown --parent gives `parent not found: KEY`.")
     create = next(p for p in paragraphs if p.startswith("`taskman project create KEY"))
     assert "item not found" not in create
 
@@ -167,10 +166,9 @@ def test_every_actor_help_gives_the_person_of_the_token_as_the_default(command) 
     assert "Default: the person of the token." in line
 
 
-def test_guide_documents_contexts_and_their_file() -> None:
+def test_guide_documents_the_server_setting_and_the_login() -> None:
     text = " ".join(_guide().split())
-    for phrase in ("config.toml", "taskman config set-context NAME --server URL", "taskman config use-context NAME",
-                   "taskman config get-contexts", "taskman config current-context", "taskman config delete-context NAME",
-                   "It is not `taskman task context KEY`", "Logged in to URL as PERSON (context NAME).",
-                   "the context stays", "becomes one current context in config.toml"):
+    for phrase in ("config.toml", "`taskman configure` saves the address of the one server", "`--server URL`",
+                   "Logged in to URL as PERSON.", "the server setting stays", "prints how to revoke it"):
         assert phrase in text
+    assert "taskman config " not in text and "CONTEXTS" not in text

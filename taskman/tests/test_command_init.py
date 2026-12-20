@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 
 from taskman.ctl import app
 from taskman.commands import init as module
-from taskman.storage.config import load_config
+from taskman.storage.config import Config, Context, load_config, save_config
 from taskman.storage.credentials import load_credentials
 from tests.conftest import write_old_login
 
@@ -66,7 +66,7 @@ def test_init_starts_the_stack_saves_a_login_and_prints_the_ui_token(docker):
     assert load_credentials() == {"server": "http://127.0.0.1:8080", "tokens": {"http://127.0.0.1:8080": TOKEN}}
     config = load_config()
     assert config.current == "local" and config.contexts["local"].server == "http://127.0.0.1:8080"
-    assert "The current context is local." in result.output
+    assert "The CLI is logged in to http://127.0.0.1:8080 as " in result.output
     assert "The Taskman server runs at http://127.0.0.1:8080." in result.output
     assert f"paste this token. It is shown only now:\n{TOKEN}" in result.output
 
@@ -89,8 +89,8 @@ def test_init_refuses_to_replace_the_current_context_of_another_server(docker):
     write_old_login("https://taskman.example.com", "tmn_other")
     result = run()
     assert result.exit_code == 1
-    assert ("The current context taskman.example.com names https://taskman.example.com. "
-            "To make the context local current, run: taskmanctl init --switch.") in result.output
+    assert ("This computer uses the server https://taskman.example.com. "
+            "To use the local server instead, run: taskmanctl init --switch.") in result.output
     assert docker.calls == []
     assert "local" not in load_config().contexts
     result = run("--switch")
@@ -98,6 +98,8 @@ def test_init_refuses_to_replace_the_current_context_of_another_server(docker):
     credentials = load_credentials()
     assert credentials["server"] == "http://127.0.0.1:8080"
     assert credentials["tokens"]["https://taskman.example.com"] == "tmn_other"
+    assert ("To use the earlier server again, run: taskman configure --server https://taskman.example.com\n"
+            in result.output)
     config = load_config()
     assert config.current == "local" and config.contexts["local"].server == "http://127.0.0.1:8080"
     assert config.contexts["taskman.example.com"].server == "https://taskman.example.com"
@@ -253,12 +255,11 @@ def test_init_on_another_port_moves_the_current_context_local_without_switch(doc
 
 
 def test_init_refuses_to_replace_a_current_context_local_of_a_remote_server(docker):
-    from taskman.cli import app as taskman_app
-    result = CliRunner().invoke(taskman_app, ["config", "set-context", "local", "--server", "https://taskman.example.com"])
-    assert result.exit_code == 0, result.output
+    # An earlier version let a person give the name `local` to any server.
+    save_config(Config("local", {"local": Context("taskman", "https://taskman.example.com")}))
     result = run()
     assert result.exit_code == 1
-    assert ("The current context local names https://taskman.example.com. To change it to the local server, run: "
+    assert ("This computer uses the server https://taskman.example.com. To use the local server instead, run: "
             "taskmanctl init --switch.") in result.output
     assert docker.calls == []
     assert load_config().contexts["local"].server == "https://taskman.example.com"

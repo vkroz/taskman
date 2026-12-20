@@ -284,8 +284,8 @@ def test_without_a_server_commands_name_how_to_set_one_and_create_no_database(tm
     for args in (("task", "show", "TM-1"), ("task", "list"), ("task", "new", "T", "--project", "TM")):
         output = run(*args, code=2)
         assert output.startswith("Error: No Taskman server is set."), args
-        assert "`taskman config set-context NAME --server URL`, then `taskman auth login`" in output, args
-        assert "To start a local Taskman server in Docker, run `taskmanctl init`." in output, args
+        assert "Run `taskman configure`, then `taskman auth login`." in output, args
+        assert "To start a local server, run `taskmanctl init`." in output, args
         assert "database" not in output, args
     assert not (tmp_path / "taskman.db").exists()
     # The server's own commands open the database, so they name only the database.

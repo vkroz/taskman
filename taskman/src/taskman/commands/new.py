@@ -2,12 +2,11 @@
 from __future__ import annotations
 
 import json
-import sys
-from pathlib import Path
 
 import typer
 
 from taskman import lifecycle
+from taskman.commands.context import read_body
 from taskman.commands.outcome import reported
 from taskman.storage.store import open_store
 
@@ -34,11 +33,7 @@ def new(
             err=True,
         )
         raise typer.Exit(2)
-    try:
-        body = (sys.stdin.read() if body_file == "-" else Path(body_file).read_text(encoding="utf-8")) if body_file else None
-    except OSError as exc:
-        typer.echo(f"Error: {exc}", err=True)
-        raise typer.Exit(1) from exc
+    body = read_body(body_file) if body_file is not None else None
     with reported():
         item = lifecycle.create(open_store(), title, item_type, parent, body, project=project)
     typer.echo(json.dumps({"id": item.id, "path": item.location}) if as_json else item.id)

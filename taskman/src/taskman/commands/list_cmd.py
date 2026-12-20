@@ -5,11 +5,12 @@ import json
 
 import typer
 
-from taskman.lifecycle import inherited_repositories, is_ready
+from taskman.lifecycle import ITEM_TYPES, inherited_repositories, is_ready
 from taskman.model.collection import in_manual_order
 from taskman.storage.store import Item, key_order, open_store
 
 _NOTE_LIMIT = 10
+STATUSES = ("backlog", "active", "done")
 
 
 def as_row(item: Item, items: dict[str, Item]) -> dict:
@@ -78,7 +79,7 @@ def list_items(
     parent: str | None = typer.Option(None, "--parent", metavar="ID", help="Only the children of this task."),
     recursive: bool = typer.Option(False, "--recursive", help="With --parent: all levels below the task."),
     ready: bool = typer.Option(
-        False, "--ready", help="Only tasks that can start now: finalized, not done, and no unfinished dependency."
+        False, "--ready", help="Only tasks that can start now: finalized with their parents, not done, and no unfinished dependency."
     ),
     search: str | None = typer.Option(
         None, "--search", metavar="TEXT", help="Only tasks with this text in the ID, title, description or comments."
@@ -91,10 +92,17 @@ def list_items(
     """
     if recursive and not parent:
         raise typer.BadParameter("--recursive needs --parent")
+    for name in status or []:
+        if name not in STATUSES:
+            raise typer.BadParameter(f"--status must be one of {', '.join(STATUSES)}, got: {name!r}")
+    if item_type is not None and item_type not in ITEM_TYPES:
+        raise typer.BadParameter(f"--type must be one of {', '.join(ITEM_TYPES)}, got: {item_type!r}")
     store = open_store()
     items = {item.id: item for item in store.items()}
     if parent and parent not in items:
         raise typer.BadParameter(f"parent not found: {parent}")
+    if project is not None and project not in {row["key"] for row in store.projects()}:
+        raise typer.BadParameter(f"project not found: {project}. To see the projects, run: taskman project list")
 
     def under_parent(item: Item) -> bool:
         current = item.parent_id
@@ -136,7 +144,7 @@ def list_items(
         for item in found:
             typer.echo(line(item))
     else:
-        for name in ("backlog", "active", "done"):
+        for name in STATUSES:
             group = [item for item in found if item.status == name]
             if group:
                 typer.echo(f"\n[{name.upper()}]")

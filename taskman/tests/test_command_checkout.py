@@ -44,6 +44,14 @@ def test_a_checkout_of_another_repository_has_no_match(env, checkout):
     assert _checkout(key) == {"remotes": ["github.com/vkroz/taskman"], "match": None}
 
 
+def test_a_partial_clone_matches(env, checkout):
+    subprocess.run(["git", "config", "remote.origin.partialclonefilter", "blob:none"], check=True)
+    subprocess.run(["git", "config", "remote.origin.promisor", "true"], check=True)
+    key = new("Task")
+    run("task", "edit", key, "--add-repo", "github.com/vkroz/taskman")
+    assert _checkout(key)["match"] == "github.com/vkroz/taskman"
+
+
 def test_a_task_without_repositories_has_no_match(env, checkout):
     assert _checkout(new("Task"))["match"] is None
 
@@ -67,6 +75,8 @@ def test_a_link_of_this_server_gives_its_task(remote_env, checkout):
     result = json.loads(run("task", "context", link))
     assert result["item"]["id"] == key
     assert json.loads(run("task", "context", link, "--since", result["cursor"]))["id"] == key
+    for other in (link.replace("http://", "HTTP://"), f"{link}?view=1", f"{link}#comments"):
+        assert json.loads(run("task", "context", other))["item"]["id"] == key
 
 
 def test_a_link_of_another_server_is_refused(remote_env, checkout):
@@ -89,4 +99,8 @@ def test_an_explicit_default_port_names_the_same_server(remote_env, checkout, mo
 
 def test_a_link_with_an_invalid_port_is_an_error(remote_env, checkout):
     output = run("task", "context", "http://127.0.0.1:99999/items/TM-1", code=1)
-    assert "the link has an invalid port" in output and "Traceback" not in output
+    assert "the link has an invalid address or port" in output and "Traceback" not in output
+
+
+def test_a_link_with_an_invalid_address_is_an_error(remote_env, checkout):
+    assert "invalid address or port" in run("task", "context", "http://[bad/items/TM-1", code=1)

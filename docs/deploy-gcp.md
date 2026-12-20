@@ -328,10 +328,11 @@ Each person does these steps on a computer with a browser. They need [uv](https:
 
    Output: the installed packages, then `Installed 2 executables: taskman, tm`.
 
-3. Log in. Replace `<PUBLIC_URL>` with the service address. The command opens the Google sign-in page in the browser. Select an account that [may sign in](#who-may-sign-in). When the page shows "You are logged in to Taskman. You can close this tab.", close the tab.
+3. Log in. Replace `<PUBLIC_URL>` with the service address. The second command opens the Google sign-in page in the browser. Select an account that [may sign in](#who-may-sign-in). When the page shows "You are logged in to Taskman. You can close this tab.", close the tab.
 
    ```bash
-   taskman auth login --server <PUBLIC_URL>
+   taskman configure --server <PUBLIC_URL>
+   taskman auth login
    ```
 
    Output: `Open this address in a browser on this computer to log in:` and the address, then `Logged in to <PUBLIC_URL> as <your email address>.` If the login fails, see [Fix a failed login](#fix-a-failed-login).
@@ -433,7 +434,7 @@ When a login fails, the Taskman page or the Google page names an OAuth error cod
 
 ## Use the server
 
-Each person logs in from a computer with a browser, as [First login from a computer](#first-login-from-a-computer) shows. On a machine without a browser, open the Tokens page `PUBLIC_URL/tokens` on any computer and sign in, then select **New token**. The page shows a personal access token one time. `taskman auth token create NAME` on a computer that is logged in prints one too. On the machine, run `taskman auth login --server <PUBLIC_URL> --with-token` and paste the token. To connect an agent cloud environment, follow [Connect an agent cloud environment](../README.md#connect-an-agent-cloud-environment) in the README. Without browser login, an operator creates the token, as "Run operator commands" shows.
+Each person logs in from a computer with a browser, as [First login from a computer](#first-login-from-a-computer) shows. On a machine without a browser, open the Tokens page `PUBLIC_URL/tokens` on any computer and sign in, then select **New token**. The page shows a personal access token one time. `taskman auth token create NAME` on a computer that is logged in prints one too. On the machine, run `taskman configure --server <PUBLIC_URL>`, then `taskman auth login --with-token`, and paste the token. To connect an agent cloud environment, follow [Connect an agent cloud environment](../README.md#connect-an-agent-cloud-environment) in the README. Without browser login, an operator creates the token, as "Run operator commands" shows.
 
 Each person lists, creates and revokes their own tokens with `taskman auth token list`, `taskman auth token create NAME` and `taskman auth token revoke ID`, or on the Tokens page. [Manage your tokens](../README.md#manage-your-tokens) in the README gives the steps.
 

@@ -25,7 +25,6 @@ from taskman.storage.store import StorageConfigError
 
 BACKENDS = ("taskman",)
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
-NAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]{1,63}")
 
 
 @dataclass
@@ -57,12 +56,6 @@ class Config:
 
 def config_path(environ: Mapping[str, str] = os.environ) -> Path:
     return config_dir(environ) / "config.toml"
-
-
-def check_name(name: str) -> str:
-    if not NAME_PATTERN.fullmatch(name):
-        raise ValueError(f"A context name has 1 to 63 characters: letters, digits, -, _ and . Not: {name!r}")
-    return name
 
 
 def name_for_address(url: str) -> str:

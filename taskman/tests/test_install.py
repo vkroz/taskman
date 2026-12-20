@@ -26,8 +26,8 @@ def test_install_two_hosts_uses_same_local_source_without_shell(monkeypatch, tmp
     assert ["codex", "plugin", "add", "tm@taskman"] in calls
     assert ["claude", "plugin", "install", "tm@taskman", "--scope", "user"] in calls
     assert ["claude", "plugin", "update", "tm@taskman", "--scope", "user"] in calls
-    assert "To use a Taskman server, run `taskman auth login --server URL`, or set TASKMAN_SERVER_URL and TASKMAN_TOKEN." in result.output
-    assert "To start a local Taskman server in Docker, run `taskmanctl init`." in result.output
+    assert "If no server is set yet, run `taskman configure`, then `taskman auth login`." in result.output
+    assert "To start a local server, run `taskmanctl init`." in result.output
 
 
 def test_missing_host_fails_before_installing_anything(monkeypatch):

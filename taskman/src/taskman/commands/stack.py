@@ -71,7 +71,7 @@ def _set_port(folder, port: int) -> None:
 
 
 def _move_login(old: str, new: str) -> None:
-    """Move each context of the local server, and its saved token, to the new address.
+    """Move each saved entry of the local server, and its saved token, to the new address.
 
     The local server has no browser login, so the token moves with it.
     """
@@ -88,7 +88,7 @@ def _move_login(old: str, new: str) -> None:
         save_config(config)
     except StorageConfigError as exc:
         raise InitError(str(exc)) from None
-    typer.echo(f"The CLI login moves to {new}: context {', '.join(names)}.")
+    typer.echo(f"The CLI login moves to {new}.")
 
 
 def _fail(exc: InitError) -> None:
