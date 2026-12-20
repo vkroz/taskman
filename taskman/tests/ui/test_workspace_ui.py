@@ -4199,6 +4199,9 @@ def test_untouched_fields_go_when_another_session_closes_the_item(rw, desktop, t
     comment_entry(desktop, "My question").get_by_role("button", name="Edit", exact=True).click()
     _close(rw, key)
     polls(desktop, 2)
+    expect(desktop.get_by_role("textbox", name="Comment text")).to_be_focused()  # a field in use stays
+    desktop.evaluate("document.activeElement.blur()")
+    polls(desktop, 2)
     for name in ("Reply", "Comment text"):
         expect(desktop.get_by_role("textbox", name=name, exact=True)).to_have_count(0)
     for name in ("Reply", "Edit", "Delete"):
@@ -4277,3 +4280,116 @@ def test_typed_text_stays_visible_when_another_session_discards_the_draft(rw, de
     expect(comment_box(desktop).locator("textarea")).to_have_value("Half a comment")
     polls(desktop, 1)
     expect(comment_box(desktop).locator("textarea")).to_be_visible()
+
+
+@pytest.mark.parametrize("field", ["Comment", "Reply", "Comment text"])
+@pytest.mark.parametrize("change", ["close", "discard"])
+def test_a_poll_leaves_an_empty_focused_field_in_place(rw, desktop, field, change):
+    key = _open_task(rw, final=change == "close")
+    _say(rw, key, "My question")
+    desktop.clock.install()
+    visit(desktop, rw, f"/?project=TM&item={key}")
+    entry = comment_entry(desktop, "My question")
+    if field == "Comment":
+        comment_box(desktop).locator("textarea").click()
+    else:
+        entry.get_by_role("button", name={"Reply": "Reply", "Comment text": "Edit"}[field], exact=True).click()
+    box = desktop.get_by_role("textbox", name=field, exact=True)
+    expect(box).to_be_focused()
+    if change == "close":
+        _close(rw, key)
+    else:
+        rw.api("/api/discard", {"id": key})
+    polls(desktop, 2)
+    expect(box).to_be_focused()
+    seen = queries(desktop)
+    desktop.keyboard.type("nice comment / ?")  # c, / and ? are page shortcuts
+    desktop.keyboard.press("Control+Enter")
+    expect(box).to_have_value(re.compile("nice comment / [?]"))
+    expect(desktop.locator("#preview form.comment-form", has=box).locator(".field-error")).to_have_text(re.compile(r"\S"))
+    expect(desktop.locator("dialog[open]")).to_have_count(0)
+    assert not [url for url in seen if url.endswith("/api/items")]
+
+
+def test_a_poll_of_a_closed_item_keeps_a_selection_then_removes_the_comment_actions(rw, desktop):
+    key = _open_task(rw)
+    _say(rw, key, "My question")
+    desktop.clock.install()
+    visit(desktop, rw, f"/?item={key}")
+    box = comment_box(desktop).locator("textarea")
+    box.fill("A late comment")
+    desktop.evaluate("""() => { document.activeElement.blur();
+        const range = document.createRange();
+        range.selectNodeContents(document.querySelector('#preview .timeline .entry-text'));
+        getSelection().removeAllRanges(); getSelection().addRange(range); }""")
+    _close(rw, key)
+    polls(desktop, 2)
+    assert desktop.evaluate("getSelection().toString().trim()") == "My question"
+    desktop.evaluate("getSelection().removeAllRanges()")
+    polls(desktop, 2)
+    for name in ("Reply", "Edit", "Delete"):
+        expect(desktop.locator("#preview").get_by_role("button", name=name, exact=True)).to_have_count(0)
+    expect(comment_entry(desktop, "My question")).to_be_visible()
+    expect(box).to_have_value("A late comment")
+
+
+def test_focus_after_a_delete_skips_a_collapsed_thread(rw, desktop):
+    key = _open_task(rw, final=False)
+    _say(rw, key, "The last entry")
+    top = _say(rw, key, "With an answer")
+    _say(rw, key, "A hidden answer", reply_to=top)
+    visit(desktop, rw, f"/?item={key}")
+    desktop.locator("#preview .thread-toggle").click()
+    expect(comment_entry(desktop, "A hidden answer")).to_be_hidden()
+    comment_entry(desktop, "The last entry").get_by_role("button", name="Delete", exact=True).click()
+    desktop.get_by_role("dialog").get_by_role("button", name="Delete comment").click()
+    expect(comment_entry(desktop, "The last entry")).to_have_count(0)
+    expect(_reply_button(comment_entry(desktop, "With an answer"))).to_be_focused()
+
+
+@pytest.mark.parametrize("field", ["Comment", "Reply"])
+def test_the_question_closes_when_a_running_save_succeeds(rw, desktop, field):
+    key = _typed_draft(rw, desktop, "")
+    if field == "Reply":
+        _reply_button(comment_entry(desktop, "Ready as written.")).click()
+    held = []
+    desktop.route("**/api/comment", lambda route: held.append(route))
+    desktop.keyboard.type("Sent already")
+    desktop.keyboard.press("Control+Enter")
+    eventually(lambda: desktop.evaluate("1") and held)
+    url = desktop.url
+    desktop.evaluate("history.back()")
+    dialog = desktop.get_by_role("dialog", name="Discard the unsaved change?")
+    expect(dialog).to_be_visible()
+    held[0].continue_()
+    expect(comment_entry(desktop, "Sent already")).to_be_visible()
+    expect(dialog).to_have_count(0)
+    expect(desktop).to_have_url(url)
+    assert desktop.evaluate("document.activeElement !== document.body")
+    # Nothing is unsaved now: Back shows the list without a question.
+    desktop.evaluate("history.back()")
+    expect(desktop.locator("#preview")).to_be_hidden()
+    expect(dialog).to_have_count(0)
+    expect(row(desktop, key)).to_be_visible()
+
+
+@pytest.mark.parametrize("control", ["Back to list (Esc)", "Next item (j)", "Previous item (k)"])
+def test_back_does_not_stack_a_second_question(rw, desktop, control):
+    key = _typed_draft(rw, desktop)
+    url = desktop.url
+    desktop.get_by_role("button", name=control).click()
+    dialog = desktop.locator("dialog[open]")
+    expect(dialog).to_have_count(1)
+    text = dialog.inner_text()
+    desktop.evaluate("""() => new Promise((resolve) => {
+        let steps = 0; // Back, and the return to the item
+        addEventListener('popstate', () => { if (++steps === 2) resolve(); });
+        history.back();
+    })""")
+    expect(dialog).to_have_count(1)
+    assert dialog.inner_text() == text
+    expect(desktop).to_have_url(url)
+    dialog.get_by_role("button", name="Cancel").click()
+    expect(dialog).to_have_count(0)
+    expect(detail_key(desktop)).to_have_text(key)
+    expect(comment_box(desktop).locator("textarea")).to_have_value("Half a comment")
