@@ -392,6 +392,20 @@ def test_an_edit_needs_no_reason(server):
     assert not server.store.get(key).metadata.get("journal")
 
 
+def test_a_change_of_several_parts_is_one_call(server):
+    key = create(server)
+    status, answer = run(server, "change", {"item_id": key, "title": "Renamed", "add_labels": ["ui"]}, actor="claude")
+    assert status == 200 and answer["item"]["metadata"]["title"] == "Renamed"
+    assert {entry["author"] for entry in server.store.activity(key)[-2:]} == {"claude for Vlad"}
+    status, answer = run(server, "change", {"item_id": key, "title": "Renamed"})
+    assert status == 200 and "No change" in answer["no_change"]
+    status, answer = run(server, "change", {"item_id": key, "title": "Lost", "add_dependencies": ["TM-99"]})
+    assert status == 422 and "not found" in answer["error"]["message"]
+    assert server.store.get(key).title == "Renamed"
+    status, answer = run(server, "change", {"item_id": key, "status": "done"})
+    assert status == 400 and answer["error"]["message"] == "unknown argument: status"
+
+
 def _discussion(server, key: str, text: str = "A question", actor: str = "", token: str | None = "") -> int:
     """A comment of kind comment. Without ``actor``, its author is the person of the token."""
     status, answer = run(server, "record", {"item_id": key, "kind": "comment", "actor": actor, "text": text},

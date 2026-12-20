@@ -14,7 +14,7 @@ import pytest
 
 from taskman import lifecycle
 from taskman.lifecycle import LifecycleError, NoChange
-from taskman.model.ordering import reorder_item
+from taskman.model.ordering import ordered_siblings, reorder_item
 from taskman.storage.schema import upgrade
 from taskman.storage.settings import StorageSettings
 from taskman.storage.sql import connect, transaction
@@ -1174,3 +1174,102 @@ def test_the_start_of_a_transaction_is_tried_again_with_backoff(store, settings,
     # Postgres learns it only when the start fails. Either way each delay comes before one more try.
     assert waits == list(sql_store.RETRY_DELAYS)
     assert len(opened) == len(sql_store.RETRY_DELAYS) + (1 if store.dialect.name == "sqlite" else 0)
+
+
+# ---- one edit with several changes ------------------------------------------
+
+
+def _state(store, *items) -> list:
+    return [(store.get(item), store.activity(item)) for item in items]
+
+
+def test_a_change_with_one_wrong_part_saves_nothing(store):
+    parent = _new(store, "Parent", "feat")
+    item = _new(store, "Item", parent=parent)
+    _new(store, "Sibling", parent=parent)
+    good = {"title": "New", "body": "Text", "item_type": "bugfix", "assignee": "codex", "add_labels": ["ui"],
+            "position": 2}
+    before = _state(store, parent, item), store.sibling_order()
+    for wrong in (
+        {"add_dependencies": ["TM-99"]},
+        {"add_dependencies": [parent]},
+        {"add_repositories": ["/local/path"]},
+        {"add_pull_requests": ["http://example.com"]},
+        {"add_labels": ["Not A Label"]},
+        {"add_labels": ["ui"], "remove_labels": ["ui"]},
+        {"add_repositories": ["github.com/o/r"], "remove_repositories": ["git@github.com:o/r.git"]},
+        {"clear_assignee": True},
+        {"title": " "},
+        {"title": "x" * 201},
+        {"body": " \n"},
+        {"item_type": "story"},
+        {"assignee": " "},
+        {"position": 3},
+        {"position": 0},
+    ):
+        with pytest.raises(lifecycle.LifecycleError):
+            lifecycle.change(store, item, **(good | wrong))
+        assert (_state(store, parent, item), store.sibling_order()) == before, wrong
+    with pytest.raises(lifecycle.LifecycleError, match="has children"):
+        lifecycle.change(store, parent, title="New", item_type="task")
+    assert _state(store, parent, item) == before[0]
+
+
+def test_a_change_saves_all_parts_and_advances_the_revision_one_time(store):
+    parent = _new(store, "Parent", "feat")
+    item = _new(store, "Item", parent=parent)
+    other = _new(store, "Other", parent=parent)
+    revisions = [store.get(key).metadata["revision"] for key in (item, parent)]
+    lifecycle.change(store, item, title=" New ", body="Text", item_type="bugfix", position=2, assignee="codex",
+                     add_labels=["ui"], add_dependencies=[other], add_repositories=["git@github.com:o/r.git"],
+                     add_pull_requests=["https://github.com/o/r/pull/1"])
+    saved = store.get(item)
+    assert (saved.title, saved.body, saved.type) == ("New", "Text", "bugfix")
+    assert {field: saved.metadata[field] for field in
+            ("assignee", "labels", "depends_on", "repositories", "pull_requests")} == {
+        "assignee": "codex", "labels": ["ui"], "depends_on": [other], "repositories": ["github.com/o/r"],
+        "pull_requests": ["https://github.com/o/r/pull/1"]}
+    assert [row["id"] for row in ordered_siblings(store, item)] == [other, item]
+    assert [store.get(key).metadata["revision"] for key in (item, parent)] == [n + 1 for n in revisions]
+    changes = len(store.activity(item))
+    with pytest.raises(lifecycle.NoChange, match="No change"):
+        lifecycle.change(store, item, title="New", body="Text", item_type="bugfix", position=2, assignee="codex",
+                         add_labels=["ui"], add_dependencies=[other], remove_labels=["absent"])
+    assert store.get(item) == saved and len(store.activity(item)) == changes
+
+
+def test_a_change_adds_and_removes_single_entries(store):
+    item, one, two = _new(store, "Item"), _new(store, "One"), _new(store, "Two")
+    links = ["https://example.com/2", "https://example.com/1"]
+    lifecycle.change(store, item, add_dependencies=[one], add_repositories=["github.com/o/a"],
+                     add_labels=["a"], add_pull_requests=links[:1])
+    lifecycle.change(store, item, add_dependencies=[two], add_repositories=["github.com/o/b"],
+                     add_labels=["b"], add_pull_requests=links[1:])
+    metadata = store.get(item).metadata
+    assert (metadata["depends_on"], metadata["repositories"], metadata["labels"], metadata["pull_requests"]) == (
+        [one, two], ["github.com/o/a", "github.com/o/b"], ["a", "b"], links)
+    lifecycle.change(store, item, remove_dependencies=[one], remove_repositories=["https://github.com/o/a.git"],
+                     remove_labels=["a"], remove_pull_requests=links[:1])
+    metadata = store.get(item).metadata
+    assert (metadata["depends_on"], metadata["repositories"], metadata["labels"], metadata["pull_requests"]) == (
+        [two], ["github.com/o/b"], ["b"], links[1:])
+
+
+def test_a_change_of_text_parts_is_independent_and_tracking_parts_keep_the_revision(store):
+    item, _ = _new(store, "Item"), _new(store, "Other")
+    lifecycle.change(store, item, body="Text")
+    lifecycle.change(store, item, title="New")
+    assert (store.get(item).title, store.get(item).body) == ("New", "Text")
+    revision = store.get(item).metadata["revision"]
+    for part in ({"assignee": "codex"}, {"clear_assignee": True}, {"add_labels": ["ui"]}, {"position": 2},
+                 {"add_pull_requests": ["https://example.com/1"]}):
+        lifecycle.change(store, item, **part)
+        assert store.get(item).metadata["revision"] == revision
+    assert store.get(item).metadata["assignee"] is None
+
+
+def test_a_closed_item_accepts_no_change(store):
+    item = _new(store, "Item")
+    _closed(store, item)
+    with pytest.raises(lifecycle.LifecycleError, match="immutable"):
+        lifecycle.change(store, item, add_labels=["ui"])

@@ -366,12 +366,8 @@ def delete_comment(store: Store, item_id: str, comment_id: int) -> Item:
     return store.save(item_id, metadata, item.body)
 
 
-@served
-def set_dependencies(store: Store, item_id: str, depends_on: list[str]) -> Item:
-    item = _require(store, item_id, usage=True)
-    _open(item)
-    deps = list(dict.fromkeys(depends_on))
-    items = {other.id: other for other in store.items()}
+def _check_dependencies(item: Item, deps: list[str], items: dict[str, Item]) -> None:
+    """Refuse dependencies that are unknown, in another project, or part of a cycle."""
     # A parent completes only after its children. Include those edges when
     # checking cycles, so a child cannot depend on its own parent.
     children: dict[str, list[str]] = {}
@@ -379,13 +375,21 @@ def set_dependencies(store: Store, item_id: str, depends_on: list[str]) -> Item:
         if other.parent_id:
             children.setdefault(other.parent_id, []).append(other.id)
     graph = {other_id: list(other.depends_on) + children.get(other_id, []) for other_id, other in items.items()}
-    graph[item_id] = deps + children.get(item_id, [])
+    graph[item.id] = deps + children.get(item.id, [])
     if unknown_references(graph):
         raise LifecycleError("dependency ID not found", usage=True)
     if any(items[dep].metadata.get("project") != item.metadata.get("project") for dep in deps):
         raise LifecycleError("dependencies stay inside one project", usage=True)
     if find_cycles(graph):
         raise LifecycleError("dependencies would create a cycle (including parent completion)", usage=True)
+
+
+@served
+def set_dependencies(store: Store, item_id: str, depends_on: list[str]) -> Item:
+    item = _require(store, item_id, usage=True)
+    _open(item)
+    deps = list(dict.fromkeys(depends_on))
+    _check_dependencies(item, deps, {other.id: other for other in store.items()})
     metadata = copy.deepcopy(item.metadata)
     metadata["depends_on"] = deps
     metadata["revision"] = _revision(item) + 1
@@ -449,6 +453,15 @@ def move(store: Store, item_id: str, target_status: str) -> Item:
     return moved
 
 
+def _check_type(store: Store, item_id: str, target_type: str) -> None:
+    """Refuse a leaf type for an item with children."""
+    if target_type in LEAF_TYPES:
+        children = [other for other in store.items() if other.parent_id == item_id]
+        if children:
+            names = ", ".join(sorted(child.id for child in children))
+            raise LifecycleError(f"cannot convert {item_id} to {target_type} — has children: {names}")
+
+
 @served
 def convert(store: Store, item_id: str, target_type: str) -> Item:
     _known_type(target_type)
@@ -457,11 +470,7 @@ def convert(store: Store, item_id: str, target_type: str) -> Item:
         raise LifecycleError(IMMUTABLE, usage=True)
     if item.type == target_type:
         raise NoChange(f"No change: {item_id} already typed {target_type}.")
-    if target_type in LEAF_TYPES:
-        children = [other for other in store.items() if other.parent_id == item_id]
-        if children:
-            names = ", ".join(sorted(child.id for child in children))
-            raise LifecycleError(f"cannot convert {item_id} to {target_type} — has children: {names}")
+    _check_type(store, item_id, target_type)
     store.set_type(item_id, target_type)
     item = store.get(item_id)
     metadata = copy.deepcopy(item.metadata)
@@ -595,15 +604,20 @@ def edit(store: Store, item_id: str, title: Any, body: Any, reason: Any) -> Item
     return item
 
 
+def _assignee(name: str) -> str:
+    name = name.strip()
+    if not 1 <= len(name) <= 100:
+        raise LifecycleError("an assignee has 1-100 characters", usage=True)
+    return name
+
+
 @served
 def assign(store: Store, item_id: str, assignee: str | None) -> Item:
     """Set or clear the assignee. The revision does not change."""
     item = _require(store, item_id, usage=True)
     _open(item)
     if assignee is not None:
-        assignee = assignee.strip()
-        if not 1 <= len(assignee) <= 100:
-            raise LifecycleError("an assignee has 1-100 characters", usage=True)
+        assignee = _assignee(assignee)
     if item.metadata.get("assignee") == assignee:
         raise NoChange(f"No change: {item_id} already has this assignee.")
     metadata = copy.deepcopy(item.metadata)
@@ -669,16 +683,20 @@ def set_repositories(store: Store, item_id: str, addresses: list[str]) -> Item:
     return item
 
 
+def _check_labels(names: list[str]) -> None:
+    bad = [name for name in names if not _LABEL.match(name)]
+    if bad:
+        raise LifecycleError(
+            f"a label has 1-50 lowercase letters, digits, - or _: {', '.join(bad)}", usage=True
+        )
+
+
 @served
 def label(store: Store, item_id: str, add: list[str], remove: list[str]) -> Item:
     """Add and remove labels. The revision does not change."""
     item = _require(store, item_id, usage=True)
     _open(item)
-    bad = [name for name in [*add, *remove] if not _LABEL.match(name)]
-    if bad:
-        raise LifecycleError(
-            f"a label has 1-50 lowercase letters, digits, - or _: {', '.join(bad)}", usage=True
-        )
+    _check_labels([*add, *remove])
     current = list(item.metadata.get("labels") or [])
     labels = sorted((set(current) | set(add)) - set(remove))
     if labels == sorted(current):
@@ -729,6 +747,105 @@ def link_pull_requests(store: Store, item_id: str, add: list[str], remove: list[
     metadata = copy.deepcopy(item.metadata)
     metadata["pull_requests"] = links
     return store.save(item_id, metadata, item.body)
+
+
+def _edited(field: str, current: list[str], add: list[str], remove: list[str]) -> list[str]:
+    """``current`` with ``add`` at the end and without ``remove``. The rest stays."""
+    both = [value for value in dict.fromkeys(add) if value in remove]
+    if both:
+        raise LifecycleError(f"{field} to add and to remove at the same time: {', '.join(both)}", usage=True)
+    return [value for value in dict.fromkeys([*current, *add]) if value not in remove]
+
+
+@served
+def change(
+    store: Store,
+    item_id: str,
+    title: str | None = None,
+    body: str | None = None,
+    item_type: str | None = None,
+    position: int | None = None,
+    assignee: str | None = None,
+    clear_assignee: bool = False,
+    add_labels: list[str] | None = None,
+    remove_labels: list[str] | None = None,
+    add_dependencies: list[str] | None = None,
+    remove_dependencies: list[str] | None = None,
+    add_repositories: list[str] | None = None,
+    remove_repositories: list[str] | None = None,
+    add_pull_requests: list[str] | None = None,
+    remove_pull_requests: list[str] | None = None,
+) -> Item:
+    """Change any parts of an open item together: the store saves all of them or none.
+
+    A part that already has the requested value is skipped. The revision advances one time when the title,
+    description, type, dependencies or repositories change; the other parts keep it.
+    """
+    from taskman.model.ordering import ordered_siblings, reorder_item
+
+    if assignee is not None and clear_assignee:
+        raise LifecycleError("give an assignee or clear it, not both", usage=True)
+    with store.lock():
+        item = _require(store, item_id, usage=True)
+        _open(item)
+        old = item.metadata
+        metadata = copy.deepcopy(old)
+        if title is not None:
+            if not title.strip() or len(title) > 200:
+                raise LifecycleError("a title has 1-200 characters", usage=True)
+            metadata["title"] = title.strip()
+        if body is None:
+            body = item.body
+        elif not body.strip():
+            raise LifecycleError("the description must not be empty", usage=True)
+        if item_type is not None:
+            _known_type(item_type)
+            _check_type(store, item_id, item_type)
+        if clear_assignee:
+            metadata["assignee"] = None
+        elif assignee is not None:
+            metadata["assignee"] = _assignee(assignee)
+        _check_labels([*(add_labels or []), *(remove_labels or [])])
+        metadata["labels"] = sorted(
+            _edited("labels", old.get("labels") or [], add_labels or [], remove_labels or []))
+        dependencies = _edited(
+            "dependencies", old.get("depends_on") or [], add_dependencies or [], remove_dependencies or [])
+        if dependencies != list(old.get("depends_on") or []):
+            _check_dependencies(item, dependencies, {other.id: other for other in store.items()})
+        metadata["depends_on"] = dependencies
+        metadata["repositories"] = sorted(_edited(
+            "repositories", old.get("repositories") or [],
+            [repository_address(address) for address in add_repositories or []],
+            [repository_address(address) for address in remove_repositories or []]))
+        metadata["pull_requests"] = _edited(
+            "pull requests", old.get("pull_requests") or [],
+            [pull_request_url(url) for url in add_pull_requests or []],
+            [url.strip() for url in remove_pull_requests or []])
+
+        retyped = item_type is not None and item_type != item.type
+        revises = retyped or body != item.body or any(
+            metadata[field] != old.get(field) for field in ("title", "depends_on", "repositories"))
+        moved = False
+        if position is not None:
+            siblings = [row["id"] for row in ordered_siblings(store, item_id)]
+            if not 1 <= position <= len(siblings):
+                raise LifecycleError(f"the position must be between 1 and {len(siblings)}", usage=True)
+            moved = siblings.index(item_id) != position - 1
+        if not (revises or moved or metadata != old):
+            raise NoChange(f"No change: {item_id} already has these values.")
+
+        if retyped:
+            store.set_type(item_id, item_type)
+        if revises:
+            metadata["revision"] = _revision(item) + 1
+        if moved:
+            reorder_item(store, item_id, position)
+        # The type and the order are saved above, with a new change time; a save with the old values is refused.
+        del metadata["type"], metadata["changed_at"]
+        saved = store.save(item_id, metadata, body)
+        if revises:
+            invalidate_ancestors(store, item_id)
+        return saved
 
 
 def pull_request_tree(item_id: str, items: dict[str, Item],
