@@ -50,8 +50,19 @@ app = typer.Typer(
 _NO_STORAGE = {"help", "version", "install", "auth", "config"}
 
 
+def _print_version(value: bool) -> None:
+    if value:
+        typer.echo(__version__)
+        raise typer.Exit()
+
+
 @app.callback()
-def _root(ctx: typer.Context) -> None:
+def _root(
+    ctx: typer.Context,
+    _version: bool = typer.Option(
+        False, "--version", callback=_print_version, is_eager=True, help="Print the taskman version and exit."
+    ),
+) -> None:
     """Root callback. Forces typer multi-command mode so subcommands are
     dispatched, not collapsed into a single root command. Loads ``.env`` and
     rejects wrong server settings before a command runs. With no server set, a
