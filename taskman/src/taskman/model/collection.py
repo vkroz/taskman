@@ -1,4 +1,4 @@
-"""Collection queries shared by `taskman browse` and the UI."""
+"""Collection queries of the workspace UI."""
 
 from __future__ import annotations
 

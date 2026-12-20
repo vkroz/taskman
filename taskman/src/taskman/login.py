@@ -34,7 +34,7 @@ from taskman.storage.accounts import BROWSER_SESSION, MACHINE_LOGIN, create_toke
 from taskman.storage.sql_store import SqlStore
 from taskman.storage.store import StorageConfigError
 
-# How long a personal access token of the Tokens page or of `taskman config token create` lasts.
+# How long a personal access token of the Tokens page or of `taskman auth token create` lasts.
 TOKEN_DAYS = 90
 # How long a browser session of the web UI lasts. Its cookie holds a token labeled "browser".
 SESSION_DAYS = 30
@@ -371,7 +371,7 @@ def sign_in_page(next_page: str, message: str = "") -> str:
     return page("Sign in to Taskman", (
         "<h1>Sign in to Taskman</h1>" + note +
         "<p>Paste a personal access token. Make one on the Tokens page of a browser that is signed in, "
-        "or with <b>taskman config token create NAME</b> on a computer that is logged in.</p>"
+        "or with <b>taskman auth token create NAME</b> on a computer that is logged in.</p>"
         "<form method=\"post\" action=\"/auth/web\">"
         f"<input type=\"hidden\" name=\"next\" value=\"{html.escape(next_page)}\">"
         "<p><label>Token <input type=\"password\" name=\"token\" autocomplete=\"off\" required autofocus "

@@ -6,9 +6,7 @@ The `taskman` and `tm` commands share one Python implementation. See the [projec
 uv sync --extra dev
 uv run pytest
 uv run taskman --help
-uv run taskman help
+uv run taskman guide
 ```
 
-Commands cover creation, nested planning, dependencies, execution status, shared context, attributed journals, verification and closure. All task mutations go through the CLI or the UI's shared backend. Closed tasks are immutable.
-
-`TASKMAN_TASKS_DIR` selects a shared task tree. Otherwise Taskman searches from the working directory toward the repository root. The local UI supports creation, open-task editing, eligible draft deletion, metadata queries and completed-history consolidation; agents execute work through the CLI.
+`taskman` is the CLI for agents and people. It works only through a Taskman server. `taskman task` shows the task commands. `taskmanctl` sets up and runs the server. All task mutations go through the server, from the CLI or the UI. Closed tasks are immutable.

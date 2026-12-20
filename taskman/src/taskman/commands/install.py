@@ -26,6 +26,10 @@ class Platform:
             existing = next((entry for entry in entries if entry.get("name") == "taskman"), None)
             if existing is None:
                 return False
+            if (existing.get("marketplaceSource") or {}).get("sourceType") == "git":
+                # Codex does not report the branch. Its `add` accepts the same source again and refuses another.
+                run([self.executable, "plugin", "marketplace", "add", source])
+                return True
             current = (existing.get("marketplaceSource") or {}).get("source") or existing.get("path") or existing.get("repo")
             ref = existing.get("ref") or (existing.get("marketplaceSource") or {}).get("ref")
             if ref and isinstance(current, str) and "@" not in current:
@@ -40,8 +44,8 @@ class Platform:
 
 
 PLATFORMS = {
-    "codex": Platform("codex", ("plugin", "add", "tm@taskman")),
     "claude-code": Platform("claude", ("plugin", "install", "tm@taskman", "--scope", "user")),
+    "codex": Platform("codex", ("plugin", "add", "tm@taskman")),
 }
 
 
@@ -55,21 +59,32 @@ def run(args: list[str]) -> str:
     return result.stdout
 
 
+def _choices() -> str:
+    """The supported tools, and which of them are on this computer."""
+    width = max(len(name) for name in PLATFORMS)
+    rows = [f"  {name.ljust(width)}   {'found on this computer' if shutil.which(tool.executable) else 'not found'}"
+            for name, tool in PLATFORMS.items()]
+    return "\n".join(["Choose where to install the tm plugin:", *rows, "",
+                      f"Example: taskman install {next(iter(PLATFORMS))}"])
+
+
 def install(
-    platform: list[str] | None = typer.Option(None, "--platform", help="Target platform; repeat to install into multiple hosts."),
+    tools: list[str] | None = typer.Argument(
+        None, metavar="[TOOL]...", help="claude-code or codex. Without a tool, print the supported tools."
+    ),
     source: str = typer.Option("vkroz/taskman@main", "--source", help="GitHub repository as OWNER/REPO@REF, or a local Taskman checkout."),
-    list_platforms: bool = typer.Option(False, "--list-platforms", help="Show supported installation adapters."),
 ) -> None:
-    """Install the plugin into selected platforms; the Taskman CLI is shared."""
-    if list_platforms:
-        typer.echo("\n".join(PLATFORMS))
+    """Install the tm plugin in Claude Code or Codex. Run it again to get the newest plugin.
+
+    The plugin gives the agent the skills that use Taskman. Without a tool, the command installs nothing.
+    """
+    if not tools:
+        typer.echo(_choices())
         return
-    if not platform:
-        raise typer.BadParameter("choose at least one --platform; see --list-platforms")
-    targets = list(dict.fromkeys(platform))
+    targets = list(dict.fromkeys(tools))
     for name in targets:
         if name not in PLATFORMS:
-            raise typer.BadParameter(f"unsupported platform: {name}; available: {', '.join(PLATFORMS)}")
+            raise typer.BadParameter(f"unsupported tool: {name}; supported: {', '.join(PLATFORMS)}")
         if not shutil.which(PLATFORMS[name].executable):
             raise typer.BadParameter(f"install {PLATFORMS[name].executable} before installing its Taskman plugin")
     local = Path(source).expanduser()
@@ -94,9 +109,11 @@ def install(
         adapter = PLATFORMS[name]
         if not registered[name]:
             run([adapter.executable, "plugin", "marketplace", "add", source])
-        # Local sources are read on install. Explicit refresh handles host caches.
-        if name == "claude-code" and registered[name]:
+        elif name == "claude-code":
             run([adapter.executable, "plugin", "marketplace", "update", "taskman"])
+        elif not local.exists():
+            # Codex keeps a snapshot of a Git source and reads a local source on install.
+            run([adapter.executable, "plugin", "marketplace", "upgrade", "taskman"])
         run([adapter.executable, *adapter.install_args])
         if name == "claude-code":
             # install is a no-op for an existing plugin; update is required.

@@ -6,7 +6,7 @@ token.
 
 Each token has a kind. ``taskman auth login`` makes a machine login, which
 does not expire. A person makes a personal access token on purpose, on the
-Tokens page or with ``taskman config token create``. A browser that signs in
+Tokens page or with ``taskman auth token create``. A browser that signs in
 to the workspace UI gets a browser session.
 """
 from __future__ import annotations

@@ -705,7 +705,7 @@ def test_a_damaged_login_file_is_reported(server):
     path = credentials_path()
     path.parent.mkdir(parents=True)
     path.write_text("{not json")
-    assert "Delete it and run: taskman auth login" in run("list", code=2)
+    assert "Delete it and run: taskman auth login" in run("task", "list", code=2)
 
 
 def test_the_auth_commands_report_a_damaged_login_file_in_one_line(server):
@@ -819,6 +819,6 @@ def test_a_context_of_another_backend_kind_is_refused_with_its_name(server):
     path = config_path()
     path.parent.mkdir(parents=True)
     path.write_text('current-context = "jira"\n\n[contexts."jira"]\nbackend = "jira"\nserver = "https://jira.example.com"\n')
-    output = run("list", code=2)
+    output = run("task", "list", code=2)
     assert "The context jira has the backend kind 'jira'." in output
     assert "jira" in run("config", "get-contexts")

@@ -466,7 +466,7 @@ def test_move_reports_the_lifecycle_refusal_and_changes_nothing(api, store):
     key = _create(api, "Draft", project="TM")
     before = store.get(key)
     assert "finalize" in api("/api/move", {"id": key, "status": "active"}, status=400)["error"]
-    assert "finalize the draft" in api("/api/move", {"id": key, "status": "done"}, status=400)["error"]
+    assert "Not finalized" in api("/api/move", {"id": key, "status": "done"}, status=400)["error"]
     assert "Choose the status" in api("/api/move", {"id": key, "status": "closed"}, status=400)["error"]
     assert "not found" in api("/api/move", {"id": "TM-99", "status": "active"}, status=400)["error"]
     assert store.get(key) == before

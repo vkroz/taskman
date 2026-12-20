@@ -3,7 +3,7 @@
 ``serve`` and ``token create|list|revoke`` open the database of the storage
 settings directly. They run on the machine of the server, not on the machines
 that call it. ``taskman`` never opens a database: a person manages their own
-tokens through the server with ``taskman config token`` or on the Tokens page.
+tokens through the server with ``taskman auth token`` or on the Tokens page.
 """
 from __future__ import annotations
 

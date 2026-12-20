@@ -1254,7 +1254,7 @@ def test_a_draft_tells_how_to_meet_the_definition_of_ready(chromium, rw, desktop
     review.get_by_title("Copy /tm:review TM-13").click()
     assert desktop.evaluate("window.copied") == ["/tm:review TM-13"]
     expect(_gate(desktop, "repositories", card).locator(".gate-how")).to_have_text(
-        "Add one in Repositories, or run taskman repo TM-13 ADDRESS.")
+        "Add one in Repositories, or run taskman task edit TM-13 --add-repo ADDRESS.")
     expect(_gate(desktop, "description", card).locator(".gate-how")).to_have_text("Fill in the description below.")
     expect(_gate(desktop, "title", card).locator(".gate-how")).to_have_count(0)
     # The guidance lines replace the old hint about the checklist of taskman help.

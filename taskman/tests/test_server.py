@@ -372,7 +372,9 @@ def test_a_rule_error_is_reported_and_changes_nothing(server):
     key = create(server)
     before = server.store.items()
     status, answer = run(server, "close", {"item_id": key})
-    assert status == 422 and answer["error"]["kind"] == "lifecycle" and answer["error"]["usage"] is True
+    assert status == 422 and answer["error"]["kind"] == "lifecycle" and "usage" not in answer["error"]
+    status, answer = run(server, "change", {"item_id": key, "title": " "})
+    assert status == 422 and answer["error"]["usage"] is True
     status, answer = run(server, "create", {"title": "Child", "item_type": "task", "parent_id": key})
     assert status == 422 and "usage" not in answer["error"]
     assert server.store.items() == before
@@ -484,17 +486,17 @@ def test_the_cli_edits_and_deletes_an_own_comment(remote_env):
     key = create(remote_env)
     comment = _discussion(remote_env, key)
     revision = remote_env.store.get(key).metadata["revision"]
-    assert cli("comment", key, "--edit", comment, "--body", "Clearer").strip() == f"Edited comment {comment}: {key}"
-    assert cli("record", key, "--edit", comment, "--body-file", "-", "--actor", "claude",
+    assert cli("task", "comment", key, "--edit", comment, "--body", "Clearer").strip() == f"Edited comment {comment}: {key}"
+    assert cli("task", "comment", key, "--edit", comment, "--body-file", "-", "--actor", "claude",
                input="From stdin").strip() == f"Edited comment {comment}: {key}"
     entry = remote_env.store.get(key).metadata["journal"][0]
     assert (entry["text"], entry["edited"]) == ("From stdin", True)
     assert remote_env.store.activity(key)[-1]["author"] == "claude for Vlad"
-    assert cli("comment", key, "--delete", comment).strip() == f"Deleted comment {comment}: {key}"
+    assert cli("task", "comment", key, "--delete", comment).strip() == f"Deleted comment {comment}: {key}"
     entry = remote_env.store.get(key).metadata["journal"][0]
     assert (entry["text"], entry["deleted"]) == ("", True)
     assert remote_env.store.get(key).metadata["revision"] == revision
-    assert "comment" in cli("activity", key)
+    assert "comment" in cli("task", "show", key, "--history")
 
 
 @pytest.mark.parametrize("args, message", [
@@ -518,7 +520,7 @@ def test_the_cli_refuses_a_wrong_combination_of_comment_options(remote_env, args
     key = create(remote_env)
     comment = _discussion(remote_env, key)
     journal = remote_env.store.get(key).metadata["journal"]
-    output = cli("comment", key, *[a.replace("{id}", str(comment)) for a in args], input="x", code=2)
+    output = cli("task", "comment", key, *[a.replace("{id}", str(comment)) for a in args], input="x", code=2)
     assert message in " ".join(output.split()), output
     assert remote_env.store.get(key).metadata["journal"] == journal
 

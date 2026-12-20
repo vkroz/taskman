@@ -18,11 +18,10 @@ def test_package_version_equals_pyproject_version() -> None:
     assert __version__ == PYPROJECT_VERSION
 
 
-def test_version_option_and_command_print_pyproject_version() -> None:
-    for args in (["--version"], ["version"]):
-        result = runner.invoke(app, args)
-        assert result.exit_code == 0, (args, result.output)
-        assert result.output.strip() == PYPROJECT_VERSION, args
+def test_version_option_prints_pyproject_version() -> None:
+    result = runner.invoke(app, ["--version"])
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == PYPROJECT_VERSION
 
 
 def test_version_option_works_without_a_server(tmp_path, monkeypatch) -> None:

@@ -6,7 +6,7 @@ Taskman is a general-purpose tool and the shared source of truth for development
 
 Agents execute the lifecycle through local acceptance. The UI creates and edits open work, discards eligible drafts, adds comments, sets assignees and labels, and displays hierarchy, dependencies, progress, verification, and activity. Deployment is outside this workflow.
 
-The CLI supports every operation available in the UI and installs the shared plugin through platform adapters. Open tasks may be refined to reach their agreed outcome. Closed tasks, including requirements and evidence, are immutable; subsequent changes require a new linked task. Record significant decisions, reasons, and scope refinements as comments during work; summarize them before closing.
+The CLI supports every operation available in the UI, except deletion and the advanced filters, and installs the shared plugin through platform adapters. Open tasks may be refined to reach their agreed outcome. Closed tasks, including requirements and evidence, are immutable; subsequent changes require a new linked task. Record significant decisions, reasons, and scope refinements as comments during work; summarize them before closing.
 
 ## Project Structure & Module Organization
 
@@ -34,7 +34,7 @@ uv run pytest tests/test_model_names.py -q
 uv run taskman --help           # exercise the local CLI entry point
 ```
 
-`taskman validate` checks the dependency graph of the work items on the configured server. Test plugin changes by installing the checkout through `taskman install` and starting fresh sessions in both hosts, as described in `README.md`.
+`taskman project check` checks the dependency graph of the work items on the configured server. Test plugin changes by installing the checkout through `taskman install TOOL --source PATH` and starting fresh sessions in both hosts, as described in `README.md`.
 
 ## Coding Style & Naming Conventions
 

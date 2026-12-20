@@ -152,7 +152,7 @@ def create(
         if parent.type in LEAF_TYPES:
             raise LifecycleError(
                 f"cannot add child to a {parent.type} ({parent_id}): {parent.type} = leaf invariant. "
-                f"Convert the parent first with: taskman convert {parent_id} feat"
+                f"Change the type of the parent first: taskman task edit {parent_id} --type feat"
             )
     item = store.create(
         item_type=item_type,
@@ -233,10 +233,10 @@ def finalize(store: Store, item_id: str) -> Item:
         if review and review["status"] == "fail":
             lines.append("  Fix the failed checks of the latest review, then review the item again:")
         elif review:
-            lines.append("  Review the item against the checklist of `taskman help`, then record the result:")
+            lines.append("  Review the item against the checklist of `taskman guide`, then record the result:")
         if review:
-            lines.append(f"  taskman comment {item_id} --kind review --result pass|fail --body-file FILE")
-        raise LifecycleError("\n".join(lines), usage=True)
+            lines.append(f"  taskman task comment {item_id} --kind review --result pass|fail --body-file FILE")
+        raise LifecycleError("\n".join(lines))
     metadata = copy.deepcopy(item.metadata)
     metadata["draft"] = False
     return store.save(item_id, metadata, item.body)
@@ -551,20 +551,23 @@ def close(store: Store, item_id: str) -> Item:
     if item.status == "done":
         raise NoChange(f"No change: {item_id} already done.")
     items = {other.id: other for other in store.items()}
-    gates = {gate["check"]: gate for gate in close_gates(item, items)}
-    if not gates["children"]["ok"]:
-        lines = [f"cannot close {item_id} — descendants not in done:"]
-        lines += [f"  {ref}" for ref in gates["children"]["refs"]]
-        raise LifecycleError("\n".join(lines))
     _readable(item, usage=False)
-    if item.draft:
-        raise LifecycleError("finalize the draft before closing it", usage=True)
-    if not (gates["finalized"]["ok"] and gates["dependencies"]["ok"]):
-        raise LifecycleError("item or ancestor has an unfinished dependency or is a draft", usage=True)
-    if not gates["verification"]["ok"]:
-        raise LifecycleError("record a passing verification for the current revision before closing", usage=True)
-    if not gates["summary"]["ok"]:
-        raise LifecycleError("record a summary for the current revision before closing", usage=True)
+    failed = [gate for gate in close_gates(item, items) if not gate["ok"]]
+    if failed:
+        lines = [f"cannot finish {item_id}:"]
+        for gate in failed:
+            unfinished = f": {', '.join(gate['refs'])} not done" if gate["check"] == "children" else ""
+            lines.append(f"  {gate['detail']}{unfinished}")
+        if item.draft:
+            lines.append(f"  Approve the draft first: taskman task finalize {item_id}")
+        evidence = {gate["check"] for gate in failed} & {"summary", "verification"}
+        if evidence:
+            lines.append("  Record what is missing, after the last change of the task:")
+        if "summary" in evidence:
+            lines.append(f"  taskman task comment {item_id} --kind summary --body-file FILE")
+        if "verification" in evidence:
+            lines.append(f"  taskman task comment {item_id} --kind verification --result pass --body-file FILE")
+        raise LifecycleError("\n".join(lines))
     closed = store.set_status(item_id, "done")
     invalidate_ancestors(store, item_id)
     return closed
