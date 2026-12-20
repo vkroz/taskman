@@ -4311,6 +4311,50 @@ def test_a_poll_leaves_an_empty_focused_field_in_place(rw, desktop, field, chang
     assert not [url for url in seen if url.endswith("/api/items")]
 
 
+@pytest.mark.parametrize("focus", ["row", "url", "filter"])
+def test_a_closed_item_shows_its_state_while_the_focus_is_outside_the_comments(rw, desktop, focus):
+    key = _open_task(rw)
+    _say(rw, key, "My question")
+    desktop.clock.install()
+    if focus == "row":
+        visit(desktop, rw, "/?view=backlog")
+        row(desktop, key).click()
+    else:
+        visit(desktop, rw, f"/?item={key}")
+    expect(comment_box(desktop)).to_be_visible()
+    if focus == "filter":
+        timeline_filter(desktop, "Comments").click()
+        focused = timeline_filter(desktop, "Comments")
+    else:  # the page itself puts the focus on the title
+        focused = desktop.locator("#detail-title")
+    expect(focused).to_be_focused()
+    _close(rw, key)
+    polls(desktop, 2)
+    expect(desktop.locator("#preview .comment-form")).to_have_count(0)
+    for name in ("Reply", "Edit", "Delete"):
+        expect(desktop.locator("#preview").get_by_role("button", name=name, exact=True)).to_have_count(0)
+    expect(comment_entry(desktop, "Checked.")).to_be_visible()  # the closing comment
+    expect(focused).to_be_focused()
+
+
+def test_an_empty_field_of_a_discarded_item_goes_when_it_loses_the_focus(rw, desktop):
+    key = _open_task(rw, final=False)
+    _say(rw, key, "My question")
+    desktop.clock.install()
+    visit(desktop, rw, f"/?item={key}")
+    box = comment_box(desktop).locator("textarea")
+    box.click()
+    rw.api("/api/discard", {"id": key})
+    polls(desktop, 2)
+    kept = desktop.get_by_role("region", name="Unsaved text")
+    expect(box).to_be_focused()
+    desktop.keyboard.press("Tab")  # to the kind selector of the same field
+    expect(kept).to_be_visible()
+    desktop.locator("#detail-title").focus()
+    expect(desktop.locator("#preview .comment-form")).to_have_count(0)
+    expect(kept).to_have_count(0)
+
+
 def test_a_poll_of_a_closed_item_keeps_a_selection_then_removes_the_comment_actions(rw, desktop):
     key = _open_task(rw)
     _say(rw, key, "My question")
