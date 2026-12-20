@@ -152,3 +152,23 @@ def test_a_damaged_configuration_file_is_reported_in_one_line(sqlite_db):
 ])
 def test_the_address_name_rule(url, name):
     assert name_for_address(url) == name
+
+
+def test_configure_keeps_the_entry_of_another_server_with_the_same_name(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    for port in (8080, 8081, 8082):
+        run("configure", "--server", f"http://localhost:{port}")
+    data = _file()
+    assert data["current-context"] == "local-3"
+    assert [entry["server"] for entry in data["contexts"].values()] == [f"http://localhost:{port}" for port in (8080, 8081, 8082)]
+    run("configure", "--server", "http://localhost:8080")
+    assert (_file()["current-context"], len(_file()["contexts"])) == ("local", 3)
+
+
+@pytest.mark.parametrize("url", ["https://[bad", "https://h:99999", "https://u:p@h", "https://h/?q=1", "https://h/#x"])
+def test_an_address_that_is_not_valid_is_one_line(tmp_path, monkeypatch, url):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    assert run("configure", "--server", url, code=2).startswith("Error: The Taskman server address")
+    assert not config_path().exists()
+    monkeypatch.setenv("TASKMAN_SERVER_URL", url)
+    assert "The Taskman server address" in run("auth", "status", code=1)

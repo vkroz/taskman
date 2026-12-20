@@ -161,3 +161,8 @@ def test_a_body_file_must_be_readable_utf8_text(sqlite_env, tmp_path, command) -
     path.write_bytes(b"\xff\xfe")
     assert "is not UTF-8 text" in " ".join(sql.run("task", *command, "--body-file", str(path), code=2).replace("│", " ").split())
     assert "Error" in sql.run("task", *command, "--body-file", str(tmp_path / "none.md"), code=2)
+
+
+def test_standard_input_must_be_utf8_text(sqlite_env) -> None:
+    out = sql.run("task", "new", "Foo", "--project", "TM", "--body-file", "-", code=2, input=b"\xff\xfe")
+    assert "is not UTF-8 text" in out

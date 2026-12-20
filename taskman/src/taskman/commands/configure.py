@@ -36,7 +36,12 @@ def configure(
                 raise StorageConfigError("There is no terminal to ask for the server. Run: taskman configure --server URL")
             server = typer.prompt("Server URL", default=old or None)
         url = check_server_url(server)
-        name = config.name_for_server(url) or name_for_address(url)
+        name = config.name_for_server(url)
+        if not name:  # Never replace the entry of another server.
+            name = base = name_for_address(url)
+            number = 2
+            while name in config.contexts:
+                name, number = f"{base}-{number}", number + 1
         config.contexts[name] = Context(backend="taskman", server=url)
         config.current = name
         save_config(config)

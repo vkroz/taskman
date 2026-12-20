@@ -35,7 +35,13 @@ def server_url(environ: Mapping[str, str] = os.environ) -> str:
 def check_server_url(url: str) -> str:
     """The address, when a token may go to it: over HTTPS, or to this machine only."""
     url = url.strip().rstrip("/")
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        parts.port  # an invalid port is found only when it is read
+    except ValueError as exc:
+        raise StorageConfigError(f"The Taskman server address is not valid: {exc}.") from None
+    if parts.username is not None or parts.query or parts.fragment:
+        raise StorageConfigError("The Taskman server address must not have a user name, a password, ? or #.")
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise StorageConfigError("The Taskman server address must start with http:// or https://.")
     if parts.scheme == "http" and parts.hostname not in LOCAL_HOSTS:

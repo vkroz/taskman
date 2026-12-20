@@ -99,4 +99,8 @@ def test_an_explicit_default_port_names_the_same_server(remote_env, checkout, mo
 
 def test_a_link_with_an_invalid_port_is_an_error(remote_env, checkout):
     output = run("task", "context", "http://127.0.0.1:99999/items/TM-1", code=1)
-    assert "the link has an invalid port" in output and "Traceback" not in output
+    assert "the link has an invalid address or port" in output and "Traceback" not in output
+
+
+def test_a_link_with_an_invalid_address_is_an_error(remote_env, checkout):
+    assert "invalid address or port" in run("task", "context", "http://[bad/items/TM-1", code=1)
