@@ -28,10 +28,10 @@ def invoke(*args, code: int = 0):
 
 @pytest.fixture
 def two_persons(sqlite_db):
-    """A server with Vlad, who is logged in through the current context, and Ada."""
+    """A server with Vlad, who is logged in on the saved server, and Ada."""
     running = RunningServer(sqlite_db)
     other_id, other = create_token(running.store, "Ada", "build-vm", days=90)
-    invoke("config", "set-context", "work", "--server", running.url)
+    invoke("configure", "--server", running.url)
     result = runner.invoke(app, ["auth", "login", "--with-token"], input=running.token + "\n")
     assert result.exit_code == 0, result.stderr
     yield running, other_id, other
@@ -65,9 +65,10 @@ def test_create_prints_one_token_and_list_shows_it_as_a_personal_access_token(tw
 def test_a_created_token_logs_in_another_computer_with_auth_login_with_token(two_persons, tmp_path, monkeypatch):
     server, _, _ = two_persons
     token = invoke("auth", "token", "create", "build-vm").stdout.strip()
-    # Another computer: a home folder without contexts or logins.
+    # Another computer: a home folder without a server or a login.
     monkeypatch.setenv("HOME", str(tmp_path / "other-computer"))
-    result = runner.invoke(app, ["auth", "login", "--server", server.url, "--with-token"], input=token + "\n")
+    invoke("configure", "--server", server.url)
+    result = runner.invoke(app, ["auth", "login", "--with-token"], input=token + "\n")
     assert result.exit_code == 0, result.stderr
     assert f"Logged in to {server.url} as Vlad." in result.stdout
 
@@ -93,7 +94,7 @@ def test_the_token_of_another_person_gets_the_message_of_an_unknown_id(two_perso
     assert RemoteStore(server.url, other).whoami() == "Ada"
 
 
-def test_the_commands_use_the_server_of_the_current_context(two_persons, tmp_path):
+def test_the_commands_use_the_saved_server(two_persons, tmp_path):
     server, _, _ = two_persons
 
     settings = StorageSettings("sqlite", sqlite_path=tmp_path / "second.db")
@@ -102,13 +103,12 @@ def test_the_commands_use_the_server_of_the_current_context(two_persons, tmp_pat
     conn.close()
     second = RunningServer(settings, person="Bea")
     try:
-        invoke("config", "set-context", "home", "--server", second.url)
-        invoke("config", "use-context", "home")
+        invoke("configure", "--server", second.url)
         assert runner.invoke(app, ["auth", "login", "--with-token"], input=second.token + "\n").exit_code == 0
         invoke("auth", "token", "create", "on-home")
         assert [row["label"] for row in list_tokens(second.store, "Bea")] == ["", "on-home"]
         assert "on-home" not in json.dumps(list_tokens(server.store))
-        invoke("config", "use-context", "work")
+        invoke("configure", "--server", server.url)
         assert [row["label"] for row in json.loads(invoke("auth", "token", "list", "--json").stdout)] == [""]
     finally:
         second.stop()
@@ -122,11 +122,11 @@ def test_create_needs_a_name_of_1_to_60_characters(two_persons, name):
     assert len(list_tokens(server.store, "Vlad")) == 1
 
 
-def test_the_commands_need_a_current_context_and_a_login():
+def test_the_commands_need_a_server_and_a_login():
     for args in (["list"], ["create", "x"], ["revoke", "1"]):
         error = invoke("auth", "token", *args, code=2).stderr
         assert error.startswith("Error: No Taskman server is set.") and "taskmanctl init" in error
-    invoke("config", "set-context", "work", "--server", "http://127.0.0.1:1")
+    invoke("configure", "--server", "http://127.0.0.1:1")
     assert "Not logged in to http://127.0.0.1:1" in invoke("auth", "token", "list", code=2).stderr
     save_token("http://127.0.0.1:1", "tmn_x")
     assert "Cannot reach the Taskman server" in invoke("auth", "token", "list", code=2).stderr
@@ -144,11 +144,11 @@ def test_a_refused_token_names_the_tokens_page(two_persons, monkeypatch):
 
 @pytest.fixture
 def admin_cli(sqlite_db, monkeypatch):
-    """A server whose administrator is Vlad, who is logged in through the current context, and Ada, who is not."""
+    """A server whose administrator is Vlad, who is logged in on the saved server, and Ada, who is not."""
     monkeypatch.setenv("TASKMAN_ADMINS", "vlad")
     running = RunningServer(sqlite_db)
     other_id, other = create_token(running.store, "Ada", "build-vm", days=90)
-    invoke("config", "set-context", "work", "--server", running.url)
+    invoke("configure", "--server", running.url)
     result = runner.invoke(app, ["auth", "login", "--with-token"], input=running.token + "\n")
     assert result.exit_code == 0, result.stderr
     yield running, other_id, other

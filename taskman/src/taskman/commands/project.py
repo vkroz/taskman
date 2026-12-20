@@ -11,9 +11,10 @@ import typer
 
 from taskman import lifecycle
 from taskman.commands.outcome import reported
+from taskman.commands.screens import HelpGroup
 from taskman.storage.store import open_store
 
-project_app = typer.Typer(help="Create, list and check projects.", no_args_is_help=True)
+project_app = typer.Typer(help="Create, list and check projects.", cls=HelpGroup)
 
 
 def create(

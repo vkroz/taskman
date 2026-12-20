@@ -11,4 +11,4 @@ Read the target and existing children before creating anything. Decompose the ag
 
 Each child needs acceptance criteria and an appropriate local check. Use parent links for decomposition, dependency keys for ordering, and identify work that can safely run concurrently. Keep integration and parent acceptance explicit. Do not change the product's requirements to fit the plan or implement code during planning.
 
-Persist the plan and add decision comments for material decomposition decisions. Finalize agreed items and report blockers or unresolved scope decisions.
+Persist the plan and add decision comments for material decomposition decisions. Finalize agreed items, each after a passing review comment at its current revision (the `review` skill), and report blockers or unresolved scope decisions.

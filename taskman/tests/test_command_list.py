@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from tests import sql_helpers as sql
 
 
@@ -182,3 +183,8 @@ def test_list_json_has_every_field_except_the_description_and_the_comments(sqlit
     fields = set(sql.show(key)["frontmatter"]) - {"journal"}
     assert fields <= set(row) and not {"journal", "body"} & set(row)
     assert (row["project"], row["parent_id"], row["assignee"], row["labels"]) == ("TM", None, None, [])
+
+
+@pytest.mark.parametrize("args", [("--status", "Done"), ("--type", "bogus")])
+def test_list_refuses_an_unknown_status_or_type(sqlite_env, args) -> None:
+    assert "must be one of" in sql.run("task", "list", *args, code=2)

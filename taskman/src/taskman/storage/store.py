@@ -19,18 +19,16 @@ class StorageConfigError(ValueError):
     """The configured storage backend is not supported."""
 
 
-# The two ways to start: connect to a server, or start a local one.
+# What to run first, after an install.
 SETUP_HINT = (
-    "To use a Taskman server, run `taskman auth login --server URL`, or set TASKMAN_SERVER_URL and TASKMAN_TOKEN. "
-    "To start a local Taskman server in Docker, run `taskmanctl init`."
+    "If no server is set yet, run `taskman configure`, then `taskman auth login`. "
+    "To start a local server, run `taskmanctl init`."
 )
 
 # The error of every work-item command when no server is set. The CLI works only through a server.
 NO_SERVER = (
-    "No Taskman server is set. To use a Taskman server, add a context and log in: "
-    "`taskman config set-context NAME --server URL`, then `taskman auth login`. "
-    "Or run `taskman auth login --server URL`, which does both. "
-    "To start a local Taskman server in Docker, run `taskmanctl init`."
+    "No Taskman server is set. Run `taskman configure`, then `taskman auth login`. "
+    "To start a local server, run `taskmanctl init`."
 )
 
 

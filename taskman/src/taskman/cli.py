@@ -14,7 +14,7 @@ import typer
 from taskman import __version__
 from taskman.commands.auth import auth_app
 from taskman.commands.channel import channel
-from taskman.commands.config import config_app
+from taskman.commands.configure import configure
 from taskman.commands.context import comment, context
 from taskman.commands.edit import edit
 from taskman.commands.guide import guide
@@ -92,11 +92,11 @@ project_app.command("check")(_storage_errors(check_projects))
 
 app.add_typer(task_app, name="task")
 app.add_typer(project_app, name="project")
+app.command("configure")(configure)
 app.add_typer(auth_app, name="auth")
 app.command("install")(install)
 app.command("channel")(channel)
 app.command("guide")(guide)
-app.add_typer(config_app, name="config", hidden=True)
 
 
 def main() -> None:

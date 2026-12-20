@@ -19,6 +19,8 @@ def read_body(source: str) -> str:
         return sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
     except OSError as exc:
         raise typer.BadParameter(str(exc)) from exc
+    except UnicodeDecodeError as exc:
+        raise typer.BadParameter(f"{source} is not UTF-8 text") from exc
 
 
 def comment(

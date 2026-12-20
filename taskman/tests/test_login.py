@@ -564,9 +564,15 @@ def _browser(server, google, email="ada@example.com"):
     return follow
 
 
+def login(url: str, *options: str, **kwargs) -> str:
+    """Set the server, then log in to it."""
+    run("configure", "--server", url)
+    return run("auth", "login", *options, **kwargs)
+
+
 def test_auth_login_through_the_browser_then_commands_use_the_server(login_server, google, monkeypatch):
     monkeypatch.setattr("webbrowser.open", _browser(login_server, google))
-    output = run("auth", "login", "--server", login_server.url, "--label", "laptop")
+    output = login(login_server.url, "--label", "laptop")
     assert f"Logged in to {login_server.url} as ada@example.com." in output
     path = credentials_path()
     assert stat.S_IMODE(path.stat().st_mode) == 0o600 and stat.S_IMODE(path.parent.stat().st_mode) == 0o700
@@ -575,14 +581,14 @@ def test_auth_login_through_the_browser_then_commands_use_the_server(login_serve
 
     key = new("After login")
     assert show(key)["frontmatter"]["created_by"] == "ada@example.com"
-    assert f"as ada@example.com (context local). Token from {path}" in run("auth", "status")
+    assert f"as ada@example.com. Token from {path}" in run("auth", "status")
 
 
 def test_a_new_login_revokes_the_machine_login_that_it_replaces(login_server, google, monkeypatch):
     monkeypatch.setattr("webbrowser.open", _browser(login_server, google))
-    run("auth", "login", "--server", login_server.url)
+    login(login_server.url)
     first = load_credentials()["tokens"][login_server.url]
-    output = run("auth", "login", "--server", login_server.url)
+    output = login(login_server.url)
     second = load_credentials()["tokens"][login_server.url]
     assert "Warning" not in output and first != second
     assert whoami(login_server, first) == 401 and whoami(login_server, second) == 200
@@ -596,18 +602,18 @@ def test_a_new_login_keeps_a_replaced_personal_access_token(login_server, google
     from taskman.storage.accounts import create_token
 
     _, personal = create_token(login_server.store, "ada@example.com", "build-vm", days=90)
-    run("auth", "login", "--server", login_server.url, "--with-token", input=personal + "\n")
+    login(login_server.url, "--with-token", input=personal + "\n")
     monkeypatch.setattr("webbrowser.open", _browser(login_server, google))
-    output = run("auth", "login", "--server", login_server.url)
+    output = login(login_server.url)
     assert "Warning" not in output and load_credentials()["tokens"][login_server.url] != personal
     assert whoami(login_server, personal) == 200
 
 
 def test_a_login_with_the_saved_token_again_keeps_it(login_server, google, monkeypatch):
     monkeypatch.setattr("webbrowser.open", _browser(login_server, google))
-    run("auth", "login", "--server", login_server.url)
+    login(login_server.url)
     machine = load_credentials()["tokens"][login_server.url]
-    run("auth", "login", "--server", login_server.url, "--with-token", input=machine + "\n")
+    login(login_server.url, "--with-token", input=machine + "\n")
     assert whoami(login_server, machine) == 200
 
 
@@ -617,14 +623,14 @@ def test_a_login_completes_with_a_warning_when_the_server_cannot_revoke_the_repl
     from taskman.storage.store import StorageError
 
     monkeypatch.setattr("webbrowser.open", _browser(login_server, google))
-    run("auth", "login", "--server", login_server.url)
+    login(login_server.url)
     first = load_credentials()["tokens"][login_server.url]
 
     def refuse(self):
         raise StorageError("the server failed")
 
     monkeypatch.setattr(RemoteStore, "logout", refuse)
-    output = run("auth", "login", "--server", login_server.url)
+    output = login(login_server.url)
     assert "Warning: the server did not revoke the machine login that this login replaces: the server failed" in output
     assert f"Logged in to {login_server.url} as ada@example.com." in output
     assert load_credentials()["tokens"][login_server.url] != first and whoami(login_server, first) == 200
@@ -632,30 +638,29 @@ def test_a_login_completes_with_a_warning_when_the_server_cannot_revoke_the_repl
 
 def test_a_replaced_token_that_the_server_refuses_needs_no_warning(login_server, google, monkeypatch):
     monkeypatch.setattr("webbrowser.open", _browser(login_server, google))
-    run("auth", "login", "--server", login_server.url)
+    login(login_server.url)
     run("auth", "logout")
     from taskman.storage.credentials import save_token
 
     save_token(login_server.url, "tmn_revoked_or_unknown")
-    output = run("auth", "login", "--server", login_server.url)
+    output = login(login_server.url)
     assert "Warning" not in output and f"Logged in to {login_server.url}" in output
 
 
 def test_auth_login_with_a_token_from_standard_input(server):
-    output = run("auth", "login", "--server", server.url, "--with-token", input=server.token + "\n")
+    output = login(server.url, "--with-token", input=server.token + "\n")
     assert f"as Vlad." in output and server.token not in output
     assert new("With token") == "TM-1"
 
 
 def test_auth_login_refuses_a_wrong_token_and_saves_nothing(server):
-    assert "refused the token" in run("auth", "login", "--server", server.url, "--with-token", input="tmn_bad\n", code=2)
-    assert not credentials_path().exists()
-    assert "Paste the token" in run("auth", "login", "--server", server.url, "--with-token", input="\n", code=2)
+    assert "refused the token" in login(server.url, "--with-token", input="tmn_bad\n", code=2)
+    assert "tokens" not in load_credentials() or not load_credentials()["tokens"]
+    assert "Paste the token" in login(server.url, "--with-token", input="\n", code=2)
 
 
 def test_auth_login_needs_a_safe_server_address():
-    assert "Name the server" in run("auth", "login", code=2)
-    assert "must use https://" in run("auth", "login", "--server", "http://taskman.example.com", code=2)
+    assert "Run `taskman configure`" in run("auth", "login", code=2)
 
 
 def test_auth_login_stops_when_the_browser_never_returns(login_server, monkeypatch):
@@ -663,19 +668,18 @@ def test_auth_login_stops_when_the_browser_never_returns(login_server, monkeypat
 
     monkeypatch.setattr("webbrowser.open", lambda url: True)
     monkeypatch.setattr(auth, "LOGIN_WAIT_SECONDS", 0.2)
-    assert "No login within" in run("auth", "login", "--server", login_server.url, code=1)
-    assert not credentials_path().exists()
+    assert "No login within" in login(login_server.url, code=1)
+    assert "tokens" not in load_credentials() or not load_credentials()["tokens"]
 
 
 def test_auth_logout_revokes_the_token_on_the_server(server):
-    run("auth", "login", "--server", server.url, "--with-token", input=server.token + "\n")
+    login(server.url, "--with-token", input=server.token + "\n")
     assert f"Logged out of {server.url}." in run("auth", "logout")
     assert list_tokens(server.store)[0]["revoked_at"]
     assert server.url not in load_credentials()["tokens"]
     assert "Not logged in." in run("auth", "logout")
-    # The context stays: status names its server, and a login with no options logs in to it again.
+    # The server setting stays: status names the server, and a login goes to it again.
     assert f"Not logged in to {server.url}." in run("auth", "status", code=1)
-    assert re.search(r"\* +local +taskman +http://127\.0\.0\.1:\d+ +none", run("config", "get-contexts"))
     _, again = __import__("taskman.storage.accounts", fromlist=["create_token"]).create_token(server.store, "Vlad")
     assert f"Logged in to {server.url} as Vlad." in run("auth", "login", "--with-token", input=again + "\n")
 
@@ -694,10 +698,10 @@ def test_auth_status_without_a_server_prints_the_guidance_and_no_database(sqlite
 
 
 def test_the_environment_token_wins_over_the_saved_login(server, monkeypatch):
-    run("auth", "login", "--server", server.url, "--with-token", input=server.token + "\n")
+    login(server.url, "--with-token", input=server.token + "\n")
     _, other = __import__("taskman.storage.accounts", fromlist=["create_token"]).create_token(server.store, "Ada")
     monkeypatch.setenv("TASKMAN_TOKEN", other)
-    assert "as Ada (context local). Token from TASKMAN_TOKEN." in run("auth", "status")
+    assert "as Ada. Token from TASKMAN_TOKEN." in run("auth", "status")
     assert "TASKMAN_TOKEN is still set" in run("auth", "logout")
 
 
@@ -716,10 +720,9 @@ def test_the_auth_commands_report_a_damaged_login_file_in_one_line(server):
     assert run("auth", "status", code=1) == message
     assert run("auth", "logout", code=2) == message
     assert run("auth", "login", "--with-token", input=server.token + "\n", code=2) == message
-    # The server accepts the token; the CLI cannot save it.
-    assert run("auth", "login", "--server", server.url, "--with-token", input=server.token + "\n", code=2) == message
+    assert run("configure", "--server", server.url, code=2) == message
     path.unlink()
-    assert "Logged in to" in run("auth", "login", "--server", server.url, "--with-token", input=server.token + "\n")
+    assert "Logged in to" in login(server.url, "--with-token", input=server.token + "\n")
 
 
 def test_the_auth_commands_report_a_settings_error_in_one_line(server, monkeypatch):
@@ -729,72 +732,21 @@ def test_the_auth_commands_report_a_settings_error_in_one_line(server, monkeypat
     assert run("auth", "login", "--with-token", input=server.token + "\n", code=2) == message
 
 
-def _login(url: str, token: str, *options: str) -> str:
-    return run("auth", "login", *options, *(["--server", url] if url else []), "--with-token", input=token + "\n")
+def test_auth_login_saves_the_token_and_keeps_the_server_setting(server):
+    from taskman.storage.config import config_path
 
-
-def test_auth_login_with_a_server_creates_the_context_of_the_address_and_makes_it_current(server):
-    from taskman.storage.config import config_path, load_config
-
-    output = _login(server.url, server.token)
-    assert f"Logged in to {server.url} as Vlad. The current context is local." in output
-    config = load_config()
-    assert config.current == "local" and config.contexts["local"].server == server.url
-    assert config.contexts["local"].backend == "taskman"
-    assert server.token not in config_path().read_text()
-    assert load_credentials()["tokens"] == {server.url: server.token}
-    assert load_credentials()["server"] == server.url
-
-
-def test_auth_login_uses_the_context_that_names_the_server(sqlite_db, tmp_path):
-    from taskman.storage.config import load_config
-    from taskman.storage.settings import StorageSettings
-    from taskman.storage.schema import upgrade
-    from taskman.storage.sql import connect
-
-    first = RunningServer(sqlite_db)
-    other_settings = StorageSettings("sqlite", sqlite_path=tmp_path / "other.db")
-    conn, dialect = connect(other_settings)
-    upgrade(conn, dialect)
-    conn.close()
-    second = RunningServer(other_settings, person="Ada")
-    try:
-        _login(first.url, first.token)
-        run("config", "set-context", "other", "--server", second.url)
-        assert load_config().current == "local"
-        assert "The current context is other." in _login(second.url, second.token)
-        config = load_config()
-        assert config.current == "other" and config.contexts["local"].server == first.url
-        assert load_credentials()["server"] == second.url
-
-        # A login to a second local address with no context of its own changes the server of `local`.
-        run("config", "delete-context", "other")
-        _login(second.url, second.token)
-        config = load_config()
-        assert config.current == "local" and config.contexts["local"].server == second.url
-        assert list(config.contexts) == ["local"]
-
-        # With no options, the login goes to the server of the current context.
-        assert f"Logged in to {second.url} as Ada. The current context is local." in _login("", second.token)
-        assert f"Logged in to {second.url} as Ada (context local)." in run("auth", "status")
-    finally:
-        second.stop()
-        first.stop()
-
-
-def test_auth_login_without_a_current_context_names_both_ways_to_name_a_server():
-    output = run("auth", "login", "--with-token", input="tmn_any\n", code=2)
-    assert "taskman auth login --server" in output and "taskman config set-context" in output
+    run("configure", "--server", server.url)
+    config = config_path().read_bytes()
+    assert run("auth", "login", "--with-token", input=server.token + "\n") == f"Logged in to {server.url} as Vlad.\n"
+    assert config_path().read_bytes() == config and server.token.encode() not in config
+    assert load_credentials() == {"server": server.url, "tokens": {server.url: server.token}}
 
 
 def test_a_failed_login_changes_neither_file(server):
     from taskman.storage.config import config_path
 
-    _login(server.url, server.token)
-    run("config", "set-context", "work", "--server", "https://taskman.example.com")
+    login(server.url, "--with-token", input=server.token + "\n")
     config, credentials = config_path().read_bytes(), credentials_path().read_bytes()
-    assert "refused the token" in run("auth", "login", "--server", server.url.replace("127.0.0.1", "localhost"),
-                                      "--with-token", input="tmn_bad\n", code=2)
     assert "refused the token" in run("auth", "login", "--with-token", input="tmn_bad\n", code=2)
     assert config_path().read_bytes() == config and credentials_path().read_bytes() == credentials
 
@@ -802,18 +754,18 @@ def test_a_failed_login_changes_neither_file(server):
 def test_auth_status_names_the_environment_when_it_sets_the_server(server, monkeypatch):
     from taskman.storage.config import load_config
 
-    run("config", "set-context", "work", "--server", "https://taskman.example.com")
+    run("configure", "--server", "https://taskman.example.com")
     monkeypatch.setenv("TASKMAN_SERVER_URL", server.url)
     monkeypatch.setenv("TASKMAN_TOKEN", server.token)
     assert run("auth", "status") == f"Logged in to {server.url} as Vlad (from TASKMAN_SERVER_URL). Token from TASKMAN_TOKEN.\n"
-    # A login to the server of the variable saves its token and changes no context.
+    # A login to the server of the variable saves its token and changes no setting.
     monkeypatch.delenv("TASKMAN_TOKEN")
     assert run("auth", "login", "--with-token", input=server.token + "\n") == f"Logged in to {server.url} as Vlad.\n"
-    assert load_config().current == "work" and list(load_config().contexts) == ["work"]
+    assert load_config().current_server() == "https://taskman.example.com" and len(load_config().contexts) == 1
     assert load_credentials()["tokens"] == {server.url: server.token}
 
 
-def test_a_context_of_another_backend_kind_is_refused_with_its_name(server):
+def test_a_server_of_another_backend_kind_is_refused_until_configure_replaces_it(server):
     from taskman.storage.config import config_path
 
     path = config_path()
@@ -821,4 +773,6 @@ def test_a_context_of_another_backend_kind_is_refused_with_its_name(server):
     path.write_text('current-context = "jira"\n\n[contexts."jira"]\nbackend = "jira"\nserver = "https://jira.example.com"\n')
     output = run("task", "list", code=2)
     assert "The context jira has the backend kind 'jira'." in output
-    assert "jira" in run("config", "get-contexts")
+    # `configure` replaces it.
+    run("configure", "--server", server.url)
+    assert f"Not logged in to {server.url}" in run("task", "list", code=2)

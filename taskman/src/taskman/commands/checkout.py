@@ -11,7 +11,7 @@ from taskman import lifecycle
 from taskman.storage.remote import server_url
 from taskman.storage.store import NO_SERVER
 
-_LINK = re.compile(r"^(?P<server>https?://[^/]+)/items/(?P<key>[^/?#]+)/?$")
+_LINK = re.compile(r"^(?P<server>https?://[^/]+)/items/(?P<key>[^/?#]+)/?(?:[?#].*)?$", re.IGNORECASE)
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
@@ -59,7 +59,7 @@ def _remotes() -> list[str]:
     addresses = []
     for line in output.splitlines():
         fields = line.split()
-        if len(fields) == 3 and fields[2] == "(fetch)":
+        if len(fields) >= 3 and fields[2] == "(fetch)":
             try:
                 addresses.append(lifecycle.repository_address(fields[1]))
             except lifecycle.LifecycleError:

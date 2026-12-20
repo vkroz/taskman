@@ -137,7 +137,10 @@ def create(
 ) -> Item:
     """Create a backlog draft. A child belongs to its parent's project."""
     _known_type(item_type)
-    if project is not None and not _PROJECT_KEY.match(project):
+    if not isinstance(title, str) or not title.strip() or len(title) > 200:
+        raise LifecycleError("a title has 1-200 characters", usage=True)
+    title = title.strip()
+    if project is not None and not _PROJECT_KEY.fullmatch(project):
         raise LifecycleError(
             "a project key has 2-10 uppercase letters and digits and starts with a letter", usage=True
         )
@@ -441,9 +444,12 @@ def move(store: Store, item_id: str, target_status: str) -> Item:
     if any(ancestor.status == "done" for ancestor in ancestors(items, item)):
         raise LifecycleError("closed ancestors are immutable; create a follow-up task", usage=True)
     if target_status == "active":
-        for current in [item, *ancestors(items, item)]:
-            if current.draft:
-                raise LifecycleError("finalize the item and its ancestors before starting work", usage=True)
+        chain = [item, *ancestors(items, item)]
+        drafts = [current.id for current in chain if current.draft]
+        if drafts:
+            raise LifecycleError(f"finalize the item and its ancestors before starting work. Drafts: {', '.join(drafts)}",
+                                 usage=True)
+        for current in chain:
             for dep in current.depends_on:
                 other = _require(store, dep, usage=True)
                 if other.metadata.get("status") != "done":
@@ -521,6 +527,8 @@ def close_gates(item: Item, items: dict[str, Item]) -> list[dict[str, Any]]:
         finalized = "Finalized"
     elif item.draft:
         finalized = "Not finalized (draft)"
+        if drafts[1:]:
+            finalized += f"; draft ancestor: {', '.join(drafts[1:])}"
     else:
         finalized = f"Draft ancestor: {', '.join(drafts)}"
     if closed:
@@ -716,11 +724,11 @@ _GITHUB_PULL = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.
 def pull_request_url(text: str) -> str:
     """A pull request link as Taskman stores it: an https URL with a host, without spaces or commas."""
     url = text.strip() if isinstance(text, str) else ""
-    parts = urlsplit(url)
     try:
+        parts = urlsplit(url)
         host = parts.hostname
     except ValueError:
-        host = None
+        parts, host = urlsplit(""), None
     # A comma separates the links of an activity entry; user and password do not belong in a shared link.
     if (parts.scheme != "https" or not host or parts.username is not None or len(url) > 500
             or any(char.isspace() or char == "," for char in url)):

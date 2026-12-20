@@ -23,7 +23,7 @@ def no_server(tmp_path, monkeypatch):
 
 def _assert_guidance(output: str) -> None:
     assert output.startswith("Error: No Taskman server is set.")
-    assert "taskman config set-context NAME --server URL" in output
+    assert "taskman configure" in output
     assert "taskman auth login" in output and "taskmanctl init" in output
     lowered = output.lower()
     for word in ("database", "backend", "sqlite", "postgres", "taskman_backend", "taskman_database_url", "taskman_db_"):

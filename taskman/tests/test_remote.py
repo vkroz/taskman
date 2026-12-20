@@ -178,7 +178,7 @@ def test_two_processes_in_different_directories_share_one_project(remote_env, tm
 
 def test_a_missing_token_stops_the_command(remote_env, monkeypatch):
     monkeypatch.delenv("TASKMAN_TOKEN")
-    message = f"Error: Not logged in to {remote_env.url}. Set TASKMAN_TOKEN, or run: taskman auth login --server {remote_env.url}\n"
+    message = f"Error: Not logged in to {remote_env.url}. Run `taskman auth login`.\n"
     assert run("task", "list", code=2) == message
     assert run("auth", "status", code=1) == message
 
@@ -186,7 +186,7 @@ def test_a_missing_token_stops_the_command(remote_env, monkeypatch):
 def test_a_refused_token_stops_the_command(remote_env, monkeypatch):
     monkeypatch.setenv("TASKMAN_TOKEN", "tmn_wrong")
     message = (f"Error: The Taskman server at {remote_env.url} refused the token: it is unknown, expired or revoked. "
-               f"Run: taskman auth login --server {remote_env.url}, or make a token on the Tokens page "
+               f"Run `taskman auth login`, or make a token on the Tokens page "
                f"{remote_env.url}/tokens and set TASKMAN_TOKEN to it\n")
     assert run("task", "list", code=2) == message
     assert run("task", "new", "T", "--project", "TM", code=2) == message
@@ -399,7 +399,7 @@ def test_serve_listens_on_the_port_variable_and_stops_on_sigterm(sqlite_db):
             process.kill()
 
 
-def test_a_read_command_goes_to_the_server_of_the_current_context_with_its_token(sqlite_db, tmp_path):
+def test_a_read_command_goes_to_the_saved_server_with_its_token(sqlite_db, tmp_path):
     from taskman.storage.credentials import save_token
     from taskman.storage.schema import upgrade
     from taskman.storage.settings import StorageSettings
@@ -412,19 +412,18 @@ def test_a_read_command_goes_to_the_server_of_the_current_context_with_its_token
     conn.close()
     first, second = RunningServer(sqlite_db, person="Vlad"), RunningServer(other, person="Ada")
     try:
-        run("config", "set-context", "first", "--server", first.url)
-        run("config", "set-context", "second", "--server", second.url)
+        run("configure", "--server", first.url)
         save_token(first.url, first.token)
         save_token(second.url, second.token)
 
         assert new("On the first server") == "TM-1"
         assert show("TM-1")["frontmatter"]["created_by"] == "Vlad"
-        run("config", "use-context", "second")
+        run("configure", "--server", second.url)
         assert run("task", "list") == "(no tasks)\n"
         assert new("On the second server") == "TM-1"
         assert show("TM-1")["frontmatter"]["created_by"] == "Ada"
         assert "On the second server" in run("task", "list") and "On the first server" not in run("task", "list")
-        run("config", "use-context", "first")
+        run("configure", "--server", first.url)
         assert "On the first server" in run("task", "list")
     finally:
         second.stop()

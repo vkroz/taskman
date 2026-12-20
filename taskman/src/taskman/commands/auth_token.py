@@ -12,13 +12,14 @@ from typing import Any
 
 import typer
 
+from taskman.commands.screens import HelpGroup
 from taskman.storage.accounts import KIND_NAMES
 from taskman.storage.remote import RemoteStore, open_remote_store, server_url
 from taskman.storage.store import NO_SERVER, StorageConfigError, StorageError
 
 token_app = typer.Typer(
     help="List, create and revoke your access tokens. An administrator also manages those of other people.",
-    no_args_is_help=True,
+    cls=HelpGroup,
 )
 
 

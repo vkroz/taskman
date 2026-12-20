@@ -64,6 +64,13 @@ def test_close_missing_id(sqlite_env) -> None:
     assert "not found" in sql.run("task", "done", "TM-99", code=1)
 
 
+def test_done_names_the_draft_and_its_draft_parents(sqlite_env) -> None:
+    epic = sql.new("E", "epic")
+    key = sql.new("Foo", parent=epic)
+    assert f"  Not finalized (draft); draft ancestor: {epic}\n" in sql.run("task", "done", key, code=1)
+    assert f"Drafts: {key}, {epic}" in sql.run("task", "status", key, "active", code=2)
+
+
 def test_done_names_every_check_that_fails(sqlite_env) -> None:
     dependency, key = sql.new("Dependency"), sql.new("Foo")
     sql.run("task", "edit", key, "--add-dependency", dependency)

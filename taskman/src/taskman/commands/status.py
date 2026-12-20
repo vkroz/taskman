@@ -4,10 +4,9 @@ from __future__ import annotations
 import typer
 
 from taskman import lifecycle
+from taskman.commands.list_cmd import STATUSES
 from taskman.commands.outcome import reported
 from taskman.storage.store import open_store
-
-_STATUSES = ("backlog", "active", "done")
 
 
 def status(
@@ -25,8 +24,8 @@ def status(
         item = store.get(item_id)
         typer.echo(f"{item.status} (draft)" if item.draft else item.status)
         return
-    if new_status not in _STATUSES:
-        raise typer.BadParameter(f"the status must be one of {', '.join(_STATUSES)}, got: {new_status!r}")
+    if new_status not in STATUSES:
+        raise typer.BadParameter(f"the status must be one of {', '.join(STATUSES)}, got: {new_status!r}")
     with reported():
         item = lifecycle.move(store, item_id, new_status)
     typer.echo(f"{item.id}: {item.status}")

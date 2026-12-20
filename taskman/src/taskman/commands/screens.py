@@ -14,6 +14,7 @@ Work
   project    Create, list and check projects.
 
 Setup
+  configure  Set the server that this computer uses.
   auth       Log in, log out and manage access tokens.
   install    Install the tm plugin in Claude Code and Codex.
 
@@ -24,6 +25,7 @@ Help
   guide      Explain the life cycle and the rules.
 
 Start here:
+  taskman configure
   taskman auth login
   taskman install
   taskman task list
@@ -72,13 +74,17 @@ Run taskman guide for the rules. For one command, run: taskman task COMMAND --he
 """
 
 
-class _Screen(TyperGroup):
-    """A command group whose help is a written screen. A test keeps the screen and the commands equal."""
-
-    screen = ""
+class HelpGroup(TyperGroup):
+    """A command group that prints its help and exits with code 0 when no command is given."""
 
     def parse_args(self, ctx, args):
         return super().parse_args(ctx, args or ([] if ctx.resilient_parsing else ["--help"]))
+
+
+class _Screen(HelpGroup):
+    """A command group whose help is a written screen. A test keeps the screen and the commands equal."""
+
+    screen = ""
 
     def format_help(self, ctx, formatter) -> None:
         formatter.write(self.screen)

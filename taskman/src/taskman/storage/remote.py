@@ -27,7 +27,7 @@ class TokenRefused(StorageConfigError):
 
 
 def server_url(environ: Mapping[str, str] = os.environ) -> str:
-    """The server of ``TASKMAN_SERVER_URL`` or of the current context, or an empty string when no server is set."""
+    """The server of ``TASKMAN_SERVER_URL`` or of ``taskman configure``, or an empty string when no server is set."""
     url = environ.get("TASKMAN_SERVER_URL", "").strip() or load_config(environ).current_server()
     return url.strip().rstrip("/")
 
@@ -48,7 +48,7 @@ def remote_settings(environ: Mapping[str, str] = os.environ) -> tuple[str, str]:
     url = check_server_url(server_url(environ))
     token = environ.get("TASKMAN_TOKEN", "").strip() or saved_token(url, environ)
     if not token:
-        raise StorageConfigError(f"Not logged in to {url}. Set TASKMAN_TOKEN, or run: taskman auth login --server {url}")
+        raise StorageConfigError(f"Not logged in to {url}. Run `taskman auth login`.")
     return url, token
 
 
@@ -231,7 +231,7 @@ def _raise_reported(status: int, body: bytes, url: str) -> None:
     if status == 401:
         raise TokenRefused(
             f"The Taskman server at {url} refused the token: it is unknown, expired or revoked. "
-            f"Run: taskman auth login --server {url}, or make a token on the Tokens page {url}/tokens "
+            f"Run `taskman auth login`, or make a token on the Tokens page {url}/tokens "
             "and set TASKMAN_TOKEN to it"
         )
     if kind == "lifecycle":

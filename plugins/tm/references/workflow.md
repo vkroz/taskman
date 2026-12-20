@@ -6,7 +6,7 @@ Taskman is the source of truth for work shared by Codex, Claude Code and other a
 
 Before work, run `taskman auth status`. When the project instructions or the user name a Taskman server, continue only when it prints `Logged in to` that server. Otherwise stop and report the output.
 
-The CLI works only through a Taskman server; it never opens a database. When no server is named, use the server of the current context that `taskman auth status` prints. If it reports that no server is set, or a command reports a schema error, stop and report the output to the person. A schema upgrade is an administrator task at a Taskman release. Agents use `taskman` only and never run `taskmanctl`.
+The CLI works only through a Taskman server; it never opens a database. When no server is named, use the server that `taskman auth status` prints. If it reports that no server is set, or a command reports a schema error, stop and report the output to the person. A schema upgrade is an administrator task at a Taskman release. The server setting and the login belong to the person: do not run `taskman configure` or `taskman auth login` unless the person asks. Agents use `taskman` only and never run `taskmanctl`.
 
 Items have keys such as `TM-42`: the project key, then a number. A key identifies the item and its project. Read `taskman task context KEY` before work: it includes requirements, ancestors, descendants, dependencies, comments and activity. Resolve a missing key with `taskman task list --json` (add `--project KEY` or `--search TEXT` to narrow it); ask only if the target remains ambiguous.
 
