@@ -2653,7 +2653,7 @@
       const queryKey = () => JSON.stringify(queryBody());
       let place = historyPlace(); // the place that the page shows
       let leaving = false; // the person chose to discard the text: the next popstate leaves the item
-      let question = null; // the dialog of the last Back or Forward that asked
+      let question = null; // the last dialog that asked about unsaved text
       window.addEventListener("popstate", () => {
         const steps = historyPlace() - place;
         const target = itemInURL();
@@ -2663,7 +2663,7 @@
           // Return to the entry of the item first, so the URL and the page agree while the question shows.
           history.go(-steps);
           if (question && question.open) return;
-          question = askDiscard(unsaved, target, () => {
+          askDiscard(unsaved, target, () => {
             leaving = true;
             history.go(steps);
           });
@@ -3747,7 +3747,14 @@
         dlg.dialog.addEventListener("close", () => {
           if (!left) onStay();
         });
-        return dlg.dialog;
+        question = dlg.dialog;
+      }
+      /** After a save: close the question about unsaved text when no unsaved text remains. */
+      function closeQuestion() {
+        if (!question || !question.open || unsavedField()) return;
+        question.close();
+        // When the field that had the focus is gone, the focus stays in the closed dialog or falls to the page.
+        if (document.activeElement === document.body || question.contains(document.activeElement)) leaveField();
       }
       /** Open an item: push a history entry when the item view was closed, so Back closes it. */
       async function openItem(id, { discard = false } = {}) {
@@ -3831,11 +3838,14 @@
       /** Whether a redraw loses unsaved text. A comment field keeps its text in a redraw, but a done item shows none. */
       const unsavedAtRisk = () => $$("[data-unsaved]", preview).some((field) => !field.closest(".comment-form")
         || S.detail.frontmatter.status === "done");
-      const panelBusy = () => {
+      const textSelected = () => {
         const selection = getSelection();
-        const selected = selection && !selection.isCollapsed && preview.contains(selection.anchorNode);
-        return selected || preview.contains(document.activeElement) || unsavedAtRisk();
+        return selection && !selection.isCollapsed && preview.contains(selection.anchorNode);
       };
+      const panelBusy = () => textSelected() || preview.contains(document.activeElement) || unsavedAtRisk();
+      /** Whether a redraw of the timeline disturbs the person: a text selection, or the focus in a part that it replaces. */
+      const timelineInUse = () => textSelected() || (preview.contains(document.activeElement)
+        && !!document.activeElement.closest(".comment-form, .timeline"));
       // Each fetch of the open item takes a ticket. A response with a ticket below detailFloor left before a
       // response already taken or before a field save ended, so it is dropped: it can show values before the save.
       let detailTickets = 0;
@@ -3876,8 +3886,10 @@
         if (typeof force === "function") force = force();
         if (!force && panelBusy()) {
           refreshStatusChoices(result);
-          // A closed item takes no comment: the fields without typed text go at once.
-          if (result.frontmatter.status === "done" && untouchedForms().length) drawTimeline(result);
+          // The focus, such as on the title, or typed text holds the redraw of a closed item back. Its comment actions
+          // and its empty comment fields go, unless that disturbs the person.
+          if (result.frontmatter.status === "done" && !timelineInUse()
+            && (untouchedForms().length || $(".entry-actions button", preview))) drawTimeline(result);
           return; // retried on the next poll
         }
         S.detailSig = signature;
@@ -3957,10 +3969,17 @@
         if (actions) out.push(actions);
         if (S.missing) {
           // The item is gone, but the person can still copy the typed text.
-          drawTimeline = () => {};
-          const kept = [...S.forms.values()].filter((form) => form.field.hasAttribute("data-unsaved"));
-          if (kept.length) out.push(h("section", { "aria-label": "Unsaved text" }, h("div", { class: "section-title" }, "Unsaved text"),
-            kept.map((form) => form.el)));
+          const kept = [...S.forms].filter(([, form]) => form.field.hasAttribute("data-unsaved")
+            || form.el.contains(document.activeElement)); // a focused field stays: else the next keys run shortcuts
+          const section = h("section", { "aria-label": "Unsaved text" }, h("div", { class: "section-title" }, "Unsaved text"),
+            kept.map(([, form]) => form.el));
+          drawTimeline = () => { if (!$(".comment-form", section)) section.remove(); };
+          // A field without typed text goes when it loses the focus, but not when the window does.
+          for (const [key, form] of kept) form.el.addEventListener("focusout", (event) => {
+            if (S.missing && document.hasFocus() && !form.el.contains(event.relatedTarget)
+              && !form.field.hasAttribute("data-unsaved")) closeForm(key);
+          });
+          if (kept.length) out.push(section);
           return groups();
         }
         if (d.ready_gates) out.push(readyCard(d));
@@ -4053,6 +4072,7 @@
             await save(value, self.saved);
             self.saved = value;
             self.report(null);
+            closeQuestion();
             done();
             afterFieldSave();
           } catch (failure) {
@@ -5021,7 +5041,11 @@
           field.readOnly = false;
           // A disabled control loses the focus: give it back, so that it does not fall to the page.
           if (focused && document.activeElement === document.body) self.focus();
-          if (!failure) return done(self, chosen);
+          if (!failure) {
+            const finished = done(self, chosen);
+            closeQuestion(); // done cleared or closed the field
+            return finished;
+          }
           setAttr(field, "data-unsaved", true); // a poll does not replace the kept text
           report(failure.message);
         });
@@ -5037,7 +5061,9 @@
           initialFocus: (self) => self.submitButton,
           onSubmit: async () => {
             await api("/api/comment/delete", { id, comment: e.id });
-            const shown = $$(".timeline article.entry", preview).map((entry) => entry.dataset.comment);
+            const shown = $$(".timeline article.entry", preview)
+              .filter((entry) => entry.getClientRects().length) // not the replies of a collapsed thread
+              .map((entry) => entry.dataset.comment);
             const at = shown.indexOf(String(e.id));
             dlg.close();
             const reply = S.forms.get(`reply:${e.id}`);
