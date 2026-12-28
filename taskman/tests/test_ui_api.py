@@ -182,6 +182,30 @@ def test_create_filter_and_show_a_bugfix(api):
                                       status=400)["error"]
 
 
+def test_create_a_project_without_items(api, store):
+    _create(api, "First", project="TM")
+    assert api("/api/projects", {"key": "OPS", "name": " Ops tools "}, status=201) == {"key": "OPS", "name": "Ops tools"}
+    projects = api.query(view="")["projects"]
+    assert projects[-1] == {"key": "OPS", "name": "Ops tools", "open": 0}
+    assert _create(api, "Plan", project="OPS") == "OPS-1"
+
+
+@pytest.mark.parametrize(("key", "name", "field", "text"), [
+    ("OPS", "", "name", "Enter a name."),
+    ("OPS", "   ", "name", "Enter a name."),
+    ("OPS", "x" * 201, "name", "A name has 1 to 200 characters."),
+    ("1AB", "Name", "key", "A key starts with a letter."),
+    ("A", "Name", "key", "A key has 2 to 10 letters or digits."),
+    ("ab", "Name", "key", "A key has 2 to 10 letters or digits."),
+    ("ABCDEFGHIJK", "Name", "key", "A key has 2 to 10 letters or digits."),
+    ("TM", "Again", "key", "Project TM exists."),
+])
+def test_a_refused_project_names_the_field_and_creates_nothing(api, store, key, name, field, text):
+    _create(api, "First", project="TM")
+    assert api("/api/projects", {"key": key, "name": name}, status=400) == {"error": text, "field": field}
+    assert store.projects() == [{"key": "TM", "name": "TM"}]
+
+
 def test_sort_by_type_follows_the_type_order_not_the_names(api):
     # TASKMAN-39: epic, feat, task, bugfix, as in the type filter; descending reverses it.
     keys = {kind: _create(api, kind.title(), type=kind, project="TM") for kind in ("bugfix", "task", "feat", "epic")}
@@ -210,6 +234,98 @@ def test_attention_includes_handoffs_and_items_ready_to_close(api, store):
     lifecycle.record(store, "TM-2", "decision", "Codex", "Scope changed.")  # the pass is now stale
     row = api.query()["rows"][1]
     assert (row["id"], row["verification"], row["attention"]) == ("TM-2", "stale", None)
+
+
+def test_a_discussion_comment_or_reply_keeps_a_handoff(api, store):
+    _create(api, "Handoff", project="TM")
+    lifecycle.record(store, "TM-1", "handoff", "Codex", "Next agent: continue.")
+    assert [(r["id"], r["attention"]) for r in api.query(view="attention")["rows"]] == [("TM-1", "handoff")]
+    api("/api/comment", {"id": "TM-1", "kind": "comment", "text": "Who takes this?"})
+    root = store.get("TM-1").metadata["journal"][-1]["id"]
+    api("/api/comment", {"id": "TM-1", "reply_to": root, "text": "I do."})
+    assert [(r["id"], r["attention"]) for r in api.query(view="attention")["rows"]] == [("TM-1", "handoff")]
+    api("/api/comment", {"id": "TM-1", "kind": "progress", "text": "Started."})
+    assert api.query(view="attention")["rows"] == []
+
+
+def test_comment_api_adds_comments_and_replies(api, store):
+    _create(api, "Item", project="TM")
+    revision = store.get("TM-1").metadata["revision"]
+    answer = api("/api/comment", {"id": "TM-1", "kind": "comment", "text": "Question"})
+    assert answer["ok"] is True and answer["row"]["id"] == "TM-1"
+    root = store.get("TM-1").metadata["journal"][-1]
+    assert (root["kind"], "reply_to" in root) == ("comment", False)
+    api("/api/comment", {"id": "TM-1", "reply_to": root["id"], "text": "Answer"})
+    reply = store.get("TM-1").metadata["journal"][-1]
+    assert (reply["kind"], reply["reply_to"], reply["text"]) == ("comment", root["id"], "Answer")
+    assert store.get("TM-1").metadata["revision"] == revision
+
+
+def test_comment_api_refuses_a_wrong_reply_and_stores_nothing(api, store):
+    _create(api, "Item", project="TM")
+    _create(api, "Other", project="TM")
+    lifecycle.record(store, "TM-1", "decision", "Vlad", "here")
+    lifecycle.record(store, "TM-2", "decision", "Vlad", "there")
+    own = store.get("TM-1").metadata["journal"][0]["id"]
+    foreign = store.get("TM-2").metadata["journal"][0]["id"]
+    refused = [
+        ({"reply_to": 999999}, "comment 999999 is not a comment of TM-1"),
+        ({"reply_to": foreign}, f"comment {foreign} is not a comment of TM-1"),
+        ({"reply_to": own, "kind": "decision"}, "a reply has the kind comment"),
+        ({"reply_to": own, "kind": ""}, "a reply has the kind comment"),
+        ({"reply_to": str(own)}, "reply_to must be a comment ID"),
+        ({"reply_to": True}, "reply_to must be a comment ID"),
+    ]
+    for fields, message in refused:
+        assert message in api("/api/comment", {"id": "TM-1", "text": "x", **fields}, status=400)["error"]
+    assert [e["text"] for e in store.get("TM-1").metadata["journal"]] == ["here"]
+
+
+def test_comment_edit_and_delete_routes_change_an_own_comment(api, store):
+    _create(api, "Item", project="TM")
+    api("/api/comment", {"id": "TM-1", "kind": "comment", "text": "Question"})
+    root = store.get("TM-1").metadata["journal"][-1]["id"]
+    api("/api/comment", {"id": "TM-1", "reply_to": root, "text": "Answer"})
+    revision = store.get("TM-1").metadata["revision"]
+
+    answer = api("/api/comment/edit", {"id": "TM-1", "comment": root, "text": "Better question"})
+    assert answer["ok"] is True and answer["row"]["id"] == "TM-1"
+    entry = store.get("TM-1").metadata["journal"][0]
+    assert (entry["text"], entry["edited"]) == ("Better question", True)
+    answer = api("/api/comment/delete", {"id": "TM-1", "comment": root})
+    assert answer["ok"] is True and answer["row"]["id"] == "TM-1"
+    journal = store.get("TM-1").metadata["journal"]
+    assert (journal[0]["text"], journal[0]["deleted"], journal[1]["text"]) == ("", True, "Answer")
+    assert store.get("TM-1").metadata["revision"] == revision
+    shown = api("/api/show/TM-1")
+    assert "Question" not in json.dumps(shown) and "Better question" not in json.dumps(shown)
+    assert [(a["field"], a["old"], a["new"], a["author"]) for a in store.activity("TM-1") if a["field"] == "comment"] == [
+        ("comment", f"#{root}", "edited", "Vlad"), ("comment", f"#{root}", "deleted", "Vlad")]
+
+
+def test_comment_edit_and_delete_routes_refuse_and_change_nothing(api, store):
+    _create(api, "Item", project="TM")
+    lifecycle.record(store, "TM-1", "decision", "Vlad", "Chose X.")
+    lifecycle.record(store, "TM-1", "comment", "Alice", "Alice asks")
+    lifecycle.record(store, "TM-1", "comment", "Vlad", "Gone")
+    decision, foreign, gone = (e["id"] for e in store.get("TM-1").metadata["journal"])
+    api("/api/comment/delete", {"id": "TM-1", "comment": gone})
+    journal = store.get("TM-1").metadata["journal"]
+    refused = [
+        ({"comment": decision, "text": "x"}, "has the kind decision"),
+        ({"comment": foreign, "text": "x"}, "belongs to Alice; only its owner can change it"),
+        ({"comment": gone, "text": "x"}, f"comment {gone} is deleted"),
+        ({"comment": 999999, "text": "x"}, "comment 999999 is not a comment of TM-1"),
+        ({"comment": str(decision), "text": "x"}, "Select a comment ID"),
+        ({"comment": True, "text": "x"}, "Select a comment ID"),
+        ({"comment": foreign, "text": " "}, "Enter the comment text"),
+        ({"comment": foreign}, "Enter the comment text"),
+    ]
+    for fields, message in refused:
+        assert message in api("/api/comment/edit", {"id": "TM-1", **fields}, status=400)["error"]
+        if "text" in fields and fields["text"] == "x":
+            assert message in api("/api/comment/delete", {"id": "TM-1", **fields}, status=400)["error"]
+    assert store.get("TM-1").metadata["journal"] == journal
 
 
 # ---- /api/show and GET routing -----------------------------------------------
@@ -350,7 +466,7 @@ def test_move_reports_the_lifecycle_refusal_and_changes_nothing(api, store):
     key = _create(api, "Draft", project="TM")
     before = store.get(key)
     assert "finalize" in api("/api/move", {"id": key, "status": "active"}, status=400)["error"]
-    assert "finalize the draft" in api("/api/move", {"id": key, "status": "done"}, status=400)["error"]
+    assert "Not finalized" in api("/api/move", {"id": key, "status": "done"}, status=400)["error"]
     assert "Choose the status" in api("/api/move", {"id": key, "status": "closed"}, status=400)["error"]
     assert "not found" in api("/api/move", {"id": "TM-99", "status": "active"}, status=400)["error"]
     assert store.get(key) == before

@@ -13,14 +13,14 @@ def push(*remote_refs: str, local_sha: str = SHA) -> subprocess.CompletedProcess
     return subprocess.run(["sh", str(HOOK), "origin", "url"], input=lines, capture_output=True, text=True)
 
 
-@pytest.mark.parametrize("branch", ["feat/pr-links", "bugfix/login_500", "chore/branch-and-worktree-rules", "feat/v1.2"])
+@pytest.mark.parametrize("branch", ["feat/pr-links", "bugfix/login_500", "chore/branch-and-worktree-rules", "feat/v1.2", "staging"])
 def test_pre_push_accepts_named_branches(branch):
     assert push(f"refs/heads/{branch}").returncode == 0
 
 
 @pytest.mark.parametrize(
     "branch",
-    ["claude/project-thread-7hrtea", "codex/fix", "copilot/add-theme", "gallant-kilby", "feature/x", "feat/", "feat/Upper", "staging", "main"],
+    ["claude/project-thread-7hrtea", "codex/fix", "copilot/add-theme", "gallant-kilby", "feature/x", "feat/", "feat/Upper", "main", "staging2", "feat/staging/x"],
 )
 def test_pre_push_refuses_other_branches(branch):
     result = push(f"refs/heads/{branch}")

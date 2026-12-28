@@ -74,6 +74,25 @@ def _text(field: str, value: Any) -> str | None:
     return str(value)
 
 
+def _comment_change(stored: dict[str, Any], entry: dict[str, Any]) -> str:
+    """``edited`` or ``deleted``: the change from ``stored`` to ``entry``, when the store allows it.
+
+    Only the text of a comment of kind ``comment`` changes, and only until it is deleted.
+    An edit gives a new text and the mark ``edited``. A delete empties the text and adds
+    the mark ``deleted``. Every other key keeps its value.
+    """
+    marks = ("text", "edited", "deleted")
+    same_rest = {k: v for k, v in entry.items() if k not in marks} == {
+        k: v for k, v in stored.items() if k not in marks}
+    if same_rest and stored.get("kind") == "comment" and not stored.get("deleted"):
+        text = entry.get("text")
+        if (entry.get("edited") is True and not entry.get("deleted") and isinstance(text, str) and text.strip()):
+            return "edited"
+        if entry.get("deleted") is True and text == "" and entry.get("edited") == stored.get("edited"):
+            return "deleted"
+    raise StorageError("only the text of a comment of kind comment can change, until it is deleted")
+
+
 class SqlStore:
     def __init__(self, conn: Any, dialect: Dialect, actor: str | None = None,
                  reopen: Callable[[], Any] | None = None) -> None:
@@ -90,12 +109,12 @@ class SqlStore:
         missing = [m.version for m in MIGRATIONS if m.version not in versions and m.version < version]
         if missing:
             raise StorageConfigError(
-                f"The database schema lacks version {', '.join(map(str, missing))}. Run: taskman db upgrade"
+                f"The database schema lacks version {', '.join(map(str, missing))}. Run: taskmanctl db upgrade"
             )
         if version < CURRENT_VERSION:
             raise StorageConfigError(
                 f"The database schema is at version {version}; Taskman needs version {CURRENT_VERSION}. "
-                "Run: taskman db upgrade"
+                "Run: taskmanctl db upgrade"
             )
         if version > CURRENT_VERSION:
             raise StorageConfigError(
@@ -270,6 +289,16 @@ class SqlStore:
             self._activity(row_id, "created", None, title, now)
             return self._load(row_id)[0]
 
+    def create_project(self, key: str, name: str) -> dict[str, str] | None:
+        """One statement checks and inserts, so two concurrent creates of one key give one project."""
+        with self.lock():
+            row = self._q(
+                "INSERT INTO projects (key, name, created_at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING "
+                "RETURNING key, name",
+                (key, name, _now()),
+            ).fetchone()
+        return {"key": row[0], "name": row[1]} if row else None
+
     def save(self, item_id: str, metadata: dict[str, Any], body: str) -> Item:
         with self.lock():
             row_id = self._require(item_id)
@@ -335,14 +364,24 @@ class SqlStore:
 
             journal = list(new["journal"] or [])
             stored_journal = old["journal"]
-            if journal[: len(stored_journal)] != stored_journal:
-                raise StorageError("comments cannot change or be removed")
+            if len(journal) < len(stored_journal):
+                raise StorageError("comments cannot be removed")
+            for stored_entry, entry in zip(stored_journal, journal):
+                if entry != stored_entry:
+                    change = _comment_change(stored_entry, entry)
+                    self._q(
+                        "UPDATE comments SET text = ?, edited = ?, deleted = ? WHERE id = ? AND item_id = ?",
+                        (entry["text"], int(bool(entry.get("edited"))), int(bool(entry.get("deleted"))),
+                         stored_entry["id"], row_id),
+                    )
+                    self._activity(row_id, "comment", f"#{stored_entry['id']}", change, now)
+                    changed = True
             for entry in journal[len(stored_journal):]:
                 self._q(
-                    "INSERT INTO comments (item_id, kind, result, author, text, revision, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO comments (item_id, kind, result, author, text, revision, created_at, reply_to) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (row_id, entry["kind"], entry.get("result"), entry["actor"], entry["text"],
-                     int(entry["revision"]), entry.get("at") or now),
+                     int(entry["revision"]), entry.get("at") or now, entry.get("reply_to")),
                 )
                 changed = True
 
@@ -461,14 +500,21 @@ class SqlStore:
         for item, url in self._q(f"SELECT c.item_id, c.url FROM pull_requests c {child_filter} ORDER BY c.id", params):
             pull_requests.setdefault(item, []).append(url)
         journal: dict[int, list[dict[str, Any]]] = {}
-        for item, kind, result, author, text, revision, at in self._q(
-            f"SELECT c.item_id, c.kind, c.result, c.author, c.text, c.revision, c.created_at FROM comments c "
-            f"{child_filter} ORDER BY c.id",
+        for comment_id, item, kind, result, author, text, revision, at, reply_to, edited, deleted in self._q(
+            f"SELECT c.id, c.item_id, c.kind, c.result, c.author, c.text, c.revision, c.created_at, c.reply_to, "
+            f"c.edited, c.deleted FROM comments c {child_filter} ORDER BY c.id",
             params,
         ):
-            entry = {"kind": kind, "actor": author, "at": at, "text": text, "revision": revision}
+            entry = {"id": comment_id, "kind": kind, "actor": author, "at": at, "text": text, "revision": revision}
             if result is not None:
                 entry["result"] = result
+            if reply_to is not None:
+                entry["reply_to"] = reply_to
+            # Only a changed comment has these keys.
+            if edited:
+                entry["edited"] = True
+            if deleted:
+                entry["deleted"] = True
             journal.setdefault(item, []).append(entry)
         return [self._item(row, deps, labels, repositories, pull_requests, journal) for row in rows]
 

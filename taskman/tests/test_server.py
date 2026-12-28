@@ -91,7 +91,8 @@ def test_a_person_lists_only_their_own_tokens_without_values(server):
     status, answer = call(server, "GET", "/api/v1/tokens")
     assert status == 200
     assert [row["id"] for row in answer["tokens"]] == [server.token_id, second_id]
-    assert set(answer["tokens"][1]) == {"id", "label", "created_at", "expires_at", "last_used_at", "revoked_at"}
+    assert set(answer["tokens"][1]) == {"id", "label", "kind", "created_at", "expires_at", "last_used_at", "revoked_at"}
+    assert answer["tokens"][1]["kind"] == "personal_access_token"
     assert answer["tokens"][1]["label"] == "laptop" and answer["tokens"][1]["revoked_at"] is None
     assert answer["tokens"][0]["last_used_at"] and answer["tokens"][0]["expires_at"] is None
     text = json.dumps(answer)
@@ -127,11 +128,190 @@ def test_nobody_revokes_the_token_of_another_person(server):
     # Another person's token and a token that does not exist get the same answer.
     assert (status, answer["error"]["message"]) == (404, f"no active token of yours has the ID {other_id}")
     assert unknown[0] == 404 and unknown[1]["error"]["message"] == "no active token of yours has the ID 999999"
-    assert call(server, "GET", "/api/v1/whoami", token=other) == (200, {"person": "Ada"})
+    assert call(server, "GET", "/api/v1/whoami", token=other)[1]["person"] == "Ada"
     assert list_tokens(server.store, "Ada")[0]["revoked_at"] is None
     assert call(server, "POST", f"/api/v1/tokens/{other_id}/revoke", {}, token=None)[0] == 401
     assert call(server, "POST", f"/api/v1/tokens/{other_id}/revoke", {}, token="tmn_wrong")[0] == 401
     assert call(server, "POST", "/api/v1/tokens/x/revoke", {})[0] == 404
+
+
+def test_a_person_creates_a_personal_access_token_that_expires_after_90_days(server):
+    status, answer = call(server, "POST", "/api/v1/tokens", {"name": "  build-vm  "})
+    assert status == 200
+    token = answer.pop("token")
+    assert token.startswith("tmn_")
+    assert (answer["label"], answer["kind"], answer["revoked_at"]) == ("build-vm", "personal_access_token", None)
+    life = datetime.fromisoformat(answer["expires_at"]) - datetime.fromisoformat(answer["created_at"])
+    assert life == timedelta(days=90)
+    # The new token stands for the caller, and the list never gives its value again.
+    assert call(server, "GET", "/api/v1/whoami", token=token)[1]["person"] == "Vlad"
+    listed = call(server, "GET", "/api/v1/tokens")[1]["tokens"]
+    assert listed[-1] | {"last_used_at": None} == answer and listed[-1]["last_used_at"] and token not in json.dumps(listed)
+
+
+@pytest.mark.parametrize("payload", [{}, {"name": ""}, {"name": "   "}, {"name": "x" * 61}, {"name": 7}])
+def test_a_token_needs_a_name_of_1_to_60_characters(server, payload):
+    status, answer = call(server, "POST", "/api/v1/tokens", payload)
+    assert status == 400 and answer["error"]["message"] == "a token name has 1 to 60 characters"
+    assert [row["id"] for row in list_tokens(server.store)] == [server.token_id]
+
+
+def test_a_token_is_created_only_with_a_valid_token(server):
+    for token in (None, "tmn_wrong"):
+        assert call(server, "POST", "/api/v1/tokens", {"name": "x"}, token=token)[0] == 401
+    revoke_token(server.store, server.token_id)
+    assert call(server, "POST", "/api/v1/tokens", {"name": "x"})[0] == 401
+    assert [row["id"] for row in list_tokens(server.store)] == [server.token_id]
+
+
+# ---- administrators ---------------------------------------------------------
+
+
+@pytest.fixture
+def admin_server(sqlite_db, monkeypatch):
+    """A server whose administrators are Vlad and ops, written with other case and spaces. Ada is no administrator."""
+    from tests.conftest import RunningServer
+
+    monkeypatch.setenv("TASKMAN_ADMINS", "  VLAD , Ops@Example.com,")
+    running = RunningServer(sqlite_db)
+    running.ada_id, running.ada = create_token(running.store, "Ada", "build-vm", days=90)
+    yield running
+    running.stop()
+
+
+def _tokens_and_people(store):
+    """The tokens, without the time of their last use, and the persons."""
+    tokens = [row | {"last_used_at": None} for row in list_tokens(store)]
+    return tokens, store.conn.execute("SELECT name FROM persons ORDER BY name").fetchall()
+
+
+def test_an_administrator_lists_each_person_and_each_token_without_secrets(admin_server):
+    create_token(admin_server.store, "ops@example.com")  # then revoked: a person can have only revoked tokens
+    revoke_token(admin_server.store, list_tokens(admin_server.store, "ops@example.com")[0]["id"])
+    admin_server.store.conn.execute("INSERT INTO persons (name, created_at) VALUES ('Bo', '2026-12-01T00:00:00+00:00')")
+    status, answer = call(admin_server, "GET", "/api/v1/admin/tokens")
+    assert status == 200
+    people = {entry["person"]: entry["tokens"] for entry in answer["people"]}
+    assert set(people) == {"Ada", "Bo", "Vlad", "ops@example.com"}
+    assert people["Bo"] == []
+    assert [row["id"] for row in people["Vlad"]] == [admin_server.token_id]
+    assert [row["label"] for row in people["Ada"]] == ["build-vm"]
+    assert people["ops@example.com"][0]["revoked_at"]
+    assert set(people["Ada"][0]) == {"id", "label", "kind", "created_at", "expires_at", "last_used_at", "revoked_at"}
+    text = json.dumps(answer)
+    hashes = [row[0] for row in admin_server.store.conn.execute("SELECT token_hash FROM tokens").fetchall()]
+    for secret in [admin_server.token, admin_server.ada, *hashes]:
+        assert secret not in text
+
+
+def test_an_administrator_issues_a_90_day_token_that_works_at_once_and_is_shown_one_time(admin_server):
+    status, answer = call(admin_server, "POST", "/api/v1/admin/tokens", {"person": " Ada ", "label": "ci"})
+    assert status == 200
+    token = answer.pop("token")
+    assert (answer["person"], answer["label"], answer["kind"]) == ("Ada", "ci", "personal_access_token")
+    life = datetime.fromisoformat(answer["expires_at"]) - datetime.fromisoformat(answer["created_at"])
+    assert life == timedelta(days=90)
+    assert call(admin_server, "GET", "/api/v1/whoami", token=token)[1]["person"] == "Ada"
+    # Ada sees it on her own list, and no list shows its value again.
+    assert answer["id"] in [row["id"] for row in call(admin_server, "GET", "/api/v1/tokens", token=token)[1]["tokens"]]
+    assert token not in json.dumps(call(admin_server, "GET", "/api/v1/admin/tokens")[1])
+
+
+def test_an_administrator_issues_a_token_for_a_new_name_and_adds_the_person(admin_server):
+    status, answer = call(admin_server, "POST", "/api/v1/admin/tokens", {"person": "ben@example.com"})
+    assert status == 200 and answer["label"] == "" and answer["person"] == "ben@example.com"
+    assert call(admin_server, "GET", "/api/v1/whoami", token=answer["token"])[1]["person"] == "ben@example.com"
+    people = [entry["person"] for entry in call(admin_server, "GET", "/api/v1/admin/tokens")[1]["people"]]
+    assert "ben@example.com" in people
+
+
+@pytest.mark.parametrize("payload, message", [
+    ({}, "a person name has 1 to 60 characters"),
+    ({"person": "  "}, "a person name has 1 to 60 characters"),
+    ({"person": "x" * 61}, "a person name has 1 to 60 characters"),
+    ({"person": 7}, "a person name has 1 to 60 characters"),
+    ({"person": "Ada", "label": "x" * 61}, "a token label has 0 to 60 characters"),
+    ({"person": "Ada", "label": 7}, "a token label has 0 to 60 characters"),
+])
+def test_an_issued_token_needs_a_valid_person_and_label(admin_server, payload, message):
+    before = _tokens_and_people(admin_server.store)
+    status, answer = call(admin_server, "POST", "/api/v1/admin/tokens", payload)
+    assert (status, answer["error"]["message"]) == (400, message)
+    assert _tokens_and_people(admin_server.store) == before
+
+
+def test_an_administrator_revokes_any_token_and_it_is_refused_at_once(admin_server):
+    _, session = create_token(admin_server.store, "Ada", "browser", 30, "browser_session")
+    session_id = list_tokens(admin_server.store, "Ada")[-1]["id"]
+    for token_id, token in ((admin_server.ada_id, admin_server.ada), (session_id, session)):
+        assert call(admin_server, "GET", "/api/v1/whoami", token=token)[0] == 200
+        assert call(admin_server, "POST", f"/api/v1/admin/tokens/{token_id}/revoke", {}) == (200, {"revoked": token_id})
+        assert call(admin_server, "GET", "/api/v1/whoami", token=token)[0] == 401
+    revoked_at = list_tokens(admin_server.store, "Ada")[0]["revoked_at"]
+    for token_id in (admin_server.ada_id, 999999):
+        status, answer = call(admin_server, "POST", f"/api/v1/admin/tokens/{token_id}/revoke", {})
+        assert (status, answer["error"]["message"]) == (404, f"no active token has the ID {token_id}")
+    assert list_tokens(admin_server.store, "Ada")[0]["revoked_at"] == revoked_at
+
+
+def _admin_calls(server, token_id):
+    return [
+        call(server, "GET", "/api/v1/admin/tokens", token=server.caller),
+        call(server, "POST", "/api/v1/admin/tokens", {"person": "Eve"}, token=server.caller),
+        call(server, "POST", f"/api/v1/admin/tokens/{token_id}/revoke", {}, token=server.caller),
+    ]
+
+
+def test_a_person_who_is_no_administrator_gets_403_and_changes_nothing(admin_server):
+    admin_server.caller = admin_server.ada
+    before = _tokens_and_people(admin_server.store)
+    for status, answer in _admin_calls(admin_server, admin_server.token_id):
+        assert status == 403
+        assert answer["error"] == {"kind": "authorization",
+                                   "message": "Only an administrator can manage the tokens of other people."}
+    assert _tokens_and_people(admin_server.store) == before
+    assert call(admin_server, "GET", "/api/v1/whoami")[0] == 200
+
+
+@pytest.mark.parametrize("caller", [None, "tmn_wrong"])
+def test_an_administrator_function_without_a_valid_token_gets_401(admin_server, caller):
+    admin_server.caller = caller
+    before = _tokens_and_people(admin_server.store)
+    assert [status for status, _ in _admin_calls(admin_server, admin_server.ada_id)] == [401, 401, 401]
+    assert _tokens_and_people(admin_server.store) == before
+
+
+@pytest.mark.parametrize("value", [None, "", " , "])
+def test_without_administrators_each_administrator_function_gets_403(sqlite_db, monkeypatch, value):
+    from tests.conftest import RunningServer
+
+    if value is not None:
+        monkeypatch.setenv("TASKMAN_ADMINS", value)
+    running = RunningServer(sqlite_db)
+    try:
+        running.caller = running.token
+        other_id, _ = create_token(running.store, "Ada", days=90)
+        before = _tokens_and_people(running.store)
+        assert [status for status, _ in _admin_calls(running, other_id)] == [403, 403, 403]
+        assert _tokens_and_people(running.store) == before
+        assert call(running, "GET", "/api/v1/whoami")[1]["admin"] is False
+    finally:
+        running.stop()
+
+
+def test_whoami_tells_whether_the_person_is_an_administrator(admin_server):
+    assert call(admin_server, "GET", "/api/v1/whoami")[1]["admin"] is True
+    assert call(admin_server, "GET", "/api/v1/whoami", token=admin_server.ada)[1]["admin"] is False
+    # The list matches the name without case and spaces: "Ops@Example.com" names ops@example.com.
+    _, ops = create_token(admin_server.store, "ops@example.com")
+    assert call(admin_server, "GET", "/api/v1/whoami", token=ops)[1]["admin"] is True
+
+
+def test_the_administrator_list_ignores_case_and_spaces():
+    from taskman.login import admin_names
+
+    assert admin_names({"TASKMAN_ADMINS": " Ana@Example.com ,ben, ,"}) == {"ana@example.com", "ben"}
+    assert admin_names({}) == frozenset() and admin_names({"TASKMAN_ADMINS": " "}) == frozenset()
 
 
 # ---- reads ----------------------------------------------------------------
@@ -147,8 +327,11 @@ def test_reads_return_items_order_projects_document_and_activity(server):
     assert call(server, "GET", f"/api/v1/items/{key}/activity")[1]["activity"][0]["field"] == "created"
 
 
-def test_whoami_names_the_person_of_the_token(server):
-    assert call(server, "GET", "/api/v1/whoami") == (200, {"person": "Vlad"})
+def test_whoami_names_the_person_and_the_kind_of_the_token(server):
+    assert call(server, "GET", "/api/v1/whoami") == (
+        200, {"person": "Vlad", "admin": False, "token": {"id": server.token_id, "kind": "personal_access_token"}})
+    machine_id, machine = create_token(server.store, "Vlad", "laptop", kind="machine_login")
+    assert call(server, "GET", "/api/v1/whoami", token=machine)[1]["token"] == {"id": machine_id, "kind": "machine_login"}
     assert call(server, "GET", "/api/v1/whoami", token=None)[0] == 401
 
 
@@ -189,7 +372,9 @@ def test_a_rule_error_is_reported_and_changes_nothing(server):
     key = create(server)
     before = server.store.items()
     status, answer = run(server, "close", {"item_id": key})
-    assert status == 422 and answer["error"]["kind"] == "lifecycle" and answer["error"]["usage"] is True
+    assert status == 422 and answer["error"]["kind"] == "lifecycle" and "usage" not in answer["error"]
+    status, answer = run(server, "change", {"item_id": key, "title": " "})
+    assert status == 422 and answer["error"]["usage"] is True
     status, answer = run(server, "create", {"title": "Child", "item_type": "task", "parent_id": key})
     assert status == 422 and "usage" not in answer["error"]
     assert server.store.items() == before
@@ -209,6 +394,137 @@ def test_an_edit_needs_no_reason(server):
     assert not server.store.get(key).metadata.get("journal")
 
 
+def test_a_change_of_several_parts_is_one_call(server):
+    key = create(server)
+    status, answer = run(server, "change", {"item_id": key, "title": "Renamed", "add_labels": ["ui"]}, actor="claude")
+    assert status == 200 and answer["item"]["metadata"]["title"] == "Renamed"
+    assert {entry["author"] for entry in server.store.activity(key)[-2:]} == {"claude for Vlad"}
+    status, answer = run(server, "change", {"item_id": key, "title": "Renamed"})
+    assert status == 200 and "No change" in answer["no_change"]
+    status, answer = run(server, "change", {"item_id": key, "title": "Lost", "add_dependencies": ["TM-99"]})
+    assert status == 422 and "not found" in answer["error"]["message"]
+    assert server.store.get(key).title == "Renamed"
+    status, answer = run(server, "change", {"item_id": key, "status": "done"})
+    assert status == 400 and answer["error"]["message"] == "unknown argument: status"
+
+
+def _discussion(server, key: str, text: str = "A question", actor: str = "", token: str | None = "") -> int:
+    """A comment of kind comment. Without ``actor``, its author is the person of the token."""
+    status, answer = run(server, "record", {"item_id": key, "kind": "comment", "actor": actor, "text": text},
+                         token=token)
+    assert status == 200, answer
+    return answer["item"]["metadata"]["journal"][-1]["id"]
+
+
+def test_the_owner_edits_a_comment_and_another_person_is_refused(server):
+    key = create(server)
+    own = _discussion(server, key)
+    by_agent = _discussion(server, key, actor="claude")
+    _, bob = create_token(server.store, "Bob")
+    bobs = _discussion(server, key, "Bob asks", token=bob)
+    assert [e["actor"] for e in server.store.get(key).metadata["journal"]] == ["Vlad", "claude for Vlad", "Bob"]
+
+    status, answer = run(server, "edit_comment", {"item_id": key, "comment_id": own, "text": "Clearer"})
+    assert status == 200, answer
+    entry = answer["item"]["metadata"]["journal"][0]
+    assert (entry["text"], entry["edited"]) == ("Clearer", True)
+    change = server.store.activity(key)[-1]
+    assert (change["field"], change["old"], change["new"], change["author"]) == ("comment", f"#{own}", "edited", "Vlad")
+    # A comment that an agent added for Vlad is Vlad's, with or without an agent name.
+    assert run(server, "edit_comment", {"item_id": key, "comment_id": by_agent, "text": "By Vlad"})[0] == 200
+    status, _ = run(server, "delete_comment", {"item_id": key, "comment_id": by_agent}, actor="codex")
+    assert status == 200 and server.store.activity(key)[-1]["author"] == "codex for Vlad"
+
+    journal = server.store.get(key).metadata["journal"]
+    for operation, arguments in (("edit_comment", {"text": "Mine now"}), ("delete_comment", {})):
+        # Another person's token is refused, whatever actor name it gives.
+        for actor in (None, "Vlad", "x for Vlad"):
+            status, answer = run(server, operation, {"item_id": key, "comment_id": own, **arguments}, actor=actor,
+                                 token=bob)
+            assert status == 422, answer
+            assert answer["error"]["message"] == f"comment {own} belongs to Vlad; only its owner can change it"
+        status, answer = run(server, operation, {"item_id": key, "comment_id": bobs, **arguments})
+        assert status == 422 and "belongs to Bob" in answer["error"]["message"]
+    assert server.store.get(key).metadata["journal"] == journal
+
+
+def test_the_server_refuses_a_comment_change_by_kind_status_and_deletion(server):
+    key = create(server)
+    run(server, "record", {"item_id": key, "kind": "decision", "actor": "Vlad", "text": "Chose X."})
+    decision = server.store.get(key).metadata["journal"][-1]["id"]
+    comment = _discussion(server, key)
+    for operation, arguments in (("edit_comment", {"text": "x"}), ("delete_comment", {})):
+        status, answer = run(server, operation, {"item_id": key, "comment_id": decision, **arguments})
+        assert status == 422 and "has the kind decision" in answer["error"]["message"]
+    assert run(server, "delete_comment", {"item_id": key, "comment_id": comment})[0] == 200
+    for operation, arguments in (("edit_comment", {"text": "x"}), ("delete_comment", {})):
+        status, answer = run(server, operation, {"item_id": key, "comment_id": comment, **arguments})
+        assert status == 422 and answer["error"]["message"] == f"comment {comment} is deleted"
+    status, answer = run(server, "record", {"item_id": key, "kind": "comment", "actor": "Vlad", "text": "Late",
+                                            "reply_to": comment})
+    assert status == 422 and "is deleted and has no replies" in answer["error"]["message"]
+    status, answer = run(server, "edit_comment", {"item_id": key, "comment_id": "1", "text": "x"})
+    assert status == 400 and "comment_id" in answer["error"]["message"]
+
+    done = create(server, "Done")
+    closing = _discussion(server, done)
+    server.store.actor = "Vlad"
+    from tests import ready
+    from taskman import lifecycle
+    ready.finalize(server.store, done)
+    for kind, result in (("summary", None), ("verification", "pass")):
+        lifecycle.record(server.store, done, kind, "Vlad", kind, result)
+    lifecycle.close(server.store, done)
+    for operation, arguments in (("edit_comment", {"text": "x"}), ("delete_comment", {})):
+        status, answer = run(server, operation, {"item_id": done, "comment_id": closing, **arguments})
+        assert status == 422 and "closed items are immutable" in answer["error"]["message"]
+
+
+def test_the_cli_edits_and_deletes_an_own_comment(remote_env):
+    from tests.sql_helpers import run as cli
+
+    key = create(remote_env)
+    comment = _discussion(remote_env, key)
+    revision = remote_env.store.get(key).metadata["revision"]
+    assert cli("task", "comment", key, "--edit", comment, "--body", "Clearer").strip() == f"Edited comment {comment}: {key}"
+    assert cli("task", "comment", key, "--edit", comment, "--body-file", "-", "--actor", "claude",
+               input="From stdin").strip() == f"Edited comment {comment}: {key}"
+    entry = remote_env.store.get(key).metadata["journal"][0]
+    assert (entry["text"], entry["edited"]) == ("From stdin", True)
+    assert remote_env.store.activity(key)[-1]["author"] == "claude for Vlad"
+    assert cli("task", "comment", key, "--delete", comment).strip() == f"Deleted comment {comment}: {key}"
+    entry = remote_env.store.get(key).metadata["journal"][0]
+    assert (entry["text"], entry["deleted"]) == ("", True)
+    assert remote_env.store.get(key).metadata["revision"] == revision
+    assert "comment" in cli("task", "show", key, "--history")
+
+
+@pytest.mark.parametrize("args, message", [
+    (["--edit", "{id}", "--body", "x", "--kind", "comment"], "--edit takes no --kind"),
+    (["--edit", "{id}", "--body", "x", "--kind", ""], "--edit takes no --kind"),
+    (["--delete", "{id}", "--kind", "comment"], "--delete takes no --kind"),
+    (["--edit", "{id}", "--body", "x", "--result", "pass"], "--edit takes no --result"),
+    (["--delete", "{id}", "--result", "pass"], "--delete takes no --result"),
+    (["--edit", "{id}", "--body", "x", "--reply-to", "{id}"], "--edit takes no --reply-to"),
+    (["--delete", "{id}", "--reply-to", "{id}"], "--delete takes no --reply-to"),
+    (["--edit", "{id}", "--delete", "{id}", "--body", "x"], "give --edit or --delete, not both"),
+    (["--delete", "{id}", "--body", "x"], "--delete takes no --body or --body-file"),
+    (["--delete", "{id}", "--body-file", "-"], "--delete takes no --body or --body-file"),
+    (["--edit", "{id}"], "exactly one of --body and --body-file"),
+    (["--edit", "{id}", "--body", "  "], "entry must not be empty"),
+], ids=["edit-kind", "edit-empty-kind", "delete-kind", "edit-result", "delete-result", "edit-reply",
+        "delete-reply", "both", "delete-body", "delete-body-file", "edit-no-text", "edit-empty"])
+def test_the_cli_refuses_a_wrong_combination_of_comment_options(remote_env, args, message):
+    from tests.sql_helpers import run as cli
+
+    key = create(remote_env)
+    comment = _discussion(remote_env, key)
+    journal = remote_env.store.get(key).metadata["journal"]
+    output = cli("task", "comment", key, *[a.replace("{id}", str(comment)) for a in args], input="x", code=2)
+    assert message in " ".join(output.split()), output
+    assert remote_env.store.get(key).metadata["journal"] == journal
+
+
 def test_reorder_returns_the_new_order(server):
     first, second = create(server, "First"), create(server, "Second")
     assert run(server, "reorder_item", {"item_id": second, "position": 1}) == (200, {"order": [second, first]})
@@ -220,6 +536,30 @@ def test_discard_returns_no_item(server):
     key = create(server)
     assert run(server, "discard", {"item_id": key}) == (200, {})
     assert server.store.items() == []
+
+
+def test_record_passes_reply_to_through_the_operation_and_the_remote_store(server):
+    from taskman import lifecycle
+    from taskman.storage.remote import RemoteStore
+
+    key = create(server)
+    # A client without replies sends no reply_to.
+    status, answer = run(server, "record", {"item_id": key, "kind": "comment", "actor": "Codex", "text": "Question"})
+    assert status == 200, answer
+    root = answer["item"]["metadata"]["journal"][-1]["id"]
+    status, answer = run(server, "record", {"item_id": key, "kind": None, "actor": "Codex", "text": "Answer",
+                                            "reply_to": root})
+    assert status == 200, answer
+    reply = answer["item"]["metadata"]["journal"][-1]
+    assert (reply["kind"], reply["reply_to"]) == ("comment", root)
+    assert run(server, "record", {"item_id": key, "kind": None, "actor": "Codex", "text": "x",
+                                  "reply_to": "1"}) == (400, {"error": {"kind": "request", "message":
+                                                                        "wrong type for argument: reply_to"}})
+    remote = RemoteStore(server.url, server.token)
+    item = lifecycle.record(remote, key, None, "Codex", "Again", reply_to=reply["id"])
+    assert (item.metadata["journal"][-1]["kind"], item.metadata["journal"][-1]["reply_to"]) == ("comment", root)
+    stored = server.store.get(key).metadata["journal"]
+    assert [(e["text"], e.get("reply_to")) for e in stored] == [("Question", None), ("Answer", root), ("Again", root)]
 
 
 @pytest.mark.parametrize(

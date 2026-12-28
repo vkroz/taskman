@@ -19,8 +19,9 @@ A project holds the work items of one product or repository. One database holds 
 Work is centered on items, not on repositories (decision M5). A command that names an item key, such as `TM-42`, finds the item and its project from the key. No setting selects a project.
 
 - A new top-level item needs `--project KEY`. A new child gets the project of its parent.
-- Taskman creates a project the first time `new --project` names an unknown key.
-- `list`, `ready`, `search`, `browse` and the UI show the items of all projects. `--project KEY` limits them to one project. The UI has a project filter.
+- Taskman creates a project the first time `task new --project` names an unknown key.
+- A project can exist without items. `taskman project create KEY --name NAME` and the "+" at the Projects heading of the UI sidebar create a project with a name and no items. An existing key is refused.
+- `task list` and the UI show the items of all projects. `--project KEY` limits them to one project. The UI has a project filter.
 
 ### Work item
 
@@ -30,8 +31,8 @@ Work is centered on items, not on repositories (decision M5). A command that nam
 | type | `epic`, `feat`, `task` or `bugfix`. A `bugfix` is a task that fixes a bug. |
 | title | 1 to 200 characters. |
 | description | Markdown text. This is the requirements text. It replaces the file body. |
-| status | `backlog`, `active` or `done`. `done` means the item is complete. Status is a field of the item: `move` and `close` change its value. Nothing moves between tables. |
-| draft | True when the item is new. `finalize` sets it to false. |
+| status | `backlog`, `active` or `done`. `done` means the item is complete. Status is a field of the item: `task status` and `task done` change its value. |
+| draft | True when the item is new. `task finalize` sets it to false. |
 | parent | A work item in the same project, or none. A `task` or `bugfix` has no children. |
 | rank | The position among siblings. Lower rank shows first. The top-level items of one project are siblings. |
 | revision | An integer that starts at 0. See "Revision". |
@@ -48,14 +49,16 @@ A comment replaces a journal entry.
 
 | Field | Rule |
 | --- | --- |
-| kind | `decision`, `progress`, `handoff`, `summary`, `verification` or `review`. |
+| id | An integer that Taskman gives the comment. It is unique across all items and does not change. |
+| kind | `comment`, `decision`, `progress`, `handoff`, `summary`, `verification` or `review`. A `comment` is a discussion comment or a reply. |
 | result | A `verification` comment has `pass`, `fail` or `blocked`. A `review` comment has `pass` or `fail`. Other comments have no result. |
-| author | 1 to 100 characters: the `--actor` value. Without it, the person of the token on a server, or the git `user.name` with a local database (decision M1). |
-| text | Markdown text. It must not be empty. |
+| author | 1 to 100 characters: the `--actor` value. Without it, the person of the token (decision M1). |
+| text | Markdown text. It must not be empty, except on a deleted comment, which has an empty text. |
 | revision | The item revision when Taskman stored the comment. |
 | created | The time of the comment. |
+| reply_to | Only on a reply: the `id` of the first comment of its thread, on the same item. A reply has the kind `comment`. It can answer a comment of any kind. A reply to a reply joins the thread of the first comment, so threads have one level. |
 
-Nobody can change or delete a comment. A comment is evidence.
+Only a comment of kind `comment` can change, replies included. Its owner can edit or delete it while the item is not done. The owner is the person of the token that added it: the author is `<person>` or `NAME for <person>`. Only a request with that person's token can change it, with or without `--actor`. An edit replaces the text and marks the comment `edited`. A delete empties the text and marks the comment `deleted`; the comment keeps its ID, its place and its replies. A deleted comment does not change again. A reply to a deleted comment is allowed only while it has replies. An edit or a delete changes no revision of the item, of an ancestor or of the comment. Comments of the other kinds are evidence: nobody can change or delete them.
 
 ### Dependency link
 
@@ -68,23 +71,25 @@ Taskman writes one activity entry for each change to a work item.
 | Field | Rule |
 | --- | --- |
 | item | The work item. |
-| field | The changed field: `created`, `title`, `description`, `status`, `draft`, `type`, `rank`, `assignee`, `labels`, `repositories`, `pull_requests` or `dependencies`. |
-| old value, new value | The values before and after the change. For `description`, Taskman stores the full old and new text. |
-| author | Who made the change: the `--actor` value. Without it, the person of the token on a server, or the git `user.name` with a local database (decision M1). |
+| field | The changed field: `created`, `title`, `description`, `status`, `draft`, `type`, `rank`, `assignee`, `labels`, `repositories`, `pull_requests`, `dependencies` or `comment`. |
+| old value, new value | The values before and after the change. For `description`, Taskman stores the full old and new text. For `comment`, the old value is `#ID`, the ID of the comment, and the new value is `edited` or `deleted`; no activity entry holds comment text. |
+| author | Who made the change: the `--actor` value. Without it, the person of the token (decision M1). |
 | time | The time of the change. |
 
-A comment does not make an activity entry. The comment itself is the record.
+Adding a comment makes no activity entry: the comment itself is the record. An edit or a delete of a comment makes one, with field `comment`.
 
 ### Person and token
 
-A Taskman server keeps these two entities. A CLI that opens a database directly does not use them.
+A Taskman server keeps these two entities. The CLI never opens the database; it sends a token with each call.
 
 | Entity | Fields |
 | --- | --- |
 | Person | A name of 1 to 60 characters, unique, and the time of creation. |
-| Token | The person, a SHA-256 fingerprint of the token, a label, and the times of creation, expiry, last use and revocation. The token text is not stored. |
+| Token | The person, a SHA-256 fingerprint of the token, a label (the name), a kind, and the times of creation, expiry, last use and revocation. The token text is not stored. |
 
-A person who signs in with Google has the email address as the name. The server also keeps a short-lived `logins` record for each browser login: hashes of its state and of its one-time code or token-page key, the checks of the login, and for a sign-in of the web UI the page to return to. It holds no token. Each new login deletes a record after 1 day when Google signed in a person who may use the server, and after 1 hour in all other cases, also when the sign-in returned with an error.
+The kind is `machine_login` (from `taskman auth login`; no expiry), `personal_access_token` (made on purpose; 90 days by default) or `browser_session` (a sign-in of the web UI; 30 days).
+
+A person who signs in with Google has the email address as the name. The server also keeps a short-lived `logins` record for each browser login: hashes of its state and of its one-time code, the checks of the login, and for a sign-in of the web UI the page to return to. It holds no token. Each new login deletes a record after 1 day when Google signed in a person who may use the server, and after 1 hour in all other cases, also when the sign-in returned with an error.
 
 On a server, the author of a change is the person of the token. When the caller gives `--actor NAME`, the author is `NAME for <person>`.
 
@@ -94,14 +99,14 @@ Each rule of epic requirement R1 applies to the SQL model as follows.
 
 | Rule | SQL model |
 | --- | --- |
-| Drafts | A new item has draft true. `finalize` sets it to false when the item meets the definition of ready: a title, a description beyond a first heading that repeats the title, at least one repository on the item or an ancestor, and a latest `review` comment with result `pass` at the current revision. Otherwise `finalize` names each check that fails. The review text gives the result of each check of the reviewer checklist: outcome, scope, observable acceptance criteria, local verification for each criterion, reproduction with expected and actual behavior for a bugfix, dependencies with their order, size, code context, and clarity. `taskman help` and plugins/tm/rules/task-composition.md describe each check. A draft can not become active or done. An item can not become active when an ancestor is a draft. `edit` accepts an empty description only while the item is a draft. Without a description, `edit` keeps the current one. |
-| Close gates | `close` needs: no open descendant, no unfinished dependency on the item or an ancestor, a `summary` comment at the current revision, and the latest `verification` comment at the current revision with result `pass`. |
+| Drafts | A new item has draft true. `task finalize` sets it to false when the item meets the definition of ready: a title, a description beyond a first heading that repeats the title, at least one repository on the item or an ancestor, and a latest `review` comment with result `pass` at the current revision. Otherwise `task finalize` names each check that fails. The review text gives the result of each check of the reviewer checklist: outcome, scope, observable acceptance criteria, local verification for each criterion, reproduction with expected and actual behavior for a bugfix, dependencies with their order, size, code context, and clarity. `taskman guide` and plugins/tm/rules/task-composition.md describe each check. A draft can not become active or done. An item can not become active when an ancestor is a draft. An edit accepts an empty description only while the item is a draft. Without a description, an edit keeps the current one. |
+| Close gates | `task done` needs: no open descendant, no unfinished dependency on the item or an ancestor, a `summary` comment at the current revision, and the latest `verification` comment at the current revision with result `pass`. |
 | Immutability | The change of status to `done` is the last change to an item. After it, the item accepts no change and no comment: no field, link, label, repository, assignee or rank changes (decision M2). |
-| Revision | The revision increases by 1 when the description, type, dependencies or repositories change, and when a `decision` or `progress` comment is added. When an item gets a new revision, a new child, a discarded child, or a status change, the revision of each ancestor increases by 1. Assignee, labels, pull requests and rank do not change the revision: a pull request link is evidence, not scope, so it does not make a review stale. |
-| Cycles | `depend` refuses a link that makes a cycle, with parent completion included. |
-| Task is a leaf | A `task` or `bugfix` can not have children. `convert` to `task` or `bugfix` is refused when the item has children. |
+| Revision | The revision increases by 1 when the description, type, dependencies or repositories change, and when a `decision` or `progress` comment is added. A `comment` comment does not change any revision, and an edit or a delete of a comment does not change any revision. When an item gets a new revision, a new child, a discarded child, or a status change, the revision of each ancestor increases by 1. Assignee, labels, pull requests and rank do not change the revision: a pull request link is evidence, not scope, so it does not make a review stale. |
+| Cycles | `task edit` refuses a dependency that makes a cycle, with parent completion included. |
+| Task is a leaf | A `task` or `bugfix` can not have children. A change of the type to `task` or `bugfix` is refused when the item has children. |
 | Discard | Only a draft with no children and no item that depends on it can be discarded. Discard deletes the item with its comments, links, labels, repositories, pull requests and activity. The key number is not used again. |
-| Rank | `reorder` moves an open item among its siblings. A top-level item moves only among the top-level items of its project. A done item keeps its rank. Moving one item does not change the rank of a done sibling. |
+| Rank | `task edit --position` moves an open item among its siblings. A top-level item moves only among the top-level items of its project. A done item keeps its rank. Moving one item does not change the rank of a done sibling. |
 | Readiness | An item is ready when it is not done, and the item and all its ancestors are finalized, not done, and have no unfinished dependency. |
 
 ## Transactions and locking
@@ -112,31 +117,33 @@ Key numbers come from the project's next number in the same transaction. Two wri
 
 ## Commands and UI
 
-| Today | SQL backends |
+| Command | Meaning |
 | --- | --- |
-| `new`, `finalize`, `update`, `edit`, `depend`, `move`, `convert`, `close`, `discard`, `reorder`, `list`, `show`, `context`, `ready`, `dependents`, `waiting-on`, `search`, `browse` | Same commands. They accept and print keys such as `TM-42`. `new` without `--parent` needs `--project KEY`. Listing commands accept `--project KEY`. |
-| `record` | `comment` adds a comment with the same options (`--kind`, `--actor`, `--result`, and `--body` or `--body-file`). `record` remains an alias for older plugin installs; the plugin skills use `comment`. |
-| none | `assign KEY NAME`, `unassign KEY`, `label KEY --add L --remove L`, `repo KEY [ADDRESS...]`, `pr KEY --add URL --remove URL`, `activity KEY`. `list`, `browse` and the UI filter by assignee and label. |
-| `validate` | Checks dependency links for unknown keys and cycles. |
-| `consolidate`, `history` | Removed (D8, feature 261109005). |
-| `migrate`, `worktree-status` | Removed with the file backend (feature 261109005). |
+| `task new`, `task finalize`, `task status`, `task done` | The life cycle. Commands accept and print keys such as `TM-42`. `task new` without `--parent` needs `--project KEY`. `task done KEY` is short for `task status KEY done`. |
+| `task edit` | Changes one or more parts of an open item in one transaction: title, description, type, position, assignee, labels, dependencies, repositories and pull requests. If one change is refused, nothing is saved. |
+| `task list` | Lists items. The filters combine: `--project`, `--parent`, `--recursive`, `--status`, `--type`, `--assignee`, `--label`, `--ready` and `--search`. |
+| `task show`, `task context` | One item. `task show --history` adds the activity; `--deps` adds the unfinished dependencies and the dependents. `task context` is for agents: the item and everything related to it. |
+| `task comment` | Adds a comment (`--kind`, `--reply-to`, `--actor`, `--result`, and `--body` or `--body-file`). `--kind` is required without `--reply-to`. With `--reply-to ID`, the kind is `comment`, and another kind is refused. `--edit ID` with `--body` or `--body-file` edits an own comment of kind `comment`; `--delete ID` deletes it. Neither takes `--kind`, `--result` or `--reply-to`, and `--delete` takes no text. |
+| `project check` | Checks dependency links for unknown keys and cycles. |
+| `project create KEY [--name NAME]`, `project list [--json]` | Creates a project without items. Lists the projects in the order of the UI sidebar. |
+| none | The CLI does not discard items. Only people do, in the UI. |
 
-The UI shows comments, activity, assignee, labels, repositories and pull requests in the item details. The pull requests of an item show first, then those of its descendants as a tree that mirrors the item hierarchy: each descendant on the path to a pull request shows its key and title, with its pull requests and its own descendants indented under it. Done descendants are included. `pr KEY` prints the same tree, and `show --json` and `context` give it as `descendant_pull_requests` (key, title, type, parent key, status, depth and links of each descendant). The UI can set the assignee, labels, repositories and pull requests, change the title, the description and the status of open work, and add comments.
+The UI shows comments, activity, assignee, labels, repositories and pull requests in the item details. The pull requests of an item show first, then those of its descendants as a tree that mirrors the item hierarchy: each descendant on the path to a pull request shows its key and title, with its pull requests and its own descendants indented under it. Done descendants are included. `task show` prints the same tree, and `task show --json` and `task context` give it as `descendant_pull_requests` (key, title, type, parent key, status, depth and links of each descendant). The UI can set the assignee, labels, repositories and pull requests, change the title, the description and the status of open work, and add comments.
 
 ### Output
 
-The JSON output of `show --json` and `context` keeps today's shape, so the plugin skills continue to work:
+The JSON output of `task show --json` and `task context` has these keys:
 
 - `id` is the key.
 - `path` is the location (see below).
-- `frontmatter` has the fields of the work item. Its `journal` list has the comments in the journal entry form (`kind`, `actor`, `at`, `text`, `revision`, `result`).
+- `frontmatter` has the fields of the work item. Its `journal` list has the comments in the journal entry form (`id`, `kind`, `actor`, `at`, `text`, `revision`, `result`, `reply_to` on a reply, `edited: true` on an edited comment and `deleted: true` on a deleted comment). Replies are in the same list, in time order.
 - `body` is the description.
 
-`context` also gives `activity` for the item.
+`task context` also gives `activity` for the item, `cursor`, and `checkout`: the git remotes of the current directory and the one that is a repository of the item. `task show --json --history` gives `history`; `--deps` gives `waiting_on` and `dependents`.
 
-The location of an item is `<backend>:<key>`, for example `sqlite:TM-42`. The `path` field of JSON output gives the location. The text output of commands such as `new`, `move`, `update`, `convert`, `close` and `validate` gives the key. Error messages that list children list their keys.
+The location of an item in the CLI is `server:<key>`, for example `server:TM-42`. The `path` field of JSON output gives the location. The text output of a command gives the key. `task new` prints only the key. Error messages that list children list their keys.
 
-`show` without `--json` prints the item as Markdown: a frontmatter block with the fields, then the description.
+`task show` without `--json` prints the item as Markdown: a frontmatter block with the fields, then the description.
 
 ### Last change
 
@@ -156,14 +163,14 @@ The location of an item is `<backend>:<key>`, for example `sqlite:TM-42`. The `p
 ## Out of scope
 
 - Custom workflow states, sprints, estimates and due dates.
-- Permissions. Each person with a valid token reads and changes every project.
+- Permissions. Each person with a valid token reads and changes every project. Only administrators (`TASKMAN_ADMINS`) manage the tokens of other people.
 - Attachments.
-- Changing or deleting comments.
+- Edits and deletes of decision, progress, handoff, summary, verification and review comments.
 - Import from `tasks/` files. SQL storage starts empty (decision D4, confirmed on Nov 9, 2026).
 
 ## Decisions
 
-- **M1 Author of a change (agreed Nov 9, 2026).** Every command that changes an item accepts an optional `--actor NAME`. Without it, the author is the person of the token on a server, or the git `user.name` with a local database. The author goes into the activity entry and into comments.
+- **M1 Author of a change (agreed Nov 9, 2026).** Every command that changes an item accepts an optional `--actor NAME`. Without it, the author is the person of the token. The author goes into the activity entry and into comments.
 - **M2 Done items (agreed Nov 9, 2026).** The change of status to `done` is the last change to an item. After it, nothing changes: not fields, links, labels, assignee, rank or comments. Today the UI can still reorder done items; that stops.
 - **M3 `record` becomes `comment` (agreed Nov 9, 2026).** The new name matches the model. Feature 261109005 moved the plugin skills to `comment` and kept `record` as an alias for older plugin installs.
 - **M4 JSON shape (agreed Nov 9, 2026).** `show --json` and `context` keep today's keys, with comments in `frontmatter.journal`. A Jira-like shape (for example `fields` and `comments`) is not planned; feature 261109005 kept this shape.

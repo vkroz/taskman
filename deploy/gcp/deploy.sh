@@ -13,7 +13,7 @@
 # buildx; cloud-build builds the committed files of taskman/ with Cloud Build. The
 # steps:
 #
-# 1. Update the schema job and run it: taskman db upgrade creates or upgrades the
+# 1. Update the schema job and run it: taskmanctl db upgrade creates or upgrades the
 #    schema. When it fails, the deployment stops: the job has the new image, and the
 #    service keeps its current image.
 # 2. Deploy the service. It is public: Cloud Run does not check IAM for callers, and
@@ -102,6 +102,10 @@ if [[ -n ${GOOGLE_CLIENT_ID:-} ]]; then
     service_env+=("TASKMAN_ALLOWED_EMAILS=$ALLOWED_EMAILS")
   fi
   service_secrets+=",TASKMAN_GOOGLE_CLIENT_SECRET=$SECRET_GOOGLE_CLIENT:latest"
+fi
+# The administrators manage the tokens of all people. Without ADMINS, the server has none.
+if [[ -n ${ADMINS:-} ]]; then
+  service_env+=("TASKMAN_ADMINS=$ADMINS")
 fi
 
 if [[ -z $image ]]; then

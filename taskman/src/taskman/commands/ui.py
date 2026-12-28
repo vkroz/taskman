@@ -51,13 +51,15 @@ def _derive(items: dict[str, Item]) -> dict[str, dict[str, Any]]:
         if checks:
             stale = checks[-1].get("revision") != item.metadata.get("revision", 0)
             verification = "stale" if stale else checks[-1].get("result")
+        # A discussion comment does not hide a handoff.
+        latest = next((e for e in reversed(entries) if e.get("kind") != "comment"), None)
         attention = None
         if state != "done":
             if verification == "fail":
                 attention = "verification_failed"
             elif verification == "blocked":
                 attention = "verification_blocked"
-            elif entries and entries[-1].get("kind") == "handoff":
+            elif latest and latest.get("kind") == "handoff":
                 attention = "handoff"
             elif verification == "pass" and all(g["ok"] for g in lifecycle.close_gates(item, items)):
                 attention = "ready_to_close"
@@ -254,7 +256,8 @@ def _unchanged_ok(change) -> dict:
 
 
 UI_POSTS = ('/api/items', '/api/query', '/api/edit', '/api/discard', '/api/reorder', '/api/comment', '/api/assign',
-            '/api/label', '/api/fields', '/api/move', '/api/repositories', '/api/pull_requests', '/api/finalize')
+            '/api/comment/edit', '/api/comment/delete', '/api/label', '/api/fields', '/api/move', '/api/repositories', '/api/pull_requests', '/api/finalize',
+            '/api/projects')
 # The errors that a UI request answers with 400 and the message.
 UI_ERRORS = (ValueError, StorageError, OSError, TypeError, KeyError)
 
@@ -280,12 +283,26 @@ def ui_post(store: Store, path: str, data: dict) -> tuple[int, dict[str, Any]]:
                     result = {'ok': True}
             elif path == '/api/comment':
                 kind, result_value = data.get('kind'), data.get('result') or None
+                reply_to = data.get('reply_to')
                 author = store.actor
-                lifecycle.check_entry(kind, author, result_value)
+                kind = lifecycle.check_entry(kind, author, result_value, reply_to)
                 text = data.get('text')
                 if not isinstance(text, str) or not text.strip():
                     raise ValueError('Enter the comment text')
-                lifecycle.record(store, item_id, kind, author, text, result_value)
+                lifecycle.record(store, item_id, kind, author, text, result_value, reply_to)
+                result = {'ok': True}
+            elif path in ('/api/comment/edit', '/api/comment/delete'):
+                # The author of the change is the person of the browser session: only the owner may change it.
+                comment_id = data.get('comment')
+                if isinstance(comment_id, bool) or not isinstance(comment_id, int):
+                    raise ValueError('Select a comment ID')
+                if path == '/api/comment/edit':
+                    text = data.get('text')
+                    if not isinstance(text, str) or not text.strip():
+                        raise ValueError('Enter the comment text')
+                    lifecycle.edit_comment(store, item_id, comment_id, text)
+                else:
+                    lifecycle.delete_comment(store, item_id, comment_id)
                 result = {'ok': True}
             elif path == '/api/assign':
                 assignee = data.get('assignee') or None
@@ -331,12 +348,15 @@ def ui_post(store: Store, path: str, data: dict) -> tuple[int, dict[str, Any]]:
             elif path == '/api/discard':
                 lifecycle.discard(store, item_id)
                 result = {'ok': True}
+            elif path == '/api/projects':
+                status, result = new_project(store, data)
             else:
                 position = data.get('position')
                 if not isinstance(data.get('id'), str):
                     raise ValueError('Select a valid task ID')
                 result = {'order': reorder_item(store, item_id, position)}
-            if status == 200 and path in ('/api/edit', '/api/comment', '/api/assign', '/api/label', '/api/fields',
+            if status == 200 and path in ('/api/edit', '/api/comment', '/api/comment/edit', '/api/comment/delete',
+                                          '/api/assign', '/api/label', '/api/fields',
                                           '/api/move', '/api/repositories', '/api/pull_requests', '/api/finalize'):
                 result['row'] = _row(*_snapshot(store), item_id)
         return status, result
@@ -356,6 +376,32 @@ def ui_post(store: Store, path: str, data: dict) -> tuple[int, dict[str, Any]]:
                                 project=project.strip() if project else None)
         row = _row(*_snapshot(store), item.id)
     return 201, {'id': item.id, 'path': item.location, 'row': row}
+
+
+def _project_field_error(key: Any, name: Any) -> tuple[str, str] | None:
+    """The field and the text of the New project dialog for a key or a name that the rules refuse."""
+    if not isinstance(name, str) or not name.strip():
+        return "name", "Enter a name."
+    if len(name.strip()) > 200:
+        return "name", "A name has 1 to 200 characters."
+    if isinstance(key, str) and key[:1].isdigit():
+        return "key", "A key starts with a letter."
+    if not isinstance(key, str) or not lifecycle._PROJECT_KEY.fullmatch(key):
+        return "key", "A key has 2 to 10 letters or digits."
+    return None
+
+
+def new_project(store: Store, data: dict) -> tuple[int, dict[str, Any]]:
+    """``POST /api/projects``: create a project. A refused key or name answers 400 with the field to mark."""
+    key, name = data.get('key'), data.get('name')
+    refused = _project_field_error(key, name)
+    if refused:
+        return 400, {'error': refused[1], 'field': refused[0]}
+    try:
+        project = lifecycle.create_project(store, key, name)
+    except lifecycle.LifecycleError as exc:
+        return 400, {'error': exc.message, 'field': None if exc.usage else 'key'}
+    return 201, project
 
 
 def ui_show(store: Store, item_id: str, etag: str | None, server: str = "") -> tuple[int, dict[str, Any]]:

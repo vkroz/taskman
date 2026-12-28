@@ -7,3 +7,4 @@ _taskman.lock
 # The configuration of a deployment: keep it out of version control.
 deploy/*/*.env
 !deploy/*/example.env
+.HOME.config.taskman

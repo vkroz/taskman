@@ -2,15 +2,15 @@
 
 An item describes an outcome, its scope, observable acceptance criteria and how to verify them locally. Use the sections needed to make those facts clear; avoid duplicating a linked specification.
 
-Types are `epic`, `feat` (story/feature), `task`, and `bugfix`. A task or bugfix is a leaf; other levels may be nested as needed. Keys (such as `TM-42`) and parent/dependency relationships are assigned through the CLI; a top-level item names its project. For bugs, use type `bugfix` (`taskman new --type bugfix`) and describe reproduction, expected behavior and actual behavior. There is no `--kind` creation flag.
+Types are `epic`, `feat` (story/feature), `task`, and `bugfix`. A task or bugfix is a leaf; other levels may be nested as needed. Keys (such as `TM-42`) and parent/dependency relationships are assigned through the CLI; a top-level item names its project. For bugs, use type `bugfix` (`taskman task new TITLE --type bugfix`) and describe reproduction, expected behavior and actual behavior. There is no `--kind` creation flag.
 
 For planning, make children independently verifiable and identify ordering dependencies. A parent's acceptance criteria cover the integrated outcome, not just whether children are marked done.
 
 ## Definition of ready
 
-`finalize` succeeds only when the item has a title, a description beyond its title heading, a repository on the item or an ancestor (`taskman repo KEY ADDRESS`), and a latest `review` comment with result `pass` at the current revision. Any later change that makes the revision advance makes the review stale; review again before you finalize.
+`finalize` succeeds only when the item has a title, a description beyond its title heading, a repository on the item or an ancestor (`taskman task edit KEY --add-repo ADDRESS`), and a latest `review` comment with result `pass` at the current revision. Any later change that makes the revision advance makes the review stale; review again before you finalize.
 
-Record the review with `taskman comment KEY --kind review --result pass|fail --body-file FILE`. Give the result of each check:
+Record the review with `taskman task comment KEY --kind review --result pass|fail --body-file FILE`. Give the result of each check:
 
 - Outcome: what is true when the item is done.
 - Scope: what is in and what is out.

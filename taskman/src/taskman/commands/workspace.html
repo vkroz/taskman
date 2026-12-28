@@ -319,9 +319,6 @@
         grid-template-columns: 224px minmax(0, 1fr);
         min-height: 100vh;
       }
-      .app.has-detail {
-        grid-template-columns: 224px minmax(0, 1fr) 420px;
-      }
       .sidebar {
         position: sticky;
         top: 0;
@@ -358,6 +355,18 @@
         font-weight: 500;
         color: var(--text-2);
         padding: 0 var(--s2) var(--s1);
+      }
+      .nav-title.with-action {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      /* The "+" of a heading keeps the height of the heading line. */
+      .nav-title .btn.sm.icon-only {
+        width: 20px;
+        height: 20px;
+        margin: -2px 0;
+        color: var(--text-2);
       }
       .nav {
         display: grid;
@@ -426,9 +435,13 @@
         color: var(--text-2);
         white-space: nowrap;
         font-variant-numeric: tabular-nums;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       .search {
         margin-left: auto;
+        min-width: 0;
         display: flex;
         align-items: center;
         gap: var(--s2);
@@ -446,6 +459,7 @@
       }
       .search input {
         flex: 1;
+        min-width: 0;
         border: 0;
         padding: 0;
         outline: none;
@@ -945,19 +959,19 @@
         }
       }
 
-      /* ===== detail ===== */
+      /* ===== item view: in place of the list, a centered content column ===== */
+      .app.has-detail #list,
+      .app.has-detail .toolbar,
+      .app.has-detail .mbar,
+      .app.has-detail #applied {
+        display: none !important;
+      }
       .detail {
-        position: sticky;
-        top: 0;
-        height: 100vh;
-        overflow: auto;
-        border-left: 1px solid var(--border);
         background: var(--surface);
-        overscroll-behavior: contain;
       }
       .d-head {
         position: sticky;
-        top: 0;
+        top: var(--head-h);
         z-index: 2;
         display: flex;
         align-items: center;
@@ -983,17 +997,55 @@
       .d-key:hover {
         background: var(--surface-2);
       }
-      .d-back {
-        display: none;
-      }
       .d-body {
         display: grid;
+        grid-template-columns: minmax(0, 800px);
+        justify-content: center;
         gap: var(--s4);
-        padding: var(--s4);
+        padding: var(--s5) var(--s4);
       }
-      .d-body > section {
+      .d-lead,
+      .d-side,
+      .d-rest {
         display: grid;
+        /* One column no wider than the group, so wide content scrolls inside its own block. */
+        grid-template-columns: minmax(0, 1fr);
+        align-content: start;
+        gap: var(--s4);
+        min-width: 0;
+      }
+      .d-rest > section {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
         gap: var(--s2);
+      }
+      /* Wide screens: the properties stand beside the content column, which stays centered. */
+      @media (min-width: 1150px) {
+        .d-body {
+          grid-template-columns: minmax(192px, 1fr) minmax(0, 800px) minmax(192px, 1fr);
+          grid-template-rows: auto 1fr;
+          grid-template-areas: ". lead side" ". rest side";
+          column-gap: var(--s5);
+        }
+        .d-lead {
+          grid-area: lead;
+        }
+        .d-side {
+          grid-area: side;
+        }
+        .d-rest {
+          grid-area: rest;
+        }
+        .d-side .fields {
+          grid-template-columns: minmax(0, 1fr);
+          gap: var(--s1);
+        }
+        .d-side .fields > .field-label {
+          padding-top: 0;
+        }
+        .d-side .fields > .field-label:not(:first-child) {
+          margin-top: var(--s2);
+        }
       }
       .crumbs {
         display: flex;
@@ -1040,7 +1092,8 @@
         border-radius: var(--r1);
         cursor: text;
       }
-      .editable .placeholder {
+      .editable .placeholder,
+      .md-preview .placeholder {
         color: var(--text-2);
       }
       .edit-extras {
@@ -1166,6 +1219,29 @@
         color: var(--pass);
         font-weight: 500;
       }
+      /* Summary and verification wait while an earlier close check fails: neutral, not red. */
+      .gate[data-pending="true"] > .icon {
+        color: var(--text-3);
+      }
+      .gate[data-pending="true"] .gate-status {
+        color: var(--text-2);
+      }
+      .gate-how {
+        display: block;
+        color: var(--text-2);
+      }
+      .gate-how .btn {
+        vertical-align: middle;
+        margin-left: 2px;
+      }
+      /* The entry that a "Show the entry" link of a readiness card moved to: marked also after a mouse click. */
+      .timeline .entry.linked:focus {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .timeline .entry.linked {
+        animation: flash 2s ease-out;
+      }
       .close-cmd {
         color: var(--text-2);
       }
@@ -1211,6 +1287,48 @@
         border-left: 2px solid var(--border);
         padding-left: var(--s3);
         color: var(--text-2);
+      }
+      .desc ul > li.task {
+        list-style: none;
+      }
+      .desc li.task input {
+        margin: 0 var(--s1) 0 0;
+        vertical-align: -2px;
+      }
+      .desc ul > li.task input {
+        margin-left: calc(-1 * var(--s4));
+      }
+      .desc hr {
+        border: 0;
+        border-top: 1px solid var(--border);
+      }
+      .desc table {
+        display: block;
+        max-width: 100%;
+        overflow: auto;
+        border-collapse: collapse;
+      }
+      .desc th,
+      .desc td {
+        border: 1px solid var(--border);
+        padding: var(--s1) var(--s2);
+        text-align: left;
+        vertical-align: top;
+      }
+      .desc th {
+        background: var(--surface-2);
+        font-weight: 600;
+      }
+      .md-tabs {
+        display: flex;
+        gap: var(--s1);
+      }
+      .md-preview {
+        min-height: 120px;
+        padding: var(--s2) var(--s3);
+        border: 1px solid var(--border);
+        border-radius: var(--r2);
+        outline: none;
       }
       .segbar {
         display: flex;
@@ -1384,11 +1502,69 @@
       .entry-text {
         font-size: 14px;
         line-height: 22px;
-        white-space: pre-wrap;
+        overflow: hidden;
         overflow-wrap: anywhere;
+      }
+      /* A collapsed comment starts at its first line, so the first block keeps no top margin. */
+      .entry-text .desc > :first-child {
+        margin-top: 0;
+      }
+      .entry .more {
+        justify-self: start;
+      }
+      .entry-head .stale {
+        color: var(--text);
+        font-weight: 500;
       }
       .entry.change {
         border-left-color: transparent;
+      }
+      .entry-actions {
+        display: flex;
+        gap: var(--s3);
+        font-size: 12px;
+        line-height: 16px;
+      }
+      .entry-actions .linklike {
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--text-2);
+      }
+      .entry-actions .linklike:hover {
+        color: var(--text);
+      }
+      /* A comment with its replies: the replies and the reply field are indented under the comment. */
+      .thread,
+      .replies {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--s2);
+      }
+      .replies,
+      .thread-toggle {
+        margin-left: var(--s4);
+      }
+      .thread-toggle {
+        justify-self: start;
+        font-size: 12px;
+        line-height: 16px;
+      }
+      .comment-form {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--s2);
+      }
+      .comment-form .md-preview {
+        min-height: 78px;
+      }
+      .comment-foot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--s2);
+      }
+      .comment-foot .hint {
+        flex: 1 1 160px;
       }
       .entry.change .entry-head {
         color: var(--text-2);
@@ -1416,9 +1592,6 @@
       .result[data-result="blocked"] {
         color: var(--text);
       }
-      .rev-tag {
-        font-family: var(--mono);
-      }
       .divider {
         display: flex;
         align-items: center;
@@ -1436,12 +1609,6 @@
       .notice {
         margin: 0 var(--s4);
         border-radius: var(--r2);
-      }
-      #scrim {
-        position: fixed;
-        inset: 0;
-        z-index: 19;
-        background: var(--backdrop);
       }
 
       /* ===== popovers, menus, dialogs, toasts ===== */
@@ -1561,6 +1728,7 @@
       }
       .dlg-foot {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         justify-content: flex-end;
         gap: var(--s2);
@@ -1628,6 +1796,92 @@
         grid-template-columns: 1fr 1fr;
         gap: var(--s3);
       }
+      /* Create: a large dialog. Expanded, it fills the item view area below the top bar, with a centered content column. */
+      dialog.create {
+        width: min(720px, 100vw);
+        max-width: none;
+      }
+      /* The form fits inside the dialog's 1px borders, so only the body scrolls, never the dialog. */
+      dialog.create form {
+        display: flex;
+        flex-direction: column;
+        max-height: calc(100vh - 34px);
+      }
+      /* One column no wider than the body (also in each field), so wide Preview content scrolls inside its own block.
+         Relative: the hidden Type legend stays inside the scroller. */
+      dialog.create .dlg-body {
+        position: relative;
+        grid-template-columns: minmax(0, 1fr);
+        min-height: 0;
+        overflow: auto;
+      }
+      dialog.create .field {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      dialog.create .title-input {
+        font-size: 20px;
+        line-height: 28px;
+        font-weight: 600;
+      }
+      dialog.create textarea[name="body"] {
+        resize: none;
+        overflow: hidden;
+      }
+      .create-props {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--s2);
+      }
+      /* The parent select shrinks before the row wraps: its options can be long. */
+      .create-props select[name="parent"] {
+        flex: 1 1 0;
+        min-width: 120px;
+        max-width: 240px;
+      }
+      .create-props select[name="project"] {
+        max-width: 160px;
+      }
+      .draft-offer {
+        border-radius: var(--r2);
+        background: var(--accent-soft);
+      }
+      .draft-offer span {
+        margin-right: auto;
+      }
+      .create-more {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--s1);
+        margin-right: auto;
+        cursor: pointer;
+      }
+      /* The discard question takes the place of the switch. */
+      .dlg-foot:has(.confirm-text:not([hidden])) .create-more {
+        display: none;
+      }
+      /* The script sets the variables to the place of the main area, which moves when the page scrolls sideways. */
+      dialog.create.expanded {
+        inset: var(--main-top, 48px) 0 0 var(--main-left, 224px);
+        width: auto;
+        height: calc(100vh - var(--main-top, 48px));
+        max-height: none;
+        margin: 0;
+      }
+      dialog.create.expanded form {
+        height: 100%;
+        max-height: none;
+      }
+      dialog.create.expanded .dlg-body {
+        flex: 1;
+        align-content: start;
+      }
+      dialog.create.expanded :is(.dlg-head, .dlg-body, .dlg-foot) {
+        padding-inline: max(var(--s4), calc((100% - 800px) / 2));
+      }
+      dialog.create.expanded .dlg-error {
+        margin-inline: max(0px, calc((100% - 800px) / 2));
+      }
       .tokens {
         display: flex;
         flex-wrap: wrap;
@@ -1675,7 +1929,8 @@
       .shortcuts dd {
         margin: 0;
       }
-      #toasts {
+      #toasts,
+      .toasts {
         position: fixed;
         left: 50%;
         bottom: var(--s4);
@@ -1685,6 +1940,11 @@
         gap: var(--s2);
         width: max-content;
         max-width: calc(100vw - 32px);
+      }
+      /* In a dialog, toasts show at the top, so they do not cover the footer buttons on a full-height form. */
+      .toasts {
+        top: var(--s4);
+        bottom: auto;
       }
       .toast {
         display: flex;
@@ -1708,44 +1968,84 @@
         background: transparent;
         color: inherit;
       }
+      /* ===== account menu and Tokens page ===== */
+      .account-btn {
+        max-width: 100%;
+      }
+      .account-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .account-m {
+        margin-left: auto;
+      }
+      .menu-head {
+        padding: var(--s1) var(--s2);
+        font-size: 12px;
+        color: var(--text-2);
+        overflow-wrap: anywhere;
+      }
+      .tokens-mode #toolbar,
+      .tokens-mode #applied,
+      .tokens-mode #list,
+      .tokens-mode #preview,
+      .tokens-mode #scope,
+      .tokens-mode #count,
+      .tokens-mode #search-wrap,
+      .tokens-mode #search-toggle,
+      .tokens-mode #view-select,
+      .tokens-mode #new,
+      .tokens-mode #new-m,
+      .tokens-mode #filters-btn,
+      .tokens-mode #project-select {
+        display: none !important;
+      }
+      .tokens-page {
+        display: grid;
+        gap: var(--s3);
+        justify-items: start;
+        max-width: 1040px;
+        padding: var(--s4);
+      }
+      .tokens-scroll {
+        max-width: 100%;
+        overflow-x: auto;
+      }
+      .tokens-page table {
+        border-collapse: collapse;
+      }
+      .tokens-page th,
+      .tokens-page td {
+        padding: var(--s1) var(--s2);
+        border-bottom: 1px solid var(--border);
+        text-align: left;
+        white-space: nowrap;
+      }
+      .tokens-page th {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--text-2);
+      }
+      .token-current {
+        margin-left: var(--s2);
+        font-size: 12px;
+        color: var(--text-2);
+      }
+      .token-value {
+        display: block;
+        padding: var(--s2);
+        border: 1px solid var(--border);
+        border-radius: var(--r2);
+        background: var(--surface-2);
+        word-break: break-all;
+      }
       .m-only {
         display: none !important;
       }
 
-      @media (min-width: 1600px) {
-        .app.has-detail {
-          grid-template-columns: 224px minmax(0, 1fr) 480px;
-        }
-      }
-      /* Narrow screens: the detail is a full-height sheet over the list. */
-      @media (max-width: 1149px) {
-        .app.has-detail {
-          grid-template-columns: 224px minmax(0, 1fr);
-        }
-        .detail {
-          position: fixed;
-          top: 0;
-          right: 0;
-          bottom: 0;
-          z-index: 20;
-          width: min(560px, 100vw);
-          height: auto;
-          box-shadow: 0 0 32px var(--shadow);
-        }
-        .d-back {
-          display: inline-flex;
-        }
-        .d-close {
-          display: none;
-        }
-        html.sheet-open {
-          overflow: hidden;
-        }
-      }
       /* Phones: app bar, 2-line rows, filters in one sheet. */
       @media (max-width: 719px) {
-        .app,
-        .app.has-detail {
+        .app {
           grid-template-columns: minmax(0, 1fr);
         }
         .sidebar,
@@ -1759,10 +2059,6 @@
         }
         .mbar.m-only {
           display: flex !important;
-        }
-        .detail {
-          inset: 0;
-          width: 100vw;
         }
         .topbar {
           gap: var(--s2);
@@ -1781,6 +2077,13 @@
           flex: 1;
           min-width: 0;
           font-weight: 600;
+        }
+        /* The Tokens page has no view select: its title shows in the top bar. */
+        .tokens-mode .topbar h1 {
+          position: static;
+          width: auto;
+          height: auto;
+          clip: auto;
         }
         .search {
           display: none;
@@ -1867,6 +2170,10 @@
         .row2 {
           grid-template-columns: 1fr;
         }
+        dialog.create.expanded {
+          inset: 48px 0 0 0;
+          height: calc(100vh - 48px);
+        }
         #toasts {
           bottom: var(--s3);
         }
@@ -1885,23 +2192,30 @@
           <div class="nav" id="view-nav"></div>
         </nav>
         <nav aria-label="Projects">
-          <div class="nav-title">Projects</div>
+          <div class="nav-title with-action">
+            <span>Projects</span>
+            <button class="btn ghost sm icon-only" id="new-project" type="button" aria-label="New project" title="New project">
+              <span data-icon="plus"></span>
+            </button>
+          </div>
           <div class="nav" id="project-nav"></div>
         </nav>
         <div class="sidebar-foot">
           <button class="btn ghost sm" id="shortcuts-btn" type="button">
             <span data-icon="keyboard"></span>Shortcuts <kbd>?</kbd>
           </button>
-          <form method="post" action="/auth/logout" id="sign-out" data-sign-out hidden>
-            <button class="btn ghost sm" type="submit">Sign out</button>
-          </form>
+          <button class="btn ghost sm account-btn" id="account" type="button" aria-haspopup="menu" data-account hidden>
+            <span data-icon="person"></span><span class="account-name"></span>
+          </button>
+          <!-- The account menu submits this form: Sign out. -->
+          <form method="post" action="/auth/logout" id="sign-out" hidden></form>
         </div>
       </aside>
       <main class="main" id="main">
         <div class="head" id="head">
           <header class="topbar" id="topbar">
             <span class="brand-mark m-only" data-icon="logo"></span>
-            <h1 id="view-title">Attention</h1>
+            <h1 id="view-title">Active</h1>
             <span class="scope" id="scope"></span>
             <span class="count" id="count"></span>
             <select id="view-select" class="m-only" aria-label="View"></select>
@@ -1927,9 +2241,10 @@
               <span data-icon="filter"></span><span id="filters-label">Filters</span>
             </button>
             <select id="project-select" aria-label="Project"></select>
-            <form method="post" action="/auth/logout" id="sign-out-m" data-sign-out hidden>
-              <button class="btn ghost sm" type="submit">Sign out</button>
-            </form>
+            <button class="btn ghost sm icon-only account-m" id="account-m" type="button" aria-haspopup="menu"
+              aria-label="Account" data-account hidden>
+              <span data-icon="person"></span>
+            </button>
           </div>
           <div class="applied" id="applied" hidden></div>
           <div class="message error" id="message" role="alert" hidden></div>
@@ -1950,10 +2265,10 @@
           </div>
           <div id="empty" hidden></div>
         </div>
+        <section class="detail" id="preview" aria-label="Item details" hidden></section>
+        <section class="tokens-page" id="tokens-page" aria-labelledby="view-title" hidden></section>
       </main>
-      <aside class="detail" id="preview" aria-label="Item details" hidden></aside>
     </div>
-    <div id="scrim" hidden></div>
     <div id="toasts" role="status" aria-live="polite"></div>
     <script>
       "use strict";
@@ -2089,6 +2404,8 @@
         chevron: [["path", { d: "M6 4l4 4-4 4" }]],
         grip: [6, 10].flatMap((x) => [4, 8, 12].map((y) => ["circle", { cx: x, cy: y, r: 1, class: "fill" }])),
         close: [["path", { d: "M4 4l8 8M12 4l-8 8" }]],
+        expand: [["path", { d: "M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" }]],
+        collapse: [["path", { d: "M13.5 6.5h-4v-4M9.5 6.5 14 2M2.5 9.5h4v4M6.5 9.5 2 14" }]],
         link: [["path", { d: "M7 9a3 3 0 0 0 4.2 0l2-2a3 3 0 0 0-4.2-4.2l-.8.8M9 7a3 3 0 0 0-4.2 0l-2 2a3 3 0 0 0 4.2 4.2l.8-.8" }]],
         up: [["path", { d: "M4 10l4-4 4 4" }]],
         down: [["path", { d: "M4 6l4 4 4-4" }]],
@@ -2096,6 +2413,7 @@
         more: [3.5, 8, 12.5].map((x) => ["circle", { cx: x, cy: 8, r: 1.2, class: "fill" }]),
         lock: [["rect", { x: 3.5, y: 7, width: 9, height: 6.5, rx: 1.5 }], ["path", { d: "M5.5 7V5a2.5 2.5 0 0 1 5 0v2" }]],
         check: [["path", { d: "M3.5 8.5l3 3 6-7" }]],
+        copy: [["rect", { x: 5.5, y: 5.5, width: 8, height: 8, rx: 1.5 }], ["path", { d: "M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" }]],
         x: [["path", { d: "M4.5 4.5l7 7M11.5 4.5l-7 7" }]],
         bang: [["path", { d: "M8 3v6" }], ["circle", { cx: 8, cy: 12.2, r: 1, class: "fill" }]],
         stale: [C(5.5), ["path", { d: "M8 8V2.5A5.5 5.5 0 0 1 13.5 8z", class: "fill" }]],
@@ -2150,6 +2468,8 @@
         { key: "backlog", name: "Backlog", icon: "st-backlog", tone: "st-backlog" },
         { key: "done", name: "Done", icon: "st-done", tone: "st-done" },
       ];
+      // The view of an address without `view`, and of an unknown `view`.
+      const DEFAULT_VIEW = "active";
       const FLAT_VIEWS = new Set(["attention", "ready", "blocked", "done"]);
       const SORTS = [["manual", "Manual"], ["key", "Key"], ["title", "Title"], ["state", "State"], ["type", "Type"],
         ["assignee", "Assignee"], ["created", "Created"], ["updated", "Updated"]];
@@ -2174,6 +2494,7 @@
         ["depends_on", "Dependencies"], ["created_at", "Created"], ["updated_at", "Updated"]];
       const OPS = [["eq", "is"], ["neq", "is not"], ["contains", "contains"], ["exists", "exists"]];
       const KINDS = {
+        comment: ["Comment", "A question, a note or an answer. Evidence stays current."],
         progress: ["Progress", "What changed since the last entry. Starts a new revision."],
         decision: ["Decision", "A choice and the reason for it. Starts a new revision."],
         handoff: ["Handoff", "Where the work stopped and what the next agent needs."],
@@ -2183,11 +2504,13 @@
       };
       // The results that each kind with a result accepts.
       const KIND_RESULTS = { verification: ["pass", "fail", "blocked"], review: ["pass", "fail"] };
-      const TIMELINE_FILTERS = [["all", "All"], ["evidence", "Evidence"], ["decisions", "Decisions"],
-        ["handoffs", "Handoffs"], ["changes", "Changes"]];
+      const TIMELINE_FILTERS = [["comments", "Comments"], ["evidence", "Evidence"], ["decisions", "Decisions"],
+        ["handoffs", "Handoffs"], ["history", "History"]];
+      // The kinds of comment that count as evidence for the current revision only.
+      const REVISION_KINDS = ["review", "summary", "verification"];
 
       const S = {
-        view: "attention", project: "", q: "", sort: "manual", desc: false, epic: "",
+        view: DEFAULT_VIEW, project: "", q: "", sort: "manual", desc: false, epic: "",
         facets: { state: [], type: [], assignee: [], label: [], draft: [] },
         adv: [],
         item: null,
@@ -2197,10 +2520,11 @@
         collapsed: new Set(), focusId: null,
         failures: 0, offlineSince: null, nextPoll: 0, error: null,
         agents: new Set(["Claude Code", "Codex"]),
-        timeline: "all", listScroll: 0,
+        timeline: "comments", expanded: new Set(), listScroll: 0,
+        // The open comment, reply and edit fields of the item, and the threads that are collapsed.
+        forms: new Map(), folded: new Set(),
       };
       const isFlat = () => FLAT_VIEWS.has(S.view);
-      const isSheet = () => matchMedia("(max-width: 1149px)").matches;
       const viewName = () => (VIEWS.find((v) => v.key === S.view) || VIEWS[0]).name;
 
       function loadCollapsed() {
@@ -2277,8 +2601,7 @@
       function readURL() {
         const url = new URL(location.href);
         const p = url.searchParams;
-        const pathKey = url.pathname.replace(/^\/(items\/)?/, "");
-        S.view = VIEWS.some((v) => v.key === p.get("view")) ? p.get("view") : "attention";
+        S.view = VIEWS.some((v) => v.key === p.get("view")) ? p.get("view") : DEFAULT_VIEW;
         S.project = p.get("project") || "";
         S.q = p.get("q") || "";
         S.sort = SORTS.some(([key]) => key === p.get("sort")) ? p.get("sort") : "manual";
@@ -2293,12 +2616,18 @@
               .map((r) => ({ field: r.field, op: r.op, value: String(r.value ?? "") }));
           }
         } catch (error) {}
-        S.item = p.get("item") || (KEY_RE.test(pathKey) ? pathKey : null);
+        S.item = itemInURL();
       }
+      function itemInURL() {
+        const pathKey = location.pathname.replace(/^\/(items\/)?/, "");
+        return new URLSearchParams(location.search).get("item") || (KEY_RE.test(pathKey) ? pathKey : null);
+      }
+      /** The place of the current entry in the history: each push adds 1. */
+      const historyPlace = () => (history.state && history.state.place) || 0;
       function buildURL() {
         const p = new URLSearchParams();
         if (S.project) p.set("project", S.project);
-        if (S.view !== "attention") p.set("view", S.view);
+        if (S.view !== DEFAULT_VIEW) p.set("view", S.view);
         if (S.q) p.set("q", S.q);
         for (const facet of FACETS) if (S.facets[facet.key].length) p.set(facet.key, S.facets[facet.key].join(","));
         if (S.adv.length) p.set("adv", JSON.stringify(S.adv));
@@ -2314,10 +2643,33 @@
         const url = buildURL();
         const panel = !!S.item && (mode === "push" || !!(history.state && history.state.panel));
         if (url === location.pathname + location.search && !!(history.state && history.state.panel) === panel) return;
-        history[mode === "push" ? "pushState" : "replaceState"]({ panel }, "", url);
+        place = historyPlace() + (mode === "push" ? 1 : 0);
+        history[mode === "push" ? "pushState" : "replaceState"]({ panel, place }, "", url);
       }
+      // A reload, a link to another page and a closed tab ask through the browser.
+      window.addEventListener("beforeunload", (event) => {
+        if (S.item && unsavedField()) event.preventDefault();
+      });
       const queryKey = () => JSON.stringify(queryBody());
+      let place = historyPlace(); // the place that the page shows
+      let leaving = false; // the person chose to discard the text: the next popstate leaves the item
+      let question = null; // the last dialog that asked about unsaved text
       window.addEventListener("popstate", () => {
+        const steps = historyPlace() - place;
+        const target = itemInURL();
+        const unsaved = !leaving && S.item && target !== S.item && unsavedField();
+        leaving = false;
+        if (unsaved && steps) {
+          // Return to the entry of the item first, so the URL and the page agree while the question shows.
+          history.go(-steps);
+          if (question && question.open) return;
+          askDiscard(unsaved, target, () => {
+            leaving = true;
+            history.go(steps);
+          });
+          return;
+        }
+        place = historyPlace();
         const before = queryKey();
         const item = S.item;
         readURL();
@@ -2350,8 +2702,10 @@
           const result = await api("/api/query", body, controller.signal);
           if (inflight !== controller) return;
           if (!result.unchanged) {
+            const actor = S.data && S.data.actor;
             S.data = result;
             render();
+            if (result.actor !== actor) drawTimeline(); // the person's own comments offer Edit and Delete
           }
           S.etag = result.etag;
           if (S.item) await loadDetail(S.item, { signal: controller.signal });
@@ -2505,7 +2859,10 @@
       function toast(text, action) {
         const node = h("div", { class: "toast" }, h("span", {}, text));
         if (action) node.append(h("button", { type: "button", onclick: action.run }, action.label));
-        $("#toasts").append(node);
+        // The backdrop of a modal dialog covers #toasts, so a toast shows in the open dialog, in the top layer.
+        const modal = $$("dialog[open]").pop();
+        const host = modal ? $(":scope > .toasts", modal) || modal.appendChild(h("div", { class: "toasts", role: "status", "aria-live": "polite" })) : $("#toasts");
+        host.append(node);
         setTimeout(() => node.remove(), 4000);
       }
 
@@ -2586,7 +2943,7 @@
       // ---- dialogs ----
       let dialogSeq = 0;
       /** One dialog component: header with title and close, body, error, footer, dirty-check on dismiss. */
-      function Dialog({ title, body, submit, danger = false, onSubmit, initialFocus, cancellable = true }) {
+      function Dialog({ title, body, submit, danger = false, onSubmit, onDiscard, initialFocus, cancellable = true }) {
         const id = `dlg-title-${++dialogSeq}`;
         const heading = h("h2", { id, text: title });
         const error = h("div", { class: "message error dlg-error", role: "alert", hidden: true });
@@ -2630,7 +2987,10 @@
           else self.close();
         }
         keep.onclick = () => showConfirm(false);
-        discard.onclick = () => self.close();
+        discard.onclick = () => {
+          onDiscard?.();
+          self.close();
+        };
         cancel.onclick = attemptClose;
         dialog.addEventListener("cancel", (event) => {
           event.preventDefault();
@@ -2680,7 +3040,7 @@
       // ---- Markdown: a small sanitized subset, built with DOM nodes ----
       function inline(text) {
         const nodes = [];
-        const pattern = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*|_[^_\s][^_]*_)|(\[[^\]]+\]\([^)\s]+\))/g;
+        const pattern = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*|_[^_\s][^_]*_)|(~~[^~]+~~)|(\[[^\]]+\]\([^)\s]+\))/g;
         let last = 0;
         let match;
         while ((match = pattern.exec(text))) {
@@ -2689,6 +3049,7 @@
           if (match[1]) nodes.push(h("code", { text: token.slice(1, -1) }));
           else if (match[2]) nodes.push(h("strong", { text: token.slice(2, -2) }));
           else if (match[3]) nodes.push(h("em", { text: token.slice(1, -1) }));
+          else if (match[4]) nodes.push(h("del", { text: token.slice(2, -2) }));
           else {
             const [, label, href] = token.match(/^\[([^\]]+)\]\(([^)\s]+)\)$/);
             const safe = /^(https?:|mailto:|\/|#)/i.test(href);
@@ -2699,6 +3060,10 @@
         if (last < text.length) nodes.push(text.slice(last));
         return nodes;
       }
+      /** The cells of a table row: outer pipes dropped, `\|` kept as a pipe. */
+      function tableCells(line) {
+        return line.trim().replace(/^\|/, "").replace(/(^|[^\\])\|$/, "$1").split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
+      }
       function markdown(source, title) {
         const lines = String(source || "").replace(/\r\n?/g, "\n").split("\n");
         let i = 0;
@@ -2707,12 +3072,14 @@
         if (lead && lead[1].trim() === String(title).trim()) i++;
         const out = [];
         let paragraph = [];
-        let list = null;
+        let lists = []; // the open lists, outermost first: { indent, ordered, el }
+        const MAX_LIST_DEPTH = 10; // deeper items stay in the deepest list, so a description cannot nest without limit
         const flush = () => {
           if (paragraph.length) out.push(h("p", {}, inline(paragraph.join(" "))));
           paragraph = [];
-          list = null;
+          lists = [];
         };
+        const separator = (row) => tableCells(row).every((cell) => /^:?-+:?$/.test(cell)); // each cell like ---, :-- or :-:
         for (; i < lines.length; i++) {
           const line = lines[i];
           if (/^```/.test(line)) {
@@ -2722,33 +3089,109 @@
             out.push(h("pre", {}, h("code", { text: code.join("\n") })));
             continue;
           }
+          const next = lines[i + 1] || "";
+          const head = line.includes("|") && next.includes("|") && separator(next) ? tableCells(line) : null;
+          if (head && tableCells(next).length === head.length) {
+            flush();
+            const rows = [];
+            for (i += 2; i < lines.length && lines[i].trim() && lines[i].includes("|"); i++) rows.push(tableCells(lines[i]));
+            i--; // the loop moves to the line after the table
+            out.push(h("table", {},
+              h("thead", {}, h("tr", {}, head.map((cell) => h("th", {}, inline(cell))))),
+              rows.length ? h("tbody", {}, rows.map((cells) => h("tr", {}, head.map((_, n) => h("td", {}, inline(cells[n] || "")))))) : null));
+            continue;
+          }
           const heading = line.match(/^(#{1,6})\s+(.*)$/);
-          const item = line.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
+          const rule = /^\s*([-*_])(\s*\1){2,}\s*$/.test(line);
+          const item = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
           const quote = line.match(/^>\s?(.*)$/);
-          if (!line.trim()) flush();
-          else if (heading) {
+          if (!line.trim()) {
+            let j = i + 1;
+            while (j < lines.length && !lines[j].trim()) j++;
+            i = j - 1; // the blank lines are one break
+            if (!(lists.length && /^\s/.test(lines[j] || ""))) flush(); // an indented line continues the open list
+          } else if (heading) {
             flush();
             out.push(h(heading[1].length <= 2 ? "h3" : "h4", {}, inline(heading[2])));
+          } else if (rule) {
+            flush();
+            out.push(h("hr"));
           } else if (item) {
-            const ordered = /\d/.test(item[1]);
+            const indent = item[1].replace(/\t/g, "    ").length;
+            const ordered = /\d/.test(item[2]);
             if (paragraph.length) flush();
-            if (!list || list.ordered !== ordered) {
-              list = { ordered, el: h(ordered ? "ol" : "ul") };
-              out.push(list.el);
+            while (lists.length > 1 && lists[lists.length - 2].indent >= indent) lists.pop();
+            let list = lists[lists.length - 1];
+            if (list && indent < list.indent) list.indent = indent; // a list that starts indented
+            if (list && indent > list.indent && lists.length < MAX_LIST_DEPTH) {
+              list = { indent, ordered, el: h(ordered ? "ol" : "ul") };
+              lists[lists.length - 1].el.lastChild.append(list.el);
+              lists.push(list);
+            } else if (!list || list.ordered !== ordered) {
+              list = { indent, ordered, el: h(ordered ? "ol" : "ul") };
+              if (lists.length > 1) lists[lists.length - 2].el.lastChild.append(list.el);
+              else out.push(list.el);
+              lists[Math.max(lists.length - 1, 0)] = list;
             }
-            list.el.append(h("li", {}, inline(item[2])));
+            const task = item[3].match(/^\[([ xX])\](?:\s+(.*))?$/);
+            list.el.append(task
+              ? h("li", { class: "task" }, h("input", { type: "checkbox", checked: task[1] !== " ", disabled: true }), " ", inline(task[2] || ""))
+              : h("li", {}, inline(item[3])));
           } else if (quote) {
             flush();
             out.push(h("blockquote", {}, inline(quote[1])));
-          } else if (list && /^\s+/.test(line)) {
-            list.el.lastChild.append(" ", ...inline(line.trim()));
+          } else if (lists.length && /^\s+/.test(line)) {
+            lists[lists.length - 1].el.lastChild.append(" ", ...inline(line.trim()));
           } else {
-            list = null;
+            lists = [];
             paragraph.push(line.trim());
           }
         }
         flush();
         return out;
+      }
+      /** Write and Preview modes of a Markdown field. Preview uses the renderer of the saved view. */
+      function writePreview(field, title, name) {
+        const pane = h("div", { class: "desc md-preview", tabindex: "-1", "aria-label": name ? `${name} preview` : "Preview", hidden: true });
+        // A press keeps the focus in the field: Safari and Firefox on macOS do not focus a clicked button,
+        // so the focus would leave the field and an in-place field would save.
+        const keep = (event) => event.preventDefault();
+        const write = h("button", { class: "btn sm", type: "button", "aria-pressed": "true", onmousedown: keep }, "Write");
+        const show = h("button", { class: "btn sm", type: "button", "aria-pressed": "false", onmousedown: keep }, "Preview");
+        const mode = (preview) => {
+          setAttr(write, "aria-pressed", String(!preview));
+          setAttr(show, "aria-pressed", String(preview));
+          if (preview) {
+            const nodes = markdown(field.value, title());
+            pane.replaceChildren(...(nodes.length ? nodes : [h("span", { class: "placeholder", text: "Nothing to preview" })]));
+          }
+          const [from, to] = preview ? [field, pane] : [pane, field];
+          to.hidden = false;
+          if (from.contains(document.activeElement)) to.focus(); // the focus moves before its part hides, so an in-place field does not save
+          from.hidden = true;
+        };
+        write.onclick = () => {
+          mode(false);
+          field.focus();
+        };
+        show.onclick = () => mode(true);
+        const tabs = h("div", { class: "md-tabs", role: "group", "aria-label": `${name || "Description"} mode` }, write, show);
+        field.addEventListener("paste", pasteLink);
+        return { tabs, pane, write: () => mode(false) };
+      }
+      /** A paste of one http or https URL over selected text makes a Markdown link. Other pastes stay the browser's. */
+      function pasteLink(event) {
+        const field = event.target;
+        const url = event.clipboardData.getData("text/plain").trim();
+        const { selectionStart: from, selectionEnd: to } = field;
+        if (from === to || !/^https?:\/\/\S+$/i.test(url)) return;
+        event.preventDefault();
+        const link = `[${field.value.slice(from, to)}](${url})`;
+        // insertText keeps the browser's undo and fires input, so the dirty checks and the field height follow.
+        if (!document.execCommand("insertText", false, link)) {
+          field.setRangeText(link, from, to, "end");
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        }
       }
 
       // =====================================================================
@@ -2789,8 +3232,12 @@
         if (document.activeElement !== select && select.value !== S.view) select.value = S.view;
         const projectSelect = $("#project-select");
         keyed(projectSelect, all, (p) => p.key || "*", (p) => h("option", { value: p.key }), (node, p) => setText(node, projectLabel(p)));
-        if (document.activeElement !== projectSelect && projectSelect.value !== S.project) projectSelect.value = S.project;
+        // A project created from the select shows in it, though the select has the focus again.
+        const typing = document.activeElement === projectSelect && showProject !== S.project;
+        if (!typing && projectSelect.value !== S.project) projectSelect.value = S.project;
+        if (projectSelect.value === showProject) showProject = null;
       }
+      let showProject = null; // the project that the phone project select shows after it was created there
       /** A project shows its name only when it differs from the key. */
       const projectLabel = (p) => (!p.key ? p.name : p.name && p.name !== p.key ? `${p.key} · ${p.name}` : p.key);
       function renderTop() {
@@ -2879,7 +3326,20 @@
         for (const facet of FACETS) S.facets[facet.key] = [];
         filtersChanged();
       }
-      function filtersChanged() {
+      /** A list change while an item is open shows the changed list; keepItem keeps the item view open. */
+      function filtersChanged({ keepItem = false } = {}) {
+        if (S.item && !keepItem) {
+          leaveItem(applyFilters, () => { // the person keeps the item: undo the change, which the URL does not hold yet
+            readURL();
+            $("#search").value = S.q;
+            syncControls();
+            render();
+          });
+          return;
+        }
+        applyFilters();
+      }
+      function applyFilters() {
         writeURL("replace");
         syncControls();
         renderTop();
@@ -2887,11 +3347,13 @@
         refresh({ force: true });
       }
       function setView(view) {
+        if (ACCOUNT_PAGE) return leaveTokens({ view });
         if (view === S.view) return;
         S.view = view;
         filtersChanged();
       }
       function setProject(project) {
+        if (ACCOUNT_PAGE) return leaveTokens({ project });
         if (project === S.project) return;
         S.project = project;
         filtersChanged();
@@ -3255,42 +3717,59 @@
       });
 
       // =====================================================================
-      // Detail panel
+      // Item view: the open item shows in place of the list
       // =====================================================================
       const preview = $("#preview");
+      /** Show the item view. Hiding the list resets the page scroll, so keep the list's scroll for the return. */
       function showPanel() {
-        const opening = preview.hidden;
-        if (opening && isSheet()) {
-          S.listScroll = scrollY;
-          document.documentElement.classList.add("sheet-open");
-          $("#scrim").hidden = false;
-        }
+        if (preview.hidden) S.listScroll = scrollY;
         preview.hidden = false;
         $("#app").classList.add("has-detail");
       }
-      /** Open an item: push a history entry when the panel was closed, so Back closes it. */
-      async function openItem(id, { focus = false, discard = false } = {}) {
-        const unsaved = !discard && id !== S.item && preview.querySelector("[data-unsaved]");
+      /** A field of the open item with unsaved text. A timeline filter can hide a reply or edit field that has text. */
+      const unsavedField = () => preview.querySelector("[data-unsaved]")
+        || [...S.forms.values()].map((form) => form.field).find((field) => field.hasAttribute("data-unsaved"));
+      /** Ask before ``leave`` discards the text of a field. ``target`` is the item that opens, or null for the list. */
+      function askDiscard(unsaved, target, leave, onStay = () => {}) {
+        const field = unsaved.getAttribute("aria-label") || "A field";
+        let left = false;
+        const dlg = Dialog({
+          title: "Discard the unsaved change?",
+          submit: target ? `Discard and open ${target}` : "Discard and show the list",
+          danger: true,
+          body: [h("p", { text: `${field} of ${S.item} was not saved. ${target ? `Opening ${target}` : "Showing the list"} discards your text.` })],
+          onSubmit: async () => {
+            left = true;
+            dlg.close();
+            await leave();
+          },
+        });
+        dlg.dialog.addEventListener("close", () => {
+          if (!left) onStay();
+        });
+        question = dlg.dialog;
+      }
+      /** After a save: close the question about unsaved text when no unsaved text remains. */
+      function closeQuestion() {
+        if (!question || !question.open || unsavedField()) return;
+        question.close();
+        // When the field that had the focus is gone, the focus stays in the closed dialog or falls to the page.
+        if (document.activeElement === document.body || question.contains(document.activeElement)) leaveField();
+      }
+      /** Open an item: push a history entry when the item view was closed, so Back closes it. */
+      async function openItem(id, { discard = false } = {}) {
+        const unsaved = !discard && id !== S.item && unsavedField();
         if (unsaved) {
-          const field = unsaved.getAttribute("aria-label") || "A field";
-          const dlg = Dialog({
-            title: "Discard the unsaved change?",
-            submit: `Discard and open ${id}`,
-            danger: true,
-            body: [h("p", { text: `${field} of ${S.item} was not saved. Opening ${id} discards your text.` })],
-            onSubmit: async () => {
-              dlg.close();
-              await openItem(id, { focus, discard: true });
-            },
-          });
+          askDiscard(unsaved, id, () => openItem(id, { discard: true }));
           return;
         }
         const wasOpen = !!S.item;
         S.item = id;
         writeURL(wasOpen ? "replace" : "push");
-        await showItem(id, { focus: focus || isSheet() });
+        await showItem(id);
       }
-      async function showItem(id, { focus = false } = {}) {
+      /** Show the item and move focus to its title: the list rows are hidden and cannot keep it. */
+      async function showItem(id) {
         showPanel();
         if (S.visible.includes(id)) S.focusId = id;
         renderList();
@@ -3299,7 +3778,11 @@
           S.detail = null;
           S.missing = false;
           S.detailSig = "";
-          S.timeline = "all";
+          S.timeline = "comments";
+          S.expanded = new Set();
+          S.forms = new Map();
+          S.folded = new Set();
+          scrollTo(0, 0);
           preview.replaceChildren(detailHeader(id, null), h("div", { class: "d-body" }, h("p", { class: "muted", text: "Loading…" })));
         }
         try {
@@ -3308,39 +3791,61 @@
           if (error.name !== "AbortError") showError(error.message);
           return;
         }
-        if (focus && S.item === id) $("#detail-title", preview)?.focus();
+        if (S.item === id) $("#detail-title", preview)?.focus();
       }
+      /** Show the list again at its scroll position, with focus on the row of the last item shown. */
       function hideItem() {
         S.item = null;
         S.detailId = null;
         S.detail = null;
+        S.forms = new Map();
+        const focusLost = preview.contains(document.activeElement) || document.activeElement === document.body;
         preview.hidden = true;
         preview.replaceChildren();
         $("#app").classList.remove("has-detail");
-        $("#scrim").hidden = true;
-        if (document.documentElement.classList.contains("sheet-open")) {
-          document.documentElement.classList.remove("sheet-open");
-          scrollTo(0, S.listScroll);
-        }
         renderList();
+        scrollTo(0, S.listScroll);
+        // j and k in the item view can move the focus to a row outside the saved scroll: bring it into view.
+        // A control outside the item view, such as the search field, keeps its focus.
+        if (focusLost) focusRow(S.focusId);
       }
-      /** Close the panel and return focus to the item's row. */
-      function closeItem() {
-        const id = S.item;
-        if (!id) return;
-        const pushed = !!(history.state && history.state.panel);
-        S.item = null;
-        if (pushed) history.back(); // popstate finds no item and changes nothing more
-        else writeURL("replace");
+      /**
+       * Show the list in place of the item view, then run onLeave, which writes the URL.
+       * When a field of the item has unsaved text, ask first; onStay runs when the person keeps the text.
+       */
+      function leaveItem(onLeave, onStay = () => {}) {
+        const leave = () => {
+          hideItem();
+          onLeave();
+        };
+        const unsaved = unsavedField();
+        if (!unsaved) return leave();
+        askDiscard(unsaved, null, leave, onStay);
+      }
+      /** Close the item view and return to the list. A field with unsaved text asks first, unless the item is gone. */
+      function closeItem({ gone = false } = {}) {
+        if (!S.item) return;
+        const close = () => {
+          const pushed = !!(history.state && history.state.panel);
+          S.item = null;
+          if (pushed) history.back(); // popstate finds no item and changes nothing more
+          else writeURL("replace");
+        };
+        if (!gone) return leaveItem(close);
         hideItem();
-        if (rowNode(id)) focusRow(id);
+        close();
       }
-      $("#scrim").addEventListener("click", closeItem);
-      const panelBusy = () => {
+      /** Whether a redraw loses unsaved text. A comment field keeps its text in a redraw, but a done item shows none. */
+      const unsavedAtRisk = () => $$("[data-unsaved]", preview).some((field) => !field.closest(".comment-form")
+        || S.detail.frontmatter.status === "done");
+      const textSelected = () => {
         const selection = getSelection();
-        const selected = selection && !selection.isCollapsed && preview.contains(selection.anchorNode);
-        return selected || preview.contains(document.activeElement) || !!preview.querySelector("[data-unsaved]");
+        return selection && !selection.isCollapsed && preview.contains(selection.anchorNode);
       };
+      const panelBusy = () => textSelected() || preview.contains(document.activeElement) || unsavedAtRisk();
+      /** Whether a redraw of the timeline disturbs the person: a text selection, or the focus in a part that it replaces. */
+      const timelineInUse = () => textSelected() || (preview.contains(document.activeElement)
+        && !!document.activeElement.closest(".comment-form, .timeline"));
       // Each fetch of the open item takes a ticket. A response with a ticket below detailFloor left before a
       // response already taken or before a field save ended, so it is dropped: it can show values before the save.
       let detailTickets = 0;
@@ -3381,6 +3886,10 @@
         if (typeof force === "function") force = force();
         if (!force && panelBusy()) {
           refreshStatusChoices(result);
+          // The focus, such as on the title, or typed text holds the redraw of a closed item back. Its comment actions
+          // and its empty comment fields go, unless that disturbs the person.
+          if (result.frontmatter.status === "done" && !timelineInUse()
+            && (untouchedForms().length || $(".entry-actions button", preview))) drawTimeline(result);
           return; // retried on the next poll
         }
         S.detailSig = signature;
@@ -3390,49 +3899,53 @@
         const id = S.detailId;
         const focusInside = preview.contains(document.activeElement);
         const focusedId = focusInside ? document.activeElement.id : "";
-        const scroll = preview.scrollTop;
+        const scroll = scrollY;
         const d = S.detail;
         if (!d) {
           preview.replaceChildren(detailHeader(id, null), h("div", { class: "d-body" },
             h("div", { class: "message error", role: "alert" }, `${id} was not found. It was deleted or discarded, or the link is wrong.`)));
           return;
         }
+        const restoreScroll = keepFormScroll();
         const nodes = [detailHeader(id, d)];
         if (S.missing) nodes.push(h("div", { class: "message error notice", role: "alert" }, `${id} was deleted or discarded`));
         nodes.push(h("div", { class: "d-body" }, detailBody(d)));
         preview.replaceChildren(...nodes);
-        preview.scrollTop = scroll;
+        scrollTo(0, scroll);
         if (focusInside && force) {
           const again = (focusedId && preview.querySelector(`[id="${CSS.escape(focusedId)}"]`)) || $("#detail-title", preview);
           if (again) again.focus({ preventScroll: true });
         }
+        restoreScroll();
       }
       function detailHeader(id, d) {
         const type = d ? d.frontmatter.type : null;
         return h("div", { class: "d-head" },
-          Button("", { kind: "ghost d-back", size: "sm", icon: "back", title: "Back to list", onclick: closeItem }),
+          Button("", { kind: "ghost", size: "sm", icon: "back", title: "Back to list (Esc)", onclick: closeItem }),
           type ? TypeIcon(type) : null,
           h("button", { class: "d-key", type: "button", title: "Copy key", onclick: () => copyText(id, id) }, id),
           Button("", { kind: "ghost", size: "sm", icon: "link", title: "Copy link", onclick: () => copyText(d && d.link ? d.link : id, "link") }),
           h("span", { class: "spacer" }),
           Button("", { kind: "ghost", size: "sm", icon: "up", title: "Previous item (k)", onclick: () => step(-1, true) }),
-          Button("", { kind: "ghost", size: "sm", icon: "down", title: "Next item (j)", onclick: () => step(1, true) }),
-          Button("", { kind: "ghost d-close", size: "sm", icon: "close", title: "Close details (Esc)", onclick: closeItem }));
+          Button("", { kind: "ghost", size: "sm", icon: "down", title: "Next item (j)", onclick: () => step(1, true) }));
       }
       function detailBody(d) {
         const fm = d.frontmatter;
         const row = d.row;
         const open = fm.status !== "done";
+        // Three groups: the lead (breadcrumb and title), the properties, and the rest of the content.
+        const lead = h("div", { class: "d-lead" });
+        const side = h("div", { class: "d-side", role: "group", "aria-label": "Properties" });
         const out = [];
         // Breadcrumb: project › ancestors.
         const crumbs = h("nav", { class: "crumbs", "aria-label": "Breadcrumb" },
           h("button", { class: "linklike", type: "button", onclick: () => setProject(fm.project) }, fm.project));
         for (const ancestor of d.ancestors) crumbs.append(h("span", { "aria-hidden": "true" }, "›"), RefLink(ancestor.id, ancestor.title));
-        out.push(crumbs);
+        lead.append(crumbs);
         // Open work edits in place; the title and the description share the text that was saved last.
         const live = { title: fm.title, body: d.body };
-        if (open) out.push(...titleEditor(d, live));
-        else out.push(h("h2", { class: "d-title", id: "detail-title", tabindex: "-1", text: fm.title }));
+        if (open) lead.append(...titleEditor(d, live));
+        else lead.append(h("h2", { class: "d-title", id: "detail-title", tabindex: "-1", text: fm.title }));
         // Property strip: only values that exist.
         const props = h("div", { class: "props" }, StateChip(row));
         if (row.draft && open) props.append(DraftChip());
@@ -3445,14 +3958,30 @@
           props.append(h("span", { class: "prop", "data-repositories": "",
             text: `Repositories: ${inherited.addresses.join(", ")} (from ${inherited.from})` }));
         }
-        out.push(props);
-        if (open) out.push(propertyEditors(d));
+        side.append(props);
+        if (open) side.append(propertyEditors(d));
         const meta = h("p", { class: "meta" }, "Created ", timeEl(fm.created_at));
         if (fm.created_by) meta.append(` by ${fm.created_by}`);
         if (row.updated_at && row.updated_at !== fm.created_at) meta.append(" · updated ", timeEl(row.updated_at));
-        out.push(meta);
-        out.push(detailActions(d));
-        if (S.missing) return out;
+        side.append(meta);
+        const groups = () => [lead, side, h("div", { class: "d-rest" }, out)];
+        const actions = detailActions(d);
+        if (actions) out.push(actions);
+        if (S.missing) {
+          // The item is gone, but the person can still copy the typed text.
+          const kept = [...S.forms].filter(([, form]) => form.field.hasAttribute("data-unsaved")
+            || form.el.contains(document.activeElement)); // a focused field stays: else the next keys run shortcuts
+          const section = h("section", { "aria-label": "Unsaved text" }, h("div", { class: "section-title" }, "Unsaved text"),
+            kept.map(([, form]) => form.el));
+          drawTimeline = () => { if (!$(".comment-form", section)) section.remove(); };
+          // A field without typed text goes when it loses the focus, but not when the window does.
+          for (const [key, form] of kept) form.el.addEventListener("focusout", (event) => {
+            if (S.missing && document.hasFocus() && !form.el.contains(event.relatedTarget)
+              && !form.field.hasAttribute("data-unsaved")) closeForm(key);
+          });
+          if (kept.length) out.push(section);
+          return groups();
+        }
         if (d.ready_gates) out.push(readyCard(d));
         if (d.close_gates) out.push(readinessCard(d));
         if (open) out.push(descriptionEditor(d, live));
@@ -3466,7 +3995,7 @@
         if (d.depends_on.length) out.push(relations("Depends on", d.depends_on));
         if (d.dependents.length) out.push(relations("Blocks", d.dependents));
         out.push(timelineSection(d));
-        return out;
+        return groups();
       }
       function detailActions(d) {
         const fm = d.frontmatter;
@@ -3474,17 +4003,15 @@
         if (fm.status === "done") {
           return h("div", { class: "actions" }, h("span", { class: "locked" }, icon("lock"), "Closed with evidence"));
         }
-        const disabled = S.missing;
-        const more = Button("", { kind: "ghost", size: "sm", icon: "more", title: "More actions", attrs: { disabled, "aria-haspopup": "menu", id: "more-actions" } });
-        more.onclick = () => togglePopover(more, () => {
-          const items = [
-            ["Add comment", () => openComment(d), { icon: "plus" }],
-          ];
-          if (!LEAF_TYPES.includes(fm.type)) items.push(["Show only its sub-items", () => { S.epic = id; filtersChanged(); }, { icon: "filter" }]);
-          if (d.can_discard) items.push("-", ["Delete draft", () => confirmDiscard(d), { danger: true }]);
-          else if (fm.draft) items.push("-", [`Delete draft: ${d.discard_blocked_reason}`, () => {}, { disabled: true }]);
-          menu(more, items, `Actions for ${id}`);
-        });
+        const items = [];
+        if (!LEAF_TYPES.includes(fm.type)) items.push(["Show only its sub-items", () => { S.epic = id; filtersChanged(); }, { icon: "filter" }]);
+        if (items.length && fm.draft) items.push("-");
+        if (d.can_discard) items.push(["Delete draft", () => confirmDiscard(d), { danger: true }]);
+        else if (fm.draft) items.push([`Delete draft: ${d.discard_blocked_reason}`, () => {}, { disabled: true }]);
+        if (!items.length) return null;
+        const more = Button("", { kind: "ghost", size: "sm", icon: "more", title: "More actions",
+          attrs: { disabled: S.missing, "aria-haspopup": "menu", id: "more-actions" } });
+        more.onclick = () => togglePopover(more, () => menu(more, items, `Actions for ${id}`));
         return h("div", { class: "actions" }, more);
       }
       // ---- in-place editing of open work ----
@@ -3545,6 +4072,7 @@
             await save(value, self.saved);
             self.saved = value;
             self.report(null);
+            closeQuestion();
             done();
             afterFieldSave();
           } catch (failure) {
@@ -3582,7 +4110,7 @@
         const editing = () => {
           const active = document.activeElement;
           return (preview.contains(active) && active.matches("input,textarea,select,[contenteditable=plaintext-only]"))
-            || !!preview.querySelector("[data-unsaved]");
+            || unsavedAtRisk();
         };
         if (S.item) await loadDetail(S.item, { force: () => !editing() }).catch(() => {});
       }
@@ -3666,9 +4194,11 @@
           placeholder: "Outcome, scope and acceptance criteria" });
         editor.value = d.body;
         const { extras, reason, error } = reasonRow("description-reason");
+        const modes = writePreview(editor, () => live.title);
+        modes.tabs.hidden = true;
         let base = { title: live.title, body: d.body };
         const field = inPlace({
-          parts: [editor, extras], error,
+          parts: [editor, modes.tabs, modes.pane, extras], error,
           read: () => editor.value,
           write: (value) => { editor.value = value; },
           save: async (value) => {
@@ -3684,19 +4214,23 @@
           onDone: () => {
             reason.value = "";
             drawView();
-            editor.hidden = extras.hidden = true;
+            modes.write();
+            editor.hidden = extras.hidden = modes.tabs.hidden = true;
             view.hidden = false;
           },
-          onError: (failure, self) => conflictChoices(failure, self, (current) => current.body, (current) => {
-            live.title = current.title;
-            live.showTitle?.(current.title);
-            base = { title: current.title, body: current.body };
-          }),
+          onError: (failure, self) => {
+            modes.write(); // the kept text shows in the text field, with the error
+            return conflictChoices(failure, self, (current) => current.body, (current) => {
+              live.title = current.title;
+              live.showTitle?.(current.title);
+              base = { title: current.title, body: current.body };
+            });
+          },
         });
         const edit = () => {
           if (S.missing) return;
           view.hidden = true;
-          editor.hidden = extras.hidden = false;
+          editor.hidden = extras.hidden = modes.tabs.hidden = false;
           editor.rows = Math.min(24, Math.max(6, editor.value.split("\n").length + 1));
           editor.focus();
         };
@@ -3711,14 +4245,14 @@
           event.preventDefault();
           edit();
         });
-        editor.addEventListener("keydown", (event) => {
+        for (const part of [editor, modes.tabs, modes.pane]) part.addEventListener("keydown", (event) => {
           if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
           event.preventDefault();
           view.hidden = false;
           view.focus({ preventScroll: true });
         });
         drawView();
-        return h("section", { "aria-label": "Description" }, view, editor, extras);
+        return h("section", { "aria-label": "Description" }, view, modes.tabs, editor, modes.pane, extras);
       }
       /** Status choices: only moves the lifecycle allows now; the others say why not. */
       function statusOptions(d) {
@@ -3861,30 +4395,154 @@
         add("Repositories", repositories, repositoriesError);
         return grid;
       }
-      /** The checks of a gate, with pass or fail; failing refs link to their items. */
-      function gateList(gates, d) {
+      /** The words of the review, summary and verification checks. The page says no revision numbers. */
+      const EVIDENCE = {
+        review: { label: "Readiness review", missing: "not done yet", pass: "passed" },
+        summary: { label: "Completion summary", missing: "not written yet", present: "written" },
+        verification: { label: "Verification", missing: "not recorded yet", pass: "passed" },
+      };
+      const EVIDENCE_STATE = { fail: "failed", blocked: "blocked", stale: "out of date" };
+      /** What an activity row or a comment after an entry changed; each one raises the revision. */
+      const STALE_CAUSE = { title: "the title changed", description: "the description changed", type: "the type changed",
+        dependencies: "the dependencies changed", repositories: "the repositories changed" };
+      /** The latest journal entry of a kind: the entry that its check judges. */
+      function latestEntry(d, kind) {
+        const found = (d.frontmatter.journal || []).filter((e) => e.kind === kind);
+        return found.length ? found[found.length - 1] : null;
+      }
+      /** What changed after an out-of-date entry, as far as the activity and the comments tell. */
+      function staleCauses(d, entry) {
+        const causes = [];
+        for (const a of d.activity || []) if (a.at > entry.at && STALE_CAUSE[a.field]) causes.push(STALE_CAUSE[a.field]);
+        for (const e of d.frontmatter.journal || []) {
+          if (e.at <= entry.at) continue;
+          if (e.kind === "decision") causes.push("a decision was added");
+          if (e.kind === "progress") causes.push("a progress note was added");
+        }
+        // A sub-item change raises the revision of the item but writes no activity row on it.
+        if (!causes.length && d.children.length) causes.push("a sub-item changed");
+        return [...new Set(causes)];
+      }
+      /** A link to a journal entry in the timeline. When the filter hides the entry, the Evidence filter shows it. */
+      function EntryLink(entry) {
+        const find = () => document.querySelector(`.timeline .entry[data-at="${CSS.escape(entry.at)}"]`);
+        return h("a", { href: "#", class: "entry-link", onclick: (event) => {
+          event.preventDefault();
+          let target = find();
+          if (!target) {
+            const evidence = document.querySelector('.tl-filters [data-filter="evidence"]');
+            if (evidence) evidence.click();
+            target = find();
+          }
+          if (!target) return;
+          target.setAttribute("tabindex", "-1");
+          target.classList.add("linked");
+          target.addEventListener("blur", () => target.classList.remove("linked"), { once: true });
+          target.scrollIntoView({ block: "center" });
+          target.focus({ preventScroll: true });
+        } }, "Show the entry");
+      }
+      /** A command in a guidance line, with a button that copies it. */
+      function CopyCommand(command) {
+        return h("span", { class: "cmd" }, h("code", { text: command }),
+          Button("", { kind: "ghost", size: "sm", icon: "copy", title: `Copy ${command}`,
+            onclick: () => copyText(command, command), attrs: { "data-copy": command } }));
+      }
+      /** The check in plain words, for the Finalize cause line. */
+      function gatePlain(gate) {
+        const words = EVIDENCE[gate.check];
+        if (!words || !gate.status) return gate.detail;
+        return `${words.label}: ${words[gate.status] || EVIDENCE_STATE[gate.status] || gate.status}`;
+      }
+      /** The text of a check: evidence checks in plain words with a link to a failed or out-of-date entry. */
+      function gateText(gate, d) {
+        const text = h("span", { class: "gate-text" });
+        const words = EVIDENCE[gate.check];
+        if (words && gate.status) {
+          const entry = latestEntry(d, gate.check);
+          if (gate.status === "stale") {
+            const causes = entry ? staleCauses(d, entry) : [];
+            text.append(`${words.label}: `, h("span", { class: "gate-status", "data-status": "stale", text: "Out of date" }),
+              ": the item changed after it was recorded", causes.length ? ` (${causes.join(", ")})` : "", ". ");
+          } else {
+            text.append(`${words.label}: `, h("span", { class: "gate-status", "data-status": gate.status,
+              text: words[gate.status] || EVIDENCE_STATE[gate.status] || gate.status }));
+            if (entry && (gate.status === "fail" || gate.status === "blocked")) text.append(" · ");
+            else return text;
+          }
+          if (entry) text.append(EntryLink(entry));
+          return text;
+        }
+        const refs = (gate.refs || []).filter((ref) => ref !== d.frontmatter.id);
+        const base = refs.length ? gate.detail.replace(/:?\s*[A-Z][A-Z0-9]*-\d+(,\s*[A-Z][A-Z0-9]*-\d+)*$/, "") : gate.detail;
+        text.append(base);
+        if (refs.length) {
+          text.append(base === gate.detail ? " · open: " : " ");
+          refs.slice(0, 6).forEach((ref, index) => {
+            if (index) text.append(", ");
+            text.append(RefLink(ref));
+          });
+          if (refs.length > 6) text.append(` +${refs.length - 6}`);
+        }
+        return text;
+      }
+      /** Who acts on a failed check and how: one line each, with copy buttons for commands. */
+      function gateGuidance(gate, d) {
+        const key = d.frontmatter.id;
+        const refs = gate.refs || [];
+        const line = (...parts) => h("span", { class: "gate-how" }, ...parts);
+        const links = (ids) => ids.map((id, index) => [index ? ", " : null, RefLink(id)]);
+        switch (gate.check) {
+          case "title":
+            return [line("Fill in the title above.")];
+          case "description":
+            return [line("Fill in the description below.")];
+          case "repositories":
+            return [line("Add one in Repositories, or run ", h("code", { text: `taskman task edit ${key} --add-repo ADDRESS` }), ".")];
+          case "review":
+            return [line("An agent checks the draft against the definition of ready. Run ",
+              CopyCommand(`/tm:review ${key}`), " in Claude Code or Codex.")];
+          case "finalized": {
+            const ancestors = refs.filter((ref) => ref !== key);
+            return [refs.includes(key) ? line("A person finalizes the draft when it is ready.") : null,
+              ancestors.length ? line("Finalize ", links(ancestors), " first.") : null];
+          }
+          case "dependencies": {
+            // A ref that is an ancestor is a closed ancestor; the others are unfinished dependencies.
+            const chain = new Set((d.ancestors || []).map((a) => a.id));
+            const closed = refs.filter((ref) => chain.has(ref));
+            const waiting = refs.filter((ref) => !chain.has(ref));
+            return [waiting.length ? line("Close ", links(waiting), " first.") : null,
+              closed.length ? line(links(closed), closed.length > 1 ? " are closed. Their sub-items cannot close."
+                : " is closed. Its sub-items cannot close.") : null];
+          }
+          case "children":
+            return [line("Close the open sub-items first.")];
+          case "summary":
+            return [line("The agent that finishes the work writes it. Run ", CopyCommand(`/tm:implement ${key}`), ".")];
+          case "verification":
+            return [line("The agent that finishes the work records it. Run ", CopyCommand(`/tm:implement ${key}`),
+              " or ", CopyCommand(`/tm:validate ${key}`), ".")];
+          default:
+            return [];
+        }
+      }
+      /**
+       * The checks of a gate, with pass or fail, and under each failed check who acts and how.
+       * ``pending`` checks wait for earlier checks: neutral, without guidance, and still open.
+       */
+      function gateList(gates, d, pending = new Set()) {
         const list = h("ul", { class: "gates" });
         for (const gate of gates) {
-          const item = h("li", { class: "gate", "data-ok": String(gate.ok), "data-check": gate.check }, icon(gate.ok ? "check" : "x"));
-          const text = h("span", {});
-          if (gate.status) {
-            const colon = gate.detail.indexOf(": ");
-            text.append(gate.detail.slice(0, colon + 2),
-              h("span", { class: "gate-status", "data-status": gate.status, text: cap(gate.detail.slice(colon + 2)) }));
-          } else {
-            const refs = (gate.refs || []).filter((ref) => ref !== d.frontmatter.id);
-            const base = refs.length ? gate.detail.replace(/:?\s*[A-Z][A-Z0-9]*-\d+(,\s*[A-Z][A-Z0-9]*-\d+)*$/, "") : gate.detail;
-            text.append(base);
-            if (refs.length) {
-              text.append(base === gate.detail ? " · open: " : " ");
-              refs.slice(0, 6).forEach((ref, index) => {
-                if (index) text.append(", ");
-                text.append(RefLink(ref));
-              });
-              if (refs.length > 6) text.append(` +${refs.length - 6}`);
-            }
-          }
-          item.append(text);
+          const waiting = !gate.ok && pending.has(gate.check);
+          const item = h("li", { class: "gate", "data-ok": String(gate.ok), "data-check": gate.check,
+            "data-pending": waiting ? "true" : null,
+            title: EVIDENCE[gate.check] && gate.revision != null ? `Current revision: ${gate.revision}` : null },
+            icon(gate.ok ? "check" : waiting ? "st-backlog" : "x"));
+          const body = h("span", { class: "gate-body" }, gateText(gate, d));
+          if (waiting) body.append(h("span", { class: "gate-how", text: "Pending: the checks above come first." }));
+          else if (!gate.ok) body.append(...gateGuidance(gate, d).filter(Boolean));
+          item.append(body);
           list.append(item);
         }
         return list;
@@ -3918,26 +4576,25 @@
             leaveField();
           } });
         const cause = ready ? null : h("p", { class: "hint", id: "finalize-cause",
-          text: `Finalize needs every check: ${failed.map((g) => g.detail).join("; ")}.` });
-        const review = gates.find((g) => g.check === "review");
-        const how = review && !review.ok ? h("p", { class: "hint", text: "Review the draft against the checklist of taskman help, "
-          + "then add a comment of kind Review with the result." }) : null;
+          text: `Finalize needs every check: ${failed.map(gatePlain).join("; ")}.` });
         return h("section", { class: "card readiness", "data-card": "ready", "aria-label": "Definition of ready" },
           h("div", { class: "section-title" }, "Definition of ready",
             h("span", { class: "right verdict", "data-closable": String(ready), text: verdict })),
-          gateList(gates, d), cause, how, h("div", { class: "actions" }, finalize));
+          gateList(gates, d), cause, h("div", { class: "actions" }, finalize));
       }
       function readinessCard(d) {
         const gates = d.close_gates;
         const failing = gates.filter((g) => !g.ok).length;
         const closable = failing === 0;
         const verdict = closable ? "Ready to close" : `Not closable · ${plural(failing, "check")} open`;
-        const list = gateList(gates, d);
+        // Summary and verification count only once the work may close: before that they are pending.
+        const earlier = gates.some((g) => !g.ok && ["finalized", "dependencies", "children"].includes(g.check));
+        const list = gateList(gates, d, new Set(earlier ? ["summary", "verification"] : []));
         return h("section", { class: "card readiness", "aria-label": "Close readiness" },
           h("div", { class: "section-title" }, "Close readiness",
             h("span", { class: "right verdict", "data-closable": String(closable), text: verdict })),
           list,
-          closable ? h("p", { class: "close-cmd" }, "Ready to close: an agent can run ", h("code", { text: `taskman close ${d.frontmatter.id}` })) : null);
+          closable ? h("p", { class: "close-cmd" }, "Ready to close: an agent can run ", h("code", { text: `taskman task done ${d.frontmatter.id}` })) : null);
       }
       function subItems(d) {
         const fm = d.frontmatter;
@@ -4083,6 +4740,8 @@
             return `${who} renamed it to “${a.new}”`;
           case "description":
             return `${who} edited the description`;
+          case "comment":
+            return `${who} ${a.new === "deleted" ? "deleted" : "edited"} a comment`;
           case "type":
             return `${who} changed the type from ${TYPE_NAME[a.old] || a.old} to ${TYPE_NAME[a.new] || a.new}`;
           default:
@@ -4110,40 +4769,371 @@
         }
         return out.reverse();
       }
+      /** Whether a timeline filter keeps a comment. A reply shows with the first comment of its thread. */
+      function keepsKind(filter, kind) {
+        if (filter === "history") return false;
+        return filter === "evidence" ? REVISION_KINDS.includes(kind)
+          : filter === "decisions" ? kind === "decision" : filter === "handoffs" ? kind === "handoff" : true;
+      }
+      /** Draw the timeline list of the open item again, with the item ``next`` when it is given. */
+      let drawTimeline = () => {};
       function timelineSection(d) {
-        const current = d.frontmatter.revision || 0;
         const list = h("div", { class: "timeline" });
         const chips = h("div", { class: "tl-filters", role: "group", "aria-label": "Timeline filter" });
-        const draw = () => {
+        const draw = (next = d) => {
+          d = next;
           const filter = S.timeline;
-          const keep = (e) => filter === "all" ? true : filter === "changes" ? e.type === "change"
-            : filter === "evidence" ? e.kind === "summary" || e.kind === "verification" || e.kind === "review"
-            : filter === "decisions" ? e.kind === "decision" : filter === "handoffs" ? e.kind === "handoff" : true;
-          const entries = timelineEntries(d).filter((e) => (e.type === "divider" ? filter === "all" : keep(e)));
-          list.replaceChildren(...entries.map((e) => timelineEntry(e, current)));
-          if (!entries.length) list.append(h("p", { class: "muted", text: "Nothing here yet." }));
+          const focused = list.contains(document.activeElement) ? document.activeElement : null;
+          const restoreScroll = keepFormScroll();
+          if (d.frontmatter.status === "done") {
+            for (const [key, form] of untouchedForms()) {
+              form.el.remove();
+              S.forms.delete(key);
+            }
+          }
+          // History holds the field changes and the revision dividers; every other filter holds comments only.
+          const entries = timelineEntries(d).filter((e) => e.type === "entry" ? !e.reply_to && keepsKind(filter, e.kind)
+            : filter === "history");
+          const nodes = entries.map((e) => e.type === "entry" ? threadNode(d, e) : timelineEntry(d, e)).filter(Boolean);
+          list.replaceChildren(...nodes);
+          if (!nodes.length) list.append(h("p", { class: "muted", text: "Nothing here yet." }));
           for (const button of chips.children) setAttr(button, "aria-pressed", String(button.dataset.filter === filter));
+          // An open field moves to the new list as it is, but a moved element loses the focus.
+          if (focused && document.activeElement !== focused) {
+            (focused.isConnected ? focused : document.getElementById(focused.id))?.focus({ preventScroll: true });
+          }
+          restoreScroll();
         };
         for (const [key, label] of TIMELINE_FILTERS) {
           chips.append(h("button", { type: "button", "data-filter": key, onclick: () => { S.timeline = key; draw(); } }, label));
         }
         draw();
-        return h("section", { "aria-label": "Timeline" }, h("div", { class: "section-title" }, "Timeline"), chips, list);
+        drawTimeline = draw;
+        return h("section", { "aria-label": "Timeline" }, h("div", { class: "section-title" }, "Timeline"),
+          d.frontmatter.status !== "done" ? commentBox(d.frontmatter.id).el : null, chips, list);
       }
-      function timelineEntry(e, current) {
+      /** The open form ``key`` of the item. ``S.forms`` keeps it, so a redraw of the panel keeps its text and its error. */
+      function openForm(key, build) {
+        if (!S.forms.has(key)) S.forms.set(key, build());
+        return S.forms.get(key);
+      }
+      /** The open forms without typed or refused text, as [key, form]. */
+      const untouchedForms = () => [...S.forms].filter(([, form]) => !form.field.hasAttribute("data-unsaved"));
+      /** A moved field loses its scroll position. Call the result after the redraw to set it back. */
+      function keepFormScroll() {
+        const tops = [...S.forms.values()].map(({ field }) => [field, field.scrollTop]);
+        return () => {
+          for (const [field, top] of tops) field.scrollTop = top;
+        };
+      }
+      /** The always visible field that adds a comment of any kind. */
+      function commentBox(id) {
+        return openForm("new", () => CommentForm({
+          id: "comment-field", label: "Comment", placeholder: "Leave a comment…", submit: "Comment", kinds: true,
+          save: (text, kind, result) => api("/api/comment", { id, kind, text, result }),
+          done: async (form, kind) => {
+            form.reset();
+            if (!keepsKind(S.timeline, kind)) S.timeline = "comments"; // the new comment shows
+            toast(`Comment added to ${id}`);
+            await afterComment(id);
+          },
+        }));
+      }
+      /** A comment with its replies under it, oldest first. Null for a deleted comment without replies.
+       * As in the store, a deleted reply still counts as a reply, but it does not show. */
+      function threadNode(d, e) {
+        const id = d.frontmatter.id;
+        const stored = d.frontmatter.journal.filter((r) => r.reply_to === e.id);
+        const replies = stored.filter((r) => !r.deleted || S.forms.has(`edit:${r.id}`));
+        const form = S.forms.get(`reply:${e.id}`);
+        if (e.deleted && !stored.length && !form && !S.forms.has(`edit:${e.id}`)) return null;
+        const reply = (opener) => {
+          S.folded.delete(e.id);
+          const opened = openForm(`reply:${e.id}`, () => CommentForm({
+            id: `reply-field-${e.id}`, label: "Reply", placeholder: "Leave a reply…", submit: "Reply",
+            save: (text) => api("/api/comment", { id, reply_to: e.id, text }),
+            close: () => closeForm(`reply:${e.id}`, opener),
+            done: async () => {
+              closeForm(`reply:${e.id}`, opener);
+              await afterComment(id);
+            },
+          }));
+          drawTimeline();
+          opened.focus();
+        };
+        const thread = h("div", { class: "thread" }, timelineEntry(d, e, reply));
+        if (!replies.length && !form) return thread;
+        const under = h("div", { class: "replies", id: `replies-${e.id}`, hidden: S.folded.has(e.id) },
+          replies.map((r) => timelineEntry(d, r, reply)), form ? form.el : null);
+        if (replies.length) {
+          thread.append(h("button", { type: "button", class: "linklike thread-toggle", id: `thread-${e.id}`,
+            "aria-expanded": String(!S.folded.has(e.id)), "aria-controls": under.id,
+            onclick: () => {
+              if (!S.folded.delete(e.id)) S.folded.add(e.id);
+              drawTimeline();
+            } }, `${S.folded.has(e.id) ? "Show" : "Hide"} ${replies.length === 1 ? "1 reply" : `${replies.length} replies`}`));
+        }
+        thread.append(under);
+        return thread;
+      }
+      /** Close a reply or edit field; the focus goes from it to the control that opened it. */
+      function closeForm(key, opener) {
+        const form = S.forms.get(key);
+        const inside = !!form && form.el.contains(document.activeElement);
+        S.forms.delete(key);
+        form?.el.remove();
+        drawTimeline();
+        if (inside) document.getElementById(opener)?.focus({ preventScroll: true });
+      }
+      /** After a comment change: refresh the list and the item. Text in another field of the item stays. */
+      async function afterComment(id) {
+        await refresh({ force: true });
+        if (S.item !== id) return;
+        const editing = () => {
+          const active = document.activeElement;
+          return (preview.contains(active) && !active.closest(".comment-form")
+            && active.matches("input,textarea,select,[contenteditable=plaintext-only]")) || unsavedAtRisk();
+        };
+        await loadDetail(id, { force: () => !editing() }).catch(() => {});
+        // When a field in use holds the panel back, the timeline still shows the change.
+        if (S.item === id && S.detail) drawTimeline(S.detail);
+      }
+      /** The person owns a comment added with their token, also one by an agent: "NAME for <person>". */
+      function ownEntry(e) {
+        const person = S.data && S.data.actor;
+        return !!person && (e.actor === person || e.actor.endsWith(` for ${person}`));
+      }
+      /** One comment, field change or revision divider. ``reply`` opens the reply field of the thread. */
+      function timelineEntry(d, e, reply) {
         if (e.type === "divider") return h("div", { class: "divider", text: e.text });
         if (e.type === "change") {
           return h("div", { class: "entry change", "data-kind": "change" },
             h("div", { class: "entry-head" }, Avatar(e.author || "?"), h("span", { text: changeText(e) }), "·", timeEl(e.at)));
         }
+        const id = d.frontmatter.id;
+        const current = d.frontmatter.revision || 0;
+        const form = S.forms.get(`edit:${e.id}`);
+        const actions = h("div", { class: "entry-actions" });
+        const action = (name, label, run) => actions.append(h("button", { type: "button", class: "linklike", id: `${name}-${e.id}`,
+          onclick: run }, label));
+        if (d.frontmatter.status !== "done") {
+          action("reply", "Reply", () => reply(`reply-${e.id}`));
+          if (e.kind === "comment" && !e.deleted && !form && ownEntry(e)) {
+            action("edit", "Edit", () => editComment(id, e));
+            action("delete", "Delete", () => confirmDeleteComment(id, e));
+          }
+        }
+        const article = h("article", { class: "entry", "data-kind": e.kind, "data-result": e.result || null, "data-at": e.at,
+          "data-comment": e.id });
+        if (e.deleted && !form) {
+          article.append(h("p", { class: "muted", text: "Comment deleted" }), actions);
+          return article;
+        }
         const head = h("div", { class: "entry-head" }, h("span", { class: "kind", text: (KINDS[e.kind] || [cap(e.kind)])[0] }));
         if (e.result) head.append(h("span", { class: "result", "data-result": e.result }, cap(e.result)));
-        head.append(Avatar(e.actor), h("span", { class: "actor", text: e.actor }),
-          h("span", { class: "rev-tag", title: `Revision ${e.revision}`, text: `rev ${e.revision}` }));
-        if (e.revision < current) head.append(h("span", { title: "Recorded for an earlier revision", text: "· Earlier rev" }));
+        head.append(Avatar(e.actor), h("span", { class: "actor", text: e.actor }));
+        if (REVISION_KINDS.includes(e.kind) && e.revision < current) {
+          head.append(h("span", { class: "stale", title: `Recorded at revision ${e.revision}; the item is now at revision ${current}`,
+            text: "Out of date" }));
+        }
         head.append("·", timeEl(e.at));
-        return h("article", { class: "entry", "data-kind": e.kind, "data-result": e.result || null },
-          head, h("div", { class: "entry-text", text: e.text }));
+        if (e.edited) head.append("·", h("span", { class: "edited", text: "edited" }));
+        article.append(head, ...(form ? [form.el]
+          : collapsible(h("div", { class: "desc" }, markdown(e.text, "")), `${e.at}|${e.actor}|${e.kind}`)));
+        if (actions.childElementCount) article.append(actions);
+        return article;
+      }
+      function editComment(id, e) {
+        const key = `edit:${e.id}`;
+        const form = openForm(key, () => CommentForm({
+          id: `edit-field-${e.id}`, label: "Comment text", submit: "Save", text: e.text,
+          save: (text) => api("/api/comment/edit", { id, comment: e.id, text }),
+          close: () => closeForm(key, `edit-${e.id}`),
+          done: async () => {
+            closeForm(key, `edit-${e.id}`);
+            await afterComment(id);
+          },
+        }));
+        drawTimeline();
+        form.focus();
+      }
+      /**
+       * A Markdown field with Write and Preview for a comment, a reply or an edit. Ctrl+Enter or Cmd+Enter submits it.
+       * ``close`` closes the field on Cancel and Esc; the comment box has none. ``kinds`` adds the kind and the result.
+       * A refused request keeps the field open with its text and shows the cause.
+       */
+      function CommentForm({ id, label, placeholder, submit, text = "", kinds = false, save, close, done }) {
+        const field = h("textarea", { id, name: "text", rows: Math.min(16, Math.max(3, text.split("\n").length + 1)),
+          "aria-label": label, placeholder });
+        field.value = text;
+        const modes = writePreview(field, () => "", label);
+        const error = h("span", { class: "field-error", role: "alert", hidden: true });
+        const report = (message) => {
+          error.textContent = message || "";
+          error.hidden = !message;
+        };
+        const hint = h("span", { class: "hint" });
+        const kind = kinds ? h("select", { name: "kind", "aria-label": "Kind" },
+          Object.entries(KINDS).map(([key, [name]]) => h("option", { value: key }, name))) : null;
+        const results = kinds ? h("fieldset", { class: "pills", hidden: true }, h("legend", { class: "field-label", text: "Result" }),
+          ["pass", "fail", "blocked"].map((r) => h("label", { class: "pill", "data-result": r },
+            h("input", { type: "radio", name: "result", value: r }), cap(r)))) : null;
+        const button = h("button", { class: "btn sm primary", type: "submit" }, submit);
+        const cancel = close ? h("button", { class: "btn sm", type: "button", onclick: close }, "Cancel") : null;
+        const el = h("form", { class: "comment-form", novalidate: true, "aria-label": label }, modes.tabs, field, modes.pane, results, error,
+          h("div", { class: "comment-foot" }, kind, hint, cancel, button));
+        const sync = () => {
+          hint.textContent = `${kinds ? `${KINDS[kind.value][1]} ` : ""}Ctrl+Enter submits.${close ? " Esc cancels." : ""}`;
+          if (!kinds) return;
+          const allowed = KIND_RESULTS[kind.value] || [];
+          results.hidden = !allowed.length;
+          for (const pill of results.querySelectorAll(".pill")) {
+            pill.hidden = !allowed.includes(pill.dataset.result);
+            if (pill.hidden) pill.querySelector("input").checked = false;
+          }
+        };
+        const self = {
+          el, field,
+          focus: () => (field.hidden ? modes.pane : field).focus(),
+          reset: () => {
+            modes.write();
+            field.value = "";
+            setAttr(field, "data-unsaved", null);
+            if (kinds) kind.value = "comment";
+            sync();
+          },
+        };
+        field.addEventListener("input", () => setAttr(field, "data-unsaved", field.value !== text));
+        kind?.addEventListener("change", sync);
+        el.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+            event.preventDefault();
+            el.requestSubmit();
+          } else if (event.key === "Escape" && close) {
+            event.preventDefault();
+            if (!button.disabled) close();
+          }
+        });
+        el.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          if (button.disabled) return; // a second submit while saving does nothing
+          const chosen = kinds ? kind.value : "comment";
+          const result = kinds && KIND_RESULTS[chosen] ? results.querySelector("input:checked")?.value : null;
+          if (result === undefined) return report(`Choose the ${chosen} result`);
+          if (!field.value.trim()) {
+            report("Enter the comment text");
+            modes.write();
+            field.focus();
+            return;
+          }
+          if (text && field.value.trim() === text.trim()) return close(); // an edit without a change
+          report(null);
+          const focused = el.contains(document.activeElement);
+          for (const control of [button, cancel, kind]) if (control) control.disabled = true;
+          field.readOnly = true;
+          let failure = null;
+          try {
+            await save(field.value, chosen, result);
+          } catch (cause) {
+            failure = cause;
+          }
+          for (const control of [button, cancel, kind]) if (control) control.disabled = false;
+          field.readOnly = false;
+          // A disabled control loses the focus: give it back, so that it does not fall to the page.
+          if (focused && document.activeElement === document.body) self.focus();
+          if (!failure) {
+            const finished = done(self, chosen);
+            closeQuestion(); // done cleared or closed the field
+            return finished;
+          }
+          setAttr(field, "data-unsaved", true); // a poll does not replace the kept text
+          report(failure.message);
+        });
+        sync();
+        return self;
+      }
+      function confirmDeleteComment(id, e) {
+        const dlg = Dialog({
+          title: "Delete this comment?",
+          submit: "Delete comment",
+          danger: true,
+          body: [h("p", { text: "This removes the text of the comment. You cannot undo it. Its replies stay." })],
+          initialFocus: (self) => self.submitButton,
+          onSubmit: async () => {
+            await api("/api/comment/delete", { id, comment: e.id });
+            const shown = $$(".timeline article.entry", preview)
+              .filter((entry) => entry.getClientRects().length) // not the replies of a collapsed thread
+              .map((entry) => entry.dataset.comment);
+            const at = shown.indexOf(String(e.id));
+            dlg.close();
+            const reply = S.forms.get(`reply:${e.id}`);
+            if (reply && !reply.field.value.trim()) S.forms.delete(`reply:${e.id}`);
+            await afterComment(id);
+            // The Delete button is gone: focus the placeholder, else the neighbour entry, else the comment box.
+            const active = document.activeElement;
+            if (S.item !== id || (active !== document.body && active.id !== "detail-title")) return;
+            const near = [e.id, shown[at + 1], shown[at - 1]].map((key) => document.getElementById(`reply-${key}`)).find(Boolean);
+            (near || $("#comment-field", preview))?.focus();
+          },
+        });
+      }
+      /** The top and bottom of each rendered line of text in ``el``, relative to its top, in order. */
+      function textLines(el) {
+        const top = el.getBoundingClientRect().top;
+        const rects = [];
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.textContent.trim()) continue;
+          range.selectNodeContents(node);
+          for (const r of range.getClientRects()) if (r.height) rects.push(r);
+        }
+        rects.sort((a, b) => a.top - b.top);
+        const lines = [];
+        for (const r of rects) {
+          const last = lines[lines.length - 1];
+          // A fragment that overlaps the current line vertically, such as inline code or bold text, is on that line.
+          if (last && r.top - top < last.bottom - 2) last.bottom = Math.max(last.bottom, r.bottom - top);
+          else lines.push({ top: r.top - top, bottom: r.bottom - top });
+        }
+        return lines;
+      }
+      /**
+       * A comment body that shows its first 4 rendered lines, and a control that shows or hides the rest.
+       * ``key`` names the comment in ``S.expanded``, so an expanded comment stays open when the timeline redraws.
+       */
+      function collapsible(content, key) {
+        const LINES = 4;
+        const body = h("div", { class: "entry-text" }, content); // the clamped box around the rendered text
+        const more = h("button", { type: "button", class: "linklike more", hidden: true, "aria-expanded": "false" }, "Show more");
+        const fit = () => {
+          const open = S.expanded.has(key);
+          const lines = textLines(body); // the text positions do not depend on the clamp
+          const tall = lines.length > LINES;
+          // The clamp ends at the bottom of the fourth line box, and never below the text of the fifth line,
+          // so no line shows in part and no background of a fifth block, such as a code block, shows.
+          const line = parseFloat(getComputedStyle(body).lineHeight);
+          const fourth = lines[LINES - 1];
+          const end = tall && Math.min(Math.floor(lines[LINES].top),
+            Math.round(fourth.bottom + Math.max(0, line - (fourth.bottom - fourth.top)) / 2));
+          body.style.maxHeight = tall && !open ? `${end}px` : "";
+          more.hidden = !tall;
+          more.textContent = open ? "Show less" : "Show more";
+          setAttr(more, "aria-expanded", String(open));
+        };
+        more.addEventListener("click", () => {
+          if (!S.expanded.delete(key)) S.expanded.add(key);
+          fit();
+        });
+        // The lines depend on the width. The observer watches the text, which the clamp does not resize, so it can
+        // clamp the box in its callback, before the first paint. A redraw with the same width does nothing.
+        let width = null;
+        new ResizeObserver(([entry]) => {
+          if (entry.contentRect.width === width) return;
+          width = entry.contentRect.width;
+          fit();
+        }).observe(content);
+        return [body, more];
       }
 
       // =====================================================================
@@ -4154,13 +5144,30 @@
           { field: "type", op: "eq", value: "epic,feat" }, { field: "status", op: "neq", value: "done" }] });
         return result.rows.filter((r) => !r.context);
       }
+      /** The text of a discarded create form, kept for this browser tab only. Storage may be unavailable. */
+      const createDraft = {
+        key: "taskman.createDraft",
+        get() {
+          try {
+            return JSON.parse(sessionStorage.getItem(this.key));
+          } catch (error) {
+            return null;
+          }
+        },
+        set(value) {
+          try {
+            if (value) sessionStorage.setItem(this.key, JSON.stringify(value));
+            else sessionStorage.removeItem(this.key);
+          } catch (error) {}
+        },
+      };
       function openCreate({ parent = null, type = null } = {}) {
         const projects = (S.data && S.data.projects) || [];
         const known = parent ? S.byId.get(parent) || (S.detail && S.detail.row.id === parent ? S.detail.row : null) : null;
         const defaultType = type || (known && known.type === "epic" ? "feat" : "task");
         const title = h("input", { name: "title", class: "title-input", placeholder: "Title", "aria-label": "Title", maxlength: 200, autocomplete: "off" });
         const titleError = h("span", { class: "field-error", hidden: true });
-        const types = h("fieldset", { class: "pills" }, h("legend", { class: "field-label", text: "Type" }),
+        const types = h("fieldset", { class: "pills" }, h("legend", { class: "sr-only", text: "Type" }),
           ["task", "bugfix", "feat", "epic"].map((t) => h("label", { class: "pill" },
             h("input", { type: "radio", name: "type", value: t, checked: t === defaultType }), TypeIcon(t), TYPE_NAME[t])));
         const parentSelect = h("select", { name: "parent", "aria-label": "Parent" }, h("option", { value: "" }, "No parent"));
@@ -4174,7 +5181,61 @@
         const newProjectField = h("label", { class: "field", hidden: true }, h("span", { text: "New project key" }), newProject,
           h("span", { class: "hint", text: "2–10 capital letters or digits, starting with a letter." }));
         const projectError = h("span", { class: "field-error", hidden: true });
-        const body = h("textarea", { name: "body", rows: 6, placeholder: "Outcome, scope and acceptance criteria" });
+        const body = h("textarea", { name: "body", rows: 12, placeholder: "Outcome, scope and acceptance criteria", "aria-labelledby": "create-description-label" });
+        const modes = writePreview(body, () => title.value);
+        /** The description grows with its text from 12 rows. The scroll of the form stays where it was. */
+        const fit = () => {
+          if (body.hidden) return; // a hidden field has no height to measure
+          const scroller = body.closest(".dlg-body");
+          const top = scroller.scrollTop;
+          body.style.height = "auto";
+          body.style.height = `${body.scrollHeight + body.offsetHeight - body.clientHeight}px`;
+          scroller.scrollTop = top;
+        };
+        const grow = () => {
+          fit();
+          if (body.hidden) return;
+          // Typing at the end keeps the last line in view.
+          const scroller = body.closest(".dlg-body");
+          const below = body.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom;
+          if (below > 0 && body.selectionEnd === body.value.length) scroller.scrollTop += below;
+        };
+        body.addEventListener("input", grow);
+        // A new width (window resize, rotation, zoom) wraps the text again. Only a width change refits,
+        // because the refit itself changes the height. The next frame refits, outside the observer callback.
+        let fitWidth = 0;
+        const resized = new ResizeObserver(([entry]) => {
+          if (entry.contentRect.width === fitWidth) return;
+          fitWidth = entry.contentRect.width;
+          requestAnimationFrame(fit);
+        });
+        resized.observe(body);
+        modes.tabs.addEventListener("click", grow); // after Write shows the field again
+        // A draft discarded earlier in this tab: restore it only on the person's choice.
+        const draft = createDraft.get();
+        const offer = h("div", { class: "message draft-offer", role: "status", hidden: !draft },
+          h("span", { text: draft && draft.title ? `Restore the unsaved draft “${clip(draft.title, 48)}”?` : "Restore the unsaved draft?" }),
+          Button("Restore", { size: "sm", onclick: () => {
+            title.value = draft.title || "";
+            body.value = draft.body || "";
+            createDraft.set(null);
+            offer.hidden = true;
+            modes.write();
+            grow();
+            title.focus();
+          } }),
+          Button("Dismiss", { size: "sm", onclick: () => {
+            createDraft.set(null);
+            offer.hidden = true;
+            title.focus();
+          } }));
+        // Typing starts a new item: the offer hides so that Restore cannot replace the typed text. The draft stays kept.
+        const hideOffer = () => {
+          offer.hidden = true;
+        };
+        title.addEventListener("input", hideOffer);
+        body.addEventListener("input", hideOffer);
+        const more = h("input", { type: "checkbox", role: "switch" }); // no name: the switch is not a change to discard
         let confirmedProject = null;
         const sync = () => {
           const kind = $("input[name=type]:checked", dlg.form).value;
@@ -4190,13 +5251,15 @@
           title: "Create task",
           submit: "Create task",
           body: [
+            offer,
             h("div", { class: "field" }, title, titleError),
-            types,
-            h("div", { class: "row2" },
-              h("label", { class: "field" }, h("span", { text: "Parent" }), parentSelect),
-              h("label", { class: "field" }, h("span", { text: "Project" }), projectSelect, projectError)),
+            h("div", { class: "field" }, h("span", { id: "create-description-label", text: "Description (optional)", onclick: () => {
+              modes.write();
+              grow();
+              body.focus();
+            } }), modes.tabs, body, modes.pane),
+            h("div", { class: "create-props" }, types, parentSelect, projectSelect, projectError),
             newProjectField,
-            h("label", { class: "field" }, h("span", { text: "Description (optional)" }), body),
           ],
           onSubmit: async () => {
             titleError.hidden = projectError.hidden = true;
@@ -4230,14 +5293,68 @@
               projectSelect.focus();
               return;
             }
-            const result = await api("/api/items", { title: title.value.trim(), type: kind, parent: parentKey,
-              project: parentKey ? null : project, body: body.value });
+            // The fields take no text until the create and the list refresh end: the dialog ignores a submit until then.
+            title.readOnly = body.readOnly = true;
+            try {
+              const result = await api("/api/items", { title: title.value.trim(), type: kind, parent: parentKey,
+                project: parentKey ? null : project, body: body.value });
+              if (!more.checked) {
+                dlg.resetDirty();
+                dlg.close();
+                await created(result.id, parentKey);
+                return;
+              }
+              // Create more: the form stays open for the next item with the same type, parent and project.
+              if (projectSelect.value === "__new" && !parentKey) {
+                // The new project exists now: select it, so the next create is a plain create in it.
+                $('option[value="__new"]', projectSelect).before(h("option", { value: project }, project));
+                projectSelect.value = project;
+                newProject.value = "";
+                confirmedProject = null;
+                sync();
+                dlg.submitButton.textContent = dlg.heading.textContent; // sync() leaves the busy button to the dialog
+              }
+              await created(result.id, parentKey);
+            } finally {
+              title.readOnly = body.readOnly = false;
+            }
+            title.value = body.value = "";
+            modes.write();
+            fit();
             dlg.resetDirty();
-            dlg.close();
-            await created(result.id, parentKey);
+            if (dlg.dialog.isConnected) title.focus();
+          },
+          onDiscard: () => {
+            if (title.value.trim() || body.value.trim()) createDraft.set({ title: title.value, body: body.value });
           },
         });
+        // Expand fills the item view area below the top bar and keeps the same form, so the typed values stay.
+        // The item view under it does not change: collapse or close shows it again.
+        dlg.dialog.classList.add("create");
+        const place = () => {
+          dlg.dialog.style.setProperty("--main-left", `${$("#main").getBoundingClientRect().left}px`);
+          dlg.dialog.style.setProperty("--main-top", `${$("#topbar").getBoundingClientRect().bottom}px`);
+        };
+        window.addEventListener("scroll", place);
+        window.addEventListener("resize", place);
+        const expand = Button("", { kind: "ghost", size: "sm", icon: "expand", title: "Expand", onclick: () => {
+          place();
+          const expanded = dlg.dialog.classList.toggle("expanded");
+          const label = expanded ? "Collapse" : "Expand";
+          setAttr(expand, "title", label);
+          setAttr(expand, "aria-label", label);
+          expand.replaceChildren(icon(expanded ? "collapse" : "expand"));
+          grow(); // the new width wraps the text again
+        } });
+        dlg.heading.after(expand);
+        $(".dlg-foot", dlg.form).prepend(h("label", { class: "create-more" }, more, "Create more"));
+        dlg.dialog.addEventListener("close", () => {
+          resized.disconnect();
+          window.removeEventListener("scroll", place);
+          window.removeEventListener("resize", place);
+        });
         dlg.form.addEventListener("change", (event) => {
+          if (event.target === more) return;
           if (event.target === projectSelect && projectSelect.value === "__new") newProject.focus();
           confirmedProject = null;
           sync();
@@ -4260,6 +5377,98 @@
           sync();
         }).catch(() => {});
       }
+      /**
+       * The key that a project name suggests: the first letters of its words, or the first 3 characters of one word.
+       * A word is a run of A–Z and 0–9 in the uppercased name; leading words that start with a digit do not count.
+       */
+      function suggestKey(name) {
+        const words = name.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+        while (words.length && /^[0-9]/.test(words[0])) words.shift();
+        const key = words.length > 1 ? words.map((word) => word[0]).join("").slice(0, 10) : (words[0] || "").slice(0, 3);
+        return key.length >= 2 ? key : "";
+      }
+      /** The "New project" dialog: a name and a key. A project needs no item. Closing it focuses ``opener``. */
+      function openNewProject(opener) {
+        const name = h("input", { id: "new-project-name", name: "name", maxlength: 200, autocomplete: "off" });
+        const nameError = h("span", { id: "new-project-name-error", class: "field-error", hidden: true });
+        const key = h("input", { id: "new-project-key", name: "key", maxlength: 10, autocomplete: "off", autocapitalize: "characters",
+          spellcheck: "false", "aria-describedby": "new-project-key-help" });
+        const keyError = h("span", { id: "new-project-key-error", class: "field-error", hidden: true });
+        const keyHelp = h("span", { id: "new-project-key-help", class: "hint",
+          text: "Starts every item key, for example KEY-1. You cannot change it later." });
+        const fields = { name: [name, nameError, ""], key: [key, keyError, keyHelp.id] };
+        let keyTyped = false;
+        name.addEventListener("input", () => {
+          if (!keyTyped) key.value = suggestKey(name.value);
+        });
+        key.addEventListener("input", () => {
+          keyTyped = true;
+          const value = key.value.toUpperCase().replace(/\s+/g, "").slice(0, 10);
+          if (value === key.value) return;
+          // Keep the caret where the person typed: count the kept characters before it.
+          const caret = Math.min(key.value.slice(0, key.selectionStart).replace(/\s+/g, "").length, value.length);
+          key.value = value;
+          key.setSelectionRange(caret, caret);
+        });
+        /** Show each error under its field; the first field with an error gets the focus. */
+        const showErrors = (errors) => {
+          let first = null;
+          for (const [field, [input, error, help]] of Object.entries(fields)) {
+            const text = errors[field] || "";
+            error.textContent = text;
+            error.hidden = !text;
+            setAttr(input, "aria-invalid", text ? "true" : null);
+            setAttr(input, "aria-describedby", [text ? error.id : "", help].filter(Boolean).join(" ") || null);
+            if (text && !first) first = input;
+          }
+          first?.focus();
+          return !!first;
+        };
+        const dlg = Dialog({
+          title: "New project",
+          submit: "Create project",
+          body: [
+            h("div", { class: "field" }, h("label", { class: "field-label", for: name.id, text: "Name" }), name, nameError),
+            h("div", { class: "field" }, h("label", { class: "field-label", for: key.id, text: "Key" }), key, keyError, keyHelp),
+          ],
+          initialFocus: () => name,
+          onSubmit: async () => {
+            const project = { name: name.value.trim(), key: key.value };
+            const errors = {};
+            if (!project.name) errors.name = "Enter a name.";
+            if (/^[0-9]/.test(project.key)) errors.key = "A key starts with a letter.";
+            else if (!/^[A-Z][A-Z0-9]{1,9}$/.test(project.key)) errors.key = "A key has 2 to 10 letters or digits.";
+            if (showErrors(errors)) return;
+            let result;
+            try {
+              result = await api("/api/projects", project);
+            } catch (error) {
+              // A refused key or name shows under its field; another failure shows in the error area of the dialog.
+              if (error.body && error.body.field in fields) return void showErrors({ [error.body.field]: error.message });
+              throw error;
+            }
+            dlg.resetDirty();
+            dlg.close();
+            projectCreated(result.key);
+          },
+        });
+        dlg.returnFocus = opener;
+        return dlg;
+      }
+      /** After a project is created: a toast, and the list scoped to the project. View, filters and search stay. */
+      function projectCreated(key) {
+        const text = `Project ${key} created`;
+        if (ACCOUNT_PAGE) {
+          // The list opens as a new page: it shows the toast.
+          try {
+            sessionStorage.setItem("taskman.toast", text);
+          } catch (error) {}
+          return setProject(key);
+        }
+        toast(text);
+        showProject = key;
+        setProject(key);
+      }
       /** After create: expand the parent, show and flash the new row, offer the next step. */
       /** After a user's own change: refresh the list and show the open item even if focus is inside it. */
       async function afterChange() {
@@ -4272,75 +5481,29 @@
         }
         toast(`${id} created as draft`, { label: `Copy /tm:plan ${id}`, run: () => copyText(`/tm:plan ${id}`, "command") });
         await afterChange();
-        if (!S.byId.has(id) && S.view !== "drafts") {
-          S.view = "drafts";
-          writeURL("replace");
-          renderTop();
-          await refresh({ force: true });
-        }
-        const node = rowNode(id);
-        if (node) {
-          node.scrollIntoView({ block: "center" });
-          node.classList.add("flash");
-          setTimeout(() => node.classList.remove("flash"), 2000);
-        }
-      }
-      function openComment(d) {
-        const id = d.frontmatter.id;
-        const kind = h("select", { name: "kind", "aria-label": "Kind" },
-          Object.entries(KINDS).map(([key, [label]]) => h("option", { value: key, selected: key === "progress" }, label)));
-        const kindHint = h("span", { class: "hint" });
-        const results = h("fieldset", { class: "pills", hidden: true }, h("legend", { class: "field-label", text: "Result" }),
-          ["pass", "fail", "blocked"].map((r) => h("label", { class: "pill", "data-result": r },
-            h("input", { type: "radio", name: "result", value: r }), cap(r))));
-        const resultError = h("span", { class: "field-error", hidden: true });
-        const resultField = h("div", { class: "field", hidden: true }, results, resultError);
-        const text = h("textarea", { name: "text", rows: 6, "aria-label": "Comment text" });
-        const textError = h("span", { class: "field-error", hidden: true });
-        const sync = () => {
-          kindHint.textContent = KINDS[kind.value][1];
-          const allowed = KIND_RESULTS[kind.value] || [];
-          results.hidden = resultField.hidden = !allowed.length;
-          for (const pill of results.querySelectorAll(".pill")) {
-            pill.hidden = !allowed.includes(pill.dataset.result);
-            if (pill.hidden) pill.querySelector("input").checked = false;
+        // The open parent shows the new item in its sub-items; the hidden list keeps its view for the return.
+        if (S.item && S.item === parent) return;
+        const showRow = async () => {
+          if (!S.byId.has(id) && S.view !== "drafts") {
+            S.view = "drafts";
+            writeURL("replace");
+            renderTop();
+            await refresh({ force: true });
+          }
+          const node = rowNode(id);
+          if (node) {
+            node.scrollIntoView({ block: "center" });
+            node.classList.add("flash");
+            setTimeout(() => node.classList.remove("flash"), 2000);
           }
         };
-        const dlg = Dialog({
-          title: `Comment on ${id}`,
-          submit: "Add comment",
-          body: [
-            h("label", { class: "field" }, h("span", { text: "Kind" }), kind, kindHint),
-            resultField,
-            h("label", { class: "field" }, h("span", { text: "Text" }), text, textError),
-            h("span", { class: "hint", text: "Comments cannot change after you add them. Ctrl+Enter adds the comment." }),
-          ],
-          initialFocus: () => text,
-          onSubmit: async () => {
-            resultError.hidden = textError.hidden = true;
-            const result = $("input[name=result]:checked", dlg.form);
-            if (KIND_RESULTS[kind.value] && !result) {
-              resultError.textContent = `Choose the ${kind.value} result`;
-              resultError.hidden = false;
-              return;
-            }
-            if (!text.value.trim()) {
-              textError.textContent = "Enter the comment text";
-              textError.hidden = false;
-              text.focus();
-              return;
-            }
-            await api("/api/comment", { id, kind: kind.value, text: text.value,
-              result: KIND_RESULTS[kind.value] ? result.value : null });
-            dlg.resetDirty();
-            dlg.close();
-            toast(`Comment added to ${id}`);
-            await afterChange();
-          },
-        });
-        kind.addEventListener("change", sync);
-        sync();
-        dlg.resetDirty();
+        // Another open item does not show the new item: show it in the list.
+        if (S.item) {
+          leaveItem(() => {
+            writeURL("replace");
+            showRow();
+          });
+        } else await showRow();
       }
       function confirmDiscard(d) {
         const id = d.frontmatter.id;
@@ -4356,7 +5519,7 @@
             await api("/api/discard", { id });
             dlg.close();
             toast(`${id} deleted`);
-            if (S.item === id) closeItem();
+            if (S.item === id) closeItem({ gone: true });
             await refresh({ force: true });
             if (rowNode(neighbour)) focusRow(neighbour);
           },
@@ -4372,7 +5535,7 @@
           [["/"], "Search"],
           [["c"], "Create an item under the focused epic or feature"],
           [["?"], "Show these shortcuts"],
-          [["Ctrl", "Enter"], "Submit a dialog"],
+          [["Ctrl", "Enter"], "Submit a dialog or a comment"],
         ];
         Dialog({
           title: "Keyboard shortcuts",
@@ -4558,24 +5721,21 @@
         moveTo(next, open);
       }
       function moveTo(id, open) {
-        const inPanel = preview.contains(document.activeElement);
-        if (inPanel) {
+        if (S.item) { // the rows are hidden: move the list's focus without focusing a row; hideItem scrolls to it
           const before = rowNode(S.focusId);
           S.focusId = id;
           if (before) setAttr(before, "tabindex", "-1");
           const node = rowNode(id);
-          if (node) {
-            setAttr(node, "tabindex", "0");
-            node.scrollIntoView({ block: "nearest" });
-          }
+          if (node) setAttr(node, "tabindex", "0");
         } else focusRow(id);
-        if (open && S.item !== id) openItem(id, { focus: inPanel });
+        if (open && S.item !== id) openItem(id);
       }
       document.addEventListener("keydown", (event) => {
         if (event.defaultPrevented) return;
         if (document.querySelector("dialog[open]")) return; // dialogs handle their own keys
+        if (ACCOUNT_PAGE && event.key !== "Escape") return; // the shortcuts act on the list, which this page does not show
         const target = event.target;
-        const typing = target.closest && target.closest("input,textarea,select,[contenteditable]");
+        const typing = target.closest && target.closest("input,textarea,select,[contenteditable],.md-tabs,.md-preview");
         if (event.key === "Escape") {
           if (openPop) {
             closePopover(true);
@@ -4646,7 +5806,7 @@
           case "Enter":
           case "o":
             event.preventDefault();
-            openItem(id, { focus: true });
+            openItem(id);
             break;
         }
       });
@@ -4654,6 +5814,221 @@
         $("#topbar").classList.add("searching");
         $("#search").focus();
         $("#search").select();
+      }
+
+      // =====================================================================
+      // Account menu, Tokens page and Admin page
+      // =====================================================================
+      const TOKENS_PAGE = location.pathname === "/tokens";
+      const ADMIN_PAGE = location.pathname === "/admin";
+      // The pages of the account menu show no list.
+      const ACCOUNT_PAGE = TOKENS_PAGE || ADMIN_PAGE;
+      const PERSON = document.body.dataset.person || "";
+      // The server marks the page of an administrator. It also refuses each Admin request of another person.
+      const ADMIN = document.body.hasAttribute("data-admin");
+      const KIND_NAMES = { machine_login: "Machine login", personal_access_token: "Personal access token",
+        browser_session: "Browser session" };
+      /** The server marks the page of a browser session: the account menu shows the person, Tokens and Sign out. */
+      function bootAccount() {
+        for (const button of $$("[data-account]")) {
+          button.hidden = !document.body.hasAttribute("data-session");
+          button.title = `Signed in as ${PERSON}`;
+          const name = $(".account-name", button);
+          if (name) name.textContent = PERSON;
+          button.onclick = () => togglePopover(button, () => openAccountMenu(button));
+        }
+      }
+      function openAccountMenu(anchor) {
+        menu(anchor, [
+          ["Tokens", () => location.assign("/tokens"), { noFocus: true }],
+          ADMIN ? ["Admin", () => location.assign("/admin"), { noFocus: true }] : null,
+          ["Sign out", signOut, { noFocus: true }],
+        ].filter(Boolean), "Account");
+        openPop.el.prepend(h("div", { class: "menu-head", text: `Signed in as ${PERSON}` }));
+      }
+      function signOut() {
+        // The next person to sign in on this tab must not get the kept create draft.
+        createDraft.set(null);
+        $("#sign-out").submit();
+      }
+      /** A view or project of the sidebar opens the list. */
+      function leaveTokens(change) {
+        Object.assign(S, change);
+        location.assign(buildURL());
+      }
+      /** The Tokens page or the Admin page, in place of the list. */
+      function bootAccountPage(title) {
+        document.body.classList.add("tokens-mode");
+        readURL();
+        S.item = null;
+        renderNav();
+        for (const node of $$("#view-nav [aria-current], #project-nav [aria-current]")) node.setAttribute("aria-current", "false");
+        setText($("#view-title"), title);
+        document.title = `${title} · Taskman`;
+        $("#tokens-page").hidden = false;
+        new ResizeObserver(syncHeadHeight).observe($("#head"));
+      }
+      function bootTokens() {
+        bootAccountPage("Tokens");
+        loadTokens();
+      }
+      // Phones have no sidebar: this link leads back to the list.
+      const backToList = () => h("a", { class: "btn ghost sm", href: "/", id: "back-to-list" }, "Back to work items");
+      const tokenTime = (value, missing) => (value ? new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : missing);
+      const tokenName = (row) => row.label || `Token ${row.id}`;
+      async function loadTokens() {
+        let answer;
+        try {
+          answer = await api("/api/tokens");
+        } catch (error) {
+          showError(error.message);
+          return;
+        }
+        showError(null);
+        renderTokens(answer);
+      }
+      function renderTokens({ tokens, current }) {
+        const head = h("tr", {}, ["Name", "Kind", "Created", "Last used", "Expires", "Revoked", ""].map((text) =>
+          h("th", { scope: "col", text })));
+        const rows = tokens.map((row) => h("tr", { "data-token-id": String(row.id) },
+          h("td", {}, tokenName(row), row.id === current ? h("span", { class: "token-current", text: "This browser" }) : null),
+          h("td", { text: KIND_NAMES[row.kind] || row.kind }),
+          h("td", { text: tokenTime(row.created_at, "—") }),
+          h("td", { text: tokenTime(row.last_used_at, "never") }),
+          h("td", { text: tokenTime(row.expires_at, "never") }),
+          h("td", { text: tokenTime(row.revoked_at, "—") }),
+          h("td", {}, row.revoked_at ? null : Button("Revoke", { size: "sm", attrs: { "aria-label": `Revoke ${tokenName(row)}` },
+            onclick: () => confirmRevoke(row, row.id === current) }))));
+        $("#tokens-page").replaceChildren(
+          backToList(),
+          h("p", { text: "A token lets the taskman CLI or another program act as you. taskman auth login makes a machine login, " +
+            "which does not expire. A personal access token expires 90 days after you make it. Revoke a token that you " +
+            "no longer use, or that someone else may have." }),
+          Button("New token", { kind: "primary", icon: "plus", onclick: openNewToken, attrs: { id: "new-token" } }),
+          h("div", { class: "tokens-scroll" }, h("table", { "aria-label": "Your tokens" }, h("thead", {}, head), h("tbody", {}, rows))));
+      }
+      function openNewToken() {
+        const name = h("input", { name: "name", maxlength: 60, autocomplete: "off", "aria-label": "Token name" });
+        const dlg = Dialog({
+          title: "New personal access token",
+          submit: "Create token",
+          body: [h("label", { class: "field" }, h("span", { text: "Name" }), name),
+            h("p", { class: "hint", text: "Name the machine or program that uses it. The token expires in 90 days." })],
+          onSubmit: async () => {
+            const value = name.value.trim();
+            if (!value || value.length > 60) throw new Error("Enter a name of 1–60 characters");
+            const created = await api("/api/tokens/create", { name: value });
+            dlg.resetDirty();
+            dlg.close();
+            showNewToken(created);
+            loadTokens();
+          },
+        });
+      }
+      /** The value of a new token, one time: it lives only in this dialog, which is removed when it closes. */
+      function showNewToken(created) {
+        const dlg = Dialog({
+          // A token that an administrator issues names its person, and its label is optional.
+          title: created.person ? `Copy the token for ${created.person}` : `Copy the token ${created.label}`,
+          submit: "Done",
+          cancellable: false,
+          body: [
+            h("p", { text: "Copy the token now. Taskman does not show it again." }),
+            h("code", { class: "token-value", id: "new-token-value", text: created.token }),
+            Button("Copy", { size: "sm", icon: "link", onclick: () => copyText(created.token, "the token"), attrs: { id: "copy-token" } }),
+            h("p", { text: "On a machine without a browser, run this command and paste the token:" }),
+            h("code", { class: "token-value", text: "taskman auth login --with-token" }),
+          ],
+          initialFocus: (self) => $("#copy-token", self.dialog),
+          onSubmit: async () => dlg.close(),
+        });
+      }
+      function confirmRevoke(row, current, path = "/api/tokens/revoke", reload = loadTokens) {
+        const dlg = Dialog({
+          title: `Revoke ${tokenName(row)}?`,
+          submit: "Revoke",
+          danger: true,
+          body: [h("p", { text: current
+            ? "This is the session of this browser. Revoking it signs this browser out."
+            : "The next request with this token is refused. You cannot undo it." })],
+          initialFocus: (self) => self.submitButton,
+          onSubmit: async () => {
+            const result = await api(path, { id: row.id });
+            dlg.close();
+            if (result.signed_out) {
+              signOut();
+              return;
+            }
+            toast(`Revoked ${tokenName(row)}`);
+            reload();
+          },
+        });
+      }
+      function bootAdmin() {
+        bootAccountPage("Admin");
+        if (!ADMIN) {
+          // The server refuses the Admin requests of this person: the page asks for no data.
+          $("#tokens-page").replaceChildren(backToList(), h("p", { id: "admin-only",
+            text: "The Admin page is for administrators. Ask an administrator of this Taskman server for access." }));
+          return;
+        }
+        loadAdmin();
+      }
+      async function loadAdmin() {
+        let answer;
+        try {
+          answer = await api("/api/admin/tokens");
+        } catch (error) {
+          showError(error.message);
+          return;
+        }
+        showError(null);
+        renderAdmin(answer);
+      }
+      function renderAdmin({ people, current }) {
+        const head = h("tr", {}, ["Person", "Name", "Kind", "Created", "Last used", "Expires", "Revoked", ""].map((text) =>
+          h("th", { scope: "col", text })));
+        const rows = people.flatMap(({ person, tokens }) => tokens.length
+          ? tokens.map((row) => h("tr", { "data-token-id": String(row.id) },
+            h("td", { text: person }),
+            h("td", {}, tokenName(row), row.id === current ? h("span", { class: "token-current", text: "This browser" }) : null),
+            h("td", { text: KIND_NAMES[row.kind] || row.kind }),
+            h("td", { text: tokenTime(row.created_at, "—") }),
+            h("td", { text: tokenTime(row.last_used_at, "never") }),
+            h("td", { text: tokenTime(row.expires_at, "never") }),
+            h("td", { text: tokenTime(row.revoked_at, "—") }),
+            h("td", {}, row.revoked_at ? null : Button("Revoke", { size: "sm",
+              attrs: { "aria-label": `Revoke ${tokenName(row)} of ${person}` },
+              onclick: () => confirmRevoke(row, row.id === current, "/api/admin/tokens/revoke", loadAdmin) }))))
+          : [h("tr", { "data-person": person }, h("td", { text: person }), h("td", { colspan: 7, text: "No tokens" }))]);
+        $("#tokens-page").replaceChildren(
+          backToList(),
+          h("p", { text: "As an administrator, you see each person and each of their tokens. Issue a personal access token " +
+            "for a person: it expires 90 days later, and the person also sees it on their Tokens page. Revoke a token " +
+            "that a person no longer uses, or that someone else may have." }),
+          Button("Issue token", { kind: "primary", icon: "plus", onclick: openIssueToken, attrs: { id: "issue-token" } }),
+          h("div", { class: "tokens-scroll" }, h("table", { "aria-label": "Tokens of all people" }, h("thead", {}, head), h("tbody", {}, rows))));
+      }
+      function openIssueToken() {
+        const person = h("input", { name: "person", maxlength: 60, autocomplete: "off", "aria-label": "Person" });
+        const label = h("input", { name: "label", maxlength: 60, autocomplete: "off", "aria-label": "Token name" });
+        const dlg = Dialog({
+          title: "Issue a personal access token",
+          submit: "Issue token",
+          body: [h("label", { class: "field" }, h("span", { text: "Person" }), person),
+            h("p", { class: "hint", text: "The name the person signs in with, for example their email address. A new name adds the person." }),
+            h("label", { class: "field" }, h("span", { text: "Name (optional)" }), label),
+            h("p", { class: "hint", text: "The token expires in 90 days." })],
+          onSubmit: async () => {
+            const name = person.value.trim();
+            if (!name || name.length > 60) throw new Error("Enter a person name of 1–60 characters");
+            const created = await api("/api/admin/tokens/create", { person: name, label: label.value.trim() });
+            dlg.resetDirty();
+            dlg.close();
+            showNewToken(created);
+            loadAdmin();
+          },
+        });
       }
 
       // =====================================================================
@@ -4665,10 +6040,18 @@
       }
       function boot() {
         for (const slot of $$("[data-icon]")) slot.append(icon(slot.dataset.icon));
+        bootAccount();
+        $("#new-project").onclick = (event) => openNewProject(event.currentTarget);
+        if (TOKENS_PAGE) {
+          bootTokens();
+          return;
+        }
+        if (ADMIN_PAGE) {
+          bootAdmin();
+          return;
+        }
         buildToolbar();
         loadCollapsed();
-        // The server marks the page of a browser session, which Sign out ends.
-        for (const form of $$("[data-sign-out]")) form.hidden = !document.body.hasAttribute("data-session");
         readURL();
         if (location.pathname !== "/") history.replaceState({ panel: false }, "", buildURL());
         syncControls();
@@ -4690,7 +6073,13 @@
             const key = search.value.trim().toUpperCase();
             if (KEY_RE.test(key)) {
               event.preventDefault();
-              openItem(key, { focus: true });
+              // Apply the typed search now, without closing the item view: a later search would close it.
+              clearTimeout(searchTimer);
+              if (S.q !== search.value.trim()) {
+                S.q = search.value.trim();
+                filtersChanged({ keepItem: true });
+              }
+              openItem(key);
             }
           } else if ((event.key === "Tab" && !event.shiftKey) || event.key === "ArrowDown") {
             // One Tab from search lands on the list.
@@ -4709,7 +6098,13 @@
         $("#shortcuts-btn").onclick = openShortcuts;
         $("#filters-btn").onclick = openFilterSheet;
         $("#view-select").onchange = (event) => setView(event.target.value);
-        $("#project-select").onchange = (event) => setProject(event.target.value);
+        // The last option of the project select opens the "New project" dialog; the scope stays until a create.
+        $("#project-select").append(h("option", { value: "__new" }, "New project…"));
+        $("#project-select").onchange = (event) => {
+          if (event.target.value !== "__new") return setProject(event.target.value);
+          event.target.value = S.project;
+          openNewProject(event.target);
+        };
         preview.addEventListener("click", (event) => {
           const ref = event.target.closest("a[data-ref]");
           if (ref && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
@@ -4718,8 +6113,14 @@
           }
         });
         new ResizeObserver(syncHeadHeight).observe($("#head"));
-        if (S.item) showItem(S.item, { focus: isSheet() });
+        history.scrollRestoration = "manual"; // hideItem restores the list's scroll
+        if (S.item) showItem(S.item);
         refresh({ force: true });
+        try {
+          const text = sessionStorage.getItem("taskman.toast");
+          sessionStorage.removeItem("taskman.toast");
+          if (text) toast(text);
+        } catch (error) {}
       }
       boot();
     </script>

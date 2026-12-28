@@ -39,7 +39,7 @@ def api(tmp_path):
     conn, dialect = connect(settings)
     upgrade(conn, dialect)
     conn.close()
-    # The store is opened here and used from the server threads, as `taskman serve` does.
+    # The store is opened here and used from the server threads, as `taskmanctl serve` does.
     store = open_sql_store(settings, actor="ui-user")
     server, call = _serve(store)
     yield call

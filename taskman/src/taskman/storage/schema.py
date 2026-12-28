@@ -100,6 +100,24 @@ def _allow_review_comments(conn: Any, dialect: Dialect) -> None:
     }, "add the review comment kind")
 
 
+_COMMENT_KIND_CHECK = (
+    "CHECK (kind IN ('decision', 'progress', 'handoff', 'summary', 'verification', 'review', 'comment'))"
+)
+
+
+def _allow_discussion_comments(conn: Any, dialect: Dialect) -> None:
+    """Let a comment have the kind ``comment``: a discussion comment or a reply. It takes no result."""
+    _widen_checks(conn, dialect, "comments", {"comments_kind_check": (_NEW_KIND_CHECK, _COMMENT_KIND_CHECK)},
+                  "add the comment kind")
+
+
+def _allow_deleted_comments(conn: Any, dialect: Dialect) -> None:
+    """Let a deleted comment have an empty text. Every other comment keeps a text."""
+    _widen_checks(conn, dialect, "comments", {
+        "comments_text_check": ("CHECK (length(text) > 0)", "CHECK (length(text) > 0 OR deleted = 1)"),
+    }, "allow deleted comments")
+
+
 def _allow_web_logins(conn: Any, dialect: Dialect) -> None:
     """Let a login have the kind ``web``: a sign-in of the web UI that the server hosts."""
     _widen_checks(conn, dialect, "logins", {
@@ -271,6 +289,34 @@ MIGRATIONS: tuple[Migration, ...] = (
             )
             """,
         ),
+    ),
+    Migration(
+        10,
+        "token kinds",
+        (
+            # A browser session has the label "browser". The database cannot tell a machine login from a
+            # personal access token, so every other token becomes a personal access token and keeps its expiry.
+            "ALTER TABLE tokens ADD COLUMN kind TEXT NOT NULL DEFAULT 'personal_access_token' "
+            "CHECK (kind IN ('machine_login', 'personal_access_token', 'browser_session'))",
+            "UPDATE tokens SET kind = 'browser_session' WHERE label = 'browser'",
+        ),
+    ),
+    Migration(
+        11,
+        "comment kind and replies",
+        # A reply names the first comment of its thread. Existing comments get no reply reference.
+        ("ALTER TABLE comments ADD COLUMN reply_to {bigint}",),
+        run=_allow_discussion_comments,
+    ),
+    Migration(
+        12,
+        "edited and deleted comments",
+        # The owner of a comment of kind comment can edit or delete it. Existing comments are unmarked.
+        (
+            "ALTER TABLE comments ADD COLUMN edited INTEGER NOT NULL DEFAULT 0 CHECK (edited IN (0, 1))",
+            "ALTER TABLE comments ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1))",
+        ),
+        run=_allow_deleted_comments,
     ),
 )
 

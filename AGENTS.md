@@ -6,7 +6,7 @@ Taskman is a general-purpose tool and the shared source of truth for development
 
 Agents execute the lifecycle through local acceptance. The UI creates and edits open work, discards eligible drafts, adds comments, sets assignees and labels, and displays hierarchy, dependencies, progress, verification, and activity. Deployment is outside this workflow.
 
-The CLI supports every operation available in the UI and installs the shared plugin through platform adapters. Open tasks may be refined to reach their agreed outcome. Closed tasks, including requirements and evidence, are immutable; subsequent changes require a new linked task. Record significant decisions, reasons, and scope refinements as comments during work; summarize them before closing.
+The CLI supports every operation available in the UI, except deletion and the advanced filters, and installs the shared plugin through platform adapters. Open tasks may be refined to reach their agreed outcome. Closed tasks, including requirements and evidence, are immutable; subsequent changes require a new linked task. Record significant decisions, reasons, and scope refinements as comments during work; summarize them before closing.
 
 ## Project Structure & Module Organization
 
@@ -34,7 +34,7 @@ uv run pytest tests/test_model_names.py -q
 uv run taskman --help           # exercise the local CLI entry point
 ```
 
-`taskman validate` checks the dependency graph of the configured database. Test plugin changes by installing the checkout through `taskman install` and starting fresh sessions in both hosts, as described in `README.md`.
+`taskman project check` checks the dependency graph of the work items on the configured server. Test plugin changes by installing the checkout through `taskman install TOOL --source PATH` and starting fresh sessions in both hosts, as described in `README.md`.
 
 ## Coding Style & Naming Conventions
 
@@ -48,9 +48,9 @@ Add pytest coverage beside every `taskman` behavior change, including success an
 
 ## Commit & Pull Request Guidelines
 
-Name each branch by change type: `feat/<slug>` for new functionality, `bugfix/<slug>` for bug fixes, and `chore/<slug>` for maintenance that does not change functionality. The slug uses lowercase letters, digits, `-`, `_` and `.`. There are no exceptions. A tool or platform that starts you on another branch name, such as `claude/<name>`, `codex/<name>`, `copilot/<name>` or a generated worktree name, does not change the rule: rename the branch (`git branch -m <type>/<slug>`) before the first commit, and push only the renamed branch. `.githooks/pre-push` refuses to push any other branch name; turn it on once per clone with `git config core.hooksPath .githooks`.
+Name each branch by change type: `feat/<slug>` for new functionality, `bugfix/<slug>` for bug fixes, and `chore/<slug>` for maintenance that does not change functionality. The slug uses lowercase letters, digits, `-`, `_` and `.`. There are no exceptions. A tool or platform that starts you on another branch name, such as `claude/<name>`, `codex/<name>`, `copilot/<name>` or a generated worktree name, does not change the rule: rename the branch (`git branch -m <type>/<slug>`) before the first commit, and push only the renamed branch. `.githooks/pre-push` refuses to push any other branch name, except a direct push to `staging`; turn it on once per clone with `git config core.hooksPath .githooks`.
 
-`main` is the production branch. `staging` is the system-test branch. Develop on a `feat/`, `bugfix/` or `chore/` branch and open its pull request against `staging`. To release, open a pull request from `staging` to `main` and merge it with a merge commit. Do not squash or rebase it: `main` must contain every commit of `staging`.
+`main` is the production branch. `staging` is the system-test branch. Develop on a `feat/`, `bugfix/` or `chore/` branch and open its pull request against `staging`. A maintainer may also push directly to `staging`. To release, open a pull request from `staging` to `main` and merge it with a merge commit. Do not squash or rebase it: `main` must contain every commit of `staging`.
 
 Put a worktree outside the repository and outside any tool folder such as `.claude/`, `.codex/` or `.github/`. Use one tool-neutral folder for the worktrees of Claude Code, Codex, Copilot and people, such as a `worktrees` folder beside your checkouts. Do not create worktrees under `.claude/worktrees`.
 

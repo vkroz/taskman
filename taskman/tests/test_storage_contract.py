@@ -14,7 +14,7 @@ import pytest
 
 from taskman import lifecycle
 from taskman.lifecycle import LifecycleError, NoChange
-from taskman.model.ordering import reorder_item
+from taskman.model.ordering import ordered_siblings, reorder_item
 from taskman.storage.schema import upgrade
 from taskman.storage.settings import StorageSettings
 from taskman.storage.sql import connect, transaction
@@ -144,6 +144,43 @@ def test_projects_number_independently_in_one_database(store):
     for item in store.items():
         by_project.setdefault(item.metadata["project"], set()).add(item.id)
     assert by_project == {"TM": {"TM-1", "TM-2"}, "AB": {"AB-1"}}
+
+
+def test_create_project_without_items(store):
+    _new(store, "First", project="TM")
+    assert lifecycle.create_project(store, "OPS", "  Ops tools  ") == {"key": "OPS", "name": "Ops tools"}
+    assert lifecycle.create_project(store, "AB") == {"key": "AB", "name": "AB"}
+    assert store.projects() == [{"key": "TM", "name": "TM"}, {"key": "OPS", "name": "Ops tools"},
+                                {"key": "AB", "name": "AB"}]
+    assert [item.id for item in store.items()] == ["TM-1"]
+    assert lifecycle.create(store, "First ops item", "task", None, project="OPS").id == "OPS-1"
+    assert store.projects()[1] == {"key": "OPS", "name": "Ops tools"}
+
+
+def test_create_project_refuses_an_existing_key(store):
+    _new(store, "First", project="TM")
+    lifecycle.create_project(store, "OPS", "Ops")
+    for key in ("TM", "OPS"):
+        with pytest.raises(LifecycleError) as refused:
+            lifecycle.create_project(store, key, "Another")
+        assert (refused.value.message, refused.value.usage) == (f"Project {key} exists.", False)
+    assert store.projects() == [{"key": "TM", "name": "TM"}, {"key": "OPS", "name": "Ops"}]
+
+
+@pytest.mark.parametrize("key", ["a1", "tm", "1AB", "A", "ABCDEFGHIJK", "A-B", "AB\n", ""])
+def test_create_project_refuses_an_invalid_key(store, key):
+    with pytest.raises(LifecycleError, match="project key") as refused:
+        lifecycle.create_project(store, key, "Name")
+    assert refused.value.usage
+    assert store.projects() == []
+
+
+@pytest.mark.parametrize("name", ["", "   ", "x" * 201])
+def test_create_project_refuses_an_invalid_name(store, name):
+    with pytest.raises(LifecycleError, match="project name") as refused:
+        lifecycle.create_project(store, "OPS", name)
+    assert refused.value.usage
+    assert store.projects() == []
 
 
 def test_dependencies_stay_inside_one_project(store):
@@ -292,10 +329,10 @@ def test_verification_comments_require_a_result(store):
 def test_close_requires_summary_and_passing_verification(store):
     item = _new(store, "Item")
     ready.finalize(store, item)
-    with pytest.raises(LifecycleError, match="passing verification"):
+    with pytest.raises(LifecycleError, match="Verification for rev"):
         lifecycle.close(store, item)
     lifecycle.record(store, item, "verification", "pytest", "failed", "fail")
-    with pytest.raises(LifecycleError, match="passing verification"):
+    with pytest.raises(LifecycleError, match="Verification for rev"):
         lifecycle.close(store, item)
     lifecycle.record(store, item, "verification", "pytest", "passed", "pass")
     with pytest.raises(LifecycleError, match="summary"):
@@ -311,7 +348,7 @@ def test_close_requires_finished_descendants(store):
     _new(store, "Child", "task", feat)
     ready.finalize(store, feat)
     _ready_to_close(store, feat)
-    with pytest.raises(LifecycleError, match="descendants not in done"):
+    with pytest.raises(LifecycleError, match="not done"):
         lifecycle.close(store, feat)
 
 
@@ -320,7 +357,7 @@ def test_body_change_invalidates_earlier_evidence(store):
     ready.finalize(store, item)
     _ready_to_close(store, item)
     lifecycle.update_body(store, item, "Changed requirements.\n")
-    with pytest.raises(LifecycleError, match="current revision"):
+    with pytest.raises(LifecycleError, match="stale"):
         lifecycle.close(store, item)
 
 
@@ -394,7 +431,7 @@ def test_finalize_names_each_check_that_fails(store):
     assert message.startswith(f"cannot finalize {item}")
     for text in ("Description is empty", "No repository on the item or an ancestor",
                  "Readiness review for rev 0: missing", "Review the item against the checklist",
-                 f"taskman comment {item} --kind review --result pass|fail"):
+                 f"taskman task comment {item} --kind review --result pass|fail"):
         assert text in message
     assert store.get(item).draft
 
@@ -420,6 +457,86 @@ def test_finalize_needs_a_passing_review_for_the_current_revision(store):
         lifecycle.finalize(store, item)
 
 
+# ---- discussion comments and replies (TM-9) -------------------------------
+
+
+def test_a_discussion_comment_keeps_every_revision_and_a_passing_review(store):
+    parent = _new(store, "Parent", "feat")
+    lifecycle.set_repositories(store, parent, ["github.com/o/r"])
+    item = lifecycle.create(store, "Item", "task", parent, "# Item\n\nThe outcome.\n").id
+    lifecycle.record(store, item, "review", "pytest", "checklist passes", "pass")
+    before = {key: store.get(key).metadata["revision"] for key in (parent, item)}
+    lifecycle.record(store, item, "comment", "pytest", "Question")
+    assert {key: store.get(key).metadata["revision"] for key in (parent, item)} == before
+    entry = store.get(item).metadata["journal"][-1]
+    assert (entry["kind"], entry["text"], "result" in entry, "reply_to" in entry) == ("comment", "Question", False, False)
+    assert lifecycle.finalize(store, item).draft is False
+
+
+def test_a_comment_takes_no_result(store):
+    item = _new(store, "Item")
+    with pytest.raises(LifecycleError, match="other entries omit it"):
+        lifecycle.record(store, item, "comment", "pytest", "x", "pass")
+    assert store.get(item).metadata["journal"] == []
+
+
+def test_each_comment_has_a_stable_id(store):
+    first, second = _new(store, "First"), _new(store, "Second")
+    lifecycle.record(store, first, "decision", "pytest", "one")
+    lifecycle.record(store, second, "progress", "pytest", "two")
+    lifecycle.record(store, first, "comment", "pytest", "three")
+    ids = [e["id"] for key in (first, second) for e in store.get(key).metadata["journal"]]
+    assert all(isinstance(i, int) for i in ids) and len(set(ids)) == 3
+    lifecycle.record(store, first, "comment", "pytest", "four")
+    assert [e["id"] for e in store.get(first).metadata["journal"]][:2] == ids[:2]
+
+
+def test_a_reply_has_the_kind_comment_and_joins_the_first_comment_thread(store):
+    item = _new(store, "Item")
+    lifecycle.record(store, item, "decision", "pytest", "Chose X.")
+    root = store.get(item).metadata["journal"][0]["id"]
+    revision = store.get(item).metadata["revision"]
+    lifecycle.record(store, item, None, "pytest", "Why X?", reply_to=root)
+    reply = store.get(item).metadata["journal"][-1]
+    assert (reply["kind"], reply["reply_to"], reply["text"]) == ("comment", root, "Why X?")
+    lifecycle.record(store, item, "comment", "pytest", "Because Y.", reply_to=reply["id"])
+    journal = store.get(item).metadata["journal"]
+    assert [(e["text"], e.get("reply_to")) for e in journal] == [("Chose X.", None), ("Why X?", root),
+                                                                 ("Because Y.", root)]
+    assert store.get(item).metadata["revision"] == revision
+
+
+def test_a_reply_to_an_unknown_or_foreign_comment_or_of_another_kind_is_refused(store):
+    item, other = _new(store, "Item"), _new(store, "Other")
+    lifecycle.record(store, item, "decision", "pytest", "here")
+    lifecycle.record(store, other, "decision", "pytest", "there")
+    own = store.get(item).metadata["journal"][0]["id"]
+    foreign = store.get(other).metadata["journal"][0]["id"]
+    with pytest.raises(LifecycleError, match=f"comment {foreign} is not a comment of {item}"):
+        lifecycle.record(store, item, None, "pytest", "x", reply_to=foreign)
+    with pytest.raises(LifecycleError, match=f"comment 999999 is not a comment of {item}"):
+        lifecycle.record(store, item, None, "pytest", "x", reply_to=999999)
+    with pytest.raises(LifecycleError, match="a reply has the kind comment"):
+        lifecycle.record(store, item, "decision", "pytest", "x", reply_to=own)
+    with pytest.raises(LifecycleError, match="unknown entry kind"):
+        lifecycle.record(store, item, None, "pytest", "x")
+    assert [e["text"] for e in store.get(item).metadata["journal"]] == ["here"]
+
+
+def test_a_comment_or_reply_on_a_done_item_is_refused(store):
+    item = _new(store, "Item")
+    lifecycle.set_repositories(store, item, ["github.com/o/r"])
+    lifecycle.record(store, item, "decision", "pytest", "Chose X.")
+    root = store.get(item).metadata["journal"][0]["id"]
+    _closed(store, item)
+    journal = store.get(item).metadata["journal"]
+    with pytest.raises(LifecycleError, match="immutable"):
+        lifecycle.record(store, item, "comment", "pytest", "late")
+    with pytest.raises(LifecycleError, match="immutable"):
+        lifecycle.record(store, item, None, "pytest", "late", reply_to=root)
+    assert store.get(item).metadata["journal"] == journal
+
+
 def test_ready_gates_report_each_check(store):
     item = lifecycle.create(store, "Item", "task", None, "Requirements.\n", project="TM").id
     lifecycle.set_repositories(store, item, ["github.com/o/r"])
@@ -440,7 +557,13 @@ def test_a_title_heading_alone_is_no_description(store, body):
 
 
 def test_a_blank_title_fails_the_gate(store):
-    item = lifecycle.create(store, "   ", "task", None, "The outcome.\n", project="TM").id
+    with pytest.raises(LifecycleError, match="a title has 1-200 characters"):
+        lifecycle.create(store, "   ", "task", None, "The outcome.\n", project="TM")
+    if isinstance(store, RemoteStore):
+        return  # A client cannot write a record directly.
+    # A record from before the check of the title.
+    item = store.create(item_type="task", title="   ", body="The outcome.\n", parent_id=None, status="backlog",
+                        draft=True, project="TM").id
     lifecycle.set_repositories(store, item, ["github.com/o/r"])
     lifecycle.record(store, item, "review", "pytest", "checklist passes", "pass")
     with pytest.raises(LifecycleError, match="Title is empty"):
@@ -503,16 +626,139 @@ def test_edit_without_a_description_keeps_it(store):
     assert store.get(finalized).body == "Item spec.\n"
 
 
-def test_comments_cannot_change_or_be_removed(store, sql_only):
+def test_the_store_allows_only_an_edit_or_a_delete_of_a_discussion_comment(store, sql_only):
     item = store.get(_new(store, "Item"))
     lifecycle.record(store, item.id, "decision", "pytest", "first")
+    lifecycle.record(store, item.id, "comment", "pytest", "second")
     stored = store.get(item.id)
-    altered = {**stored.metadata, "journal": [{**stored.metadata["journal"][0], "text": "rewritten"}]}
-    with pytest.raises(StorageError, match="comments cannot change"):
-        store.save(item.id, altered, stored.body)
-    with pytest.raises(StorageError, match="comments cannot change"):
-        store.save(item.id, {**stored.metadata, "journal": []}, stored.body)
+    decision, discussion = stored.metadata["journal"]
+
+    def save(*entries):
+        store.save(item.id, {**stored.metadata, "journal": list(entries)}, stored.body)
+
+    refused = [
+        [{**decision, "text": "rewritten", "edited": True}, discussion],  # another kind
+        [decision, {**discussion, "text": "rewritten"}],  # no edited mark
+        [decision, {**discussion, "text": " ", "edited": True}],  # empty text
+        [decision, {**discussion, "text": "x", "deleted": True}],  # a delete keeps text
+        [decision, {**discussion, "actor": "mallory", "text": "x", "edited": True}],  # another field
+        [decision, {**discussion, "revision": 9, "text": "x", "edited": True}],
+        [decision],  # removed
+        [],
+    ]
+    for journal in refused:
+        with pytest.raises(StorageError, match="comment"):
+            save(*journal)
     assert store.get(item.id).metadata["journal"] == stored.metadata["journal"]
+    save(decision, {**discussion, "text": "", "deleted": True})
+    stored = store.get(item.id)
+    deleted = stored.metadata["journal"][1]
+    with pytest.raises(StorageError, match="until it is deleted"):
+        save(decision, {**deleted, "text": "back", "edited": True})
+
+
+def _discussion(store, item_id, text="A question", actor="pytest", reply_to=None) -> int:
+    lifecycle.record(store, item_id, "comment", actor, text, reply_to=reply_to)
+    return store.get(item_id).metadata["journal"][-1]["id"]
+
+
+def test_the_owner_edits_and_deletes_a_comment_without_a_new_revision(store, backend):
+    item = _new(store, "Item")
+    root = _discussion(store, item)
+    reply = _discussion(store, item, "An answer", reply_to=root)
+    revision = store.get(item).metadata["revision"]
+
+    edited = lifecycle.edit_comment(store, item, root, "  A better question  ")
+    entry = edited.metadata["journal"][0]
+    assert (entry["text"], entry["edited"], "deleted" in entry, entry["revision"]) == (
+        "A better question", True, False, revision)
+    assert "edited" not in edited.metadata["journal"][1]
+    lifecycle.delete_comment(store, item, root)
+    journal = store.get(item).metadata["journal"]
+    assert [e["id"] for e in journal] == [root, reply]
+    assert (journal[0]["text"], journal[0]["deleted"], journal[0]["edited"]) == ("", True, True)
+    assert (journal[1]["text"], journal[1]["reply_to"]) == ("An answer", root)
+    assert store.get(item).metadata["revision"] == revision
+
+    author = "pytest"
+    changes = [(e["field"], e["old"], e["new"], e["author"]) for e in store.activity(item) if e["field"] == "comment"]
+    assert changes == [("comment", f"#{root}", "edited", author), ("comment", f"#{root}", "deleted", author)]
+    # Neither the earlier nor the edited text stays readable.
+    for text in ("A question", "A better question"):
+        assert text not in str(store.activity(item)) and text not in str(store.get(item).metadata)
+
+
+@pytest.mark.parametrize("kind", ["review", "summary", "verification", "decision", "progress", "handoff"])
+def test_only_a_comment_of_kind_comment_changes(store, kind):
+    item = _new(store, "Item")
+    lifecycle.record(store, item, kind, "pytest", "evidence", lifecycle.KIND_RESULTS.get(kind, (None,))[0])
+    entry = store.get(item).metadata["journal"][-1]
+    for change in (lambda: lifecycle.edit_comment(store, item, entry["id"], "new"),
+                   lambda: lifecycle.delete_comment(store, item, entry["id"])):
+        with pytest.raises(LifecycleError, match=f"has the kind {kind}; only a comment of kind comment can change"):
+            change()
+    assert store.get(item).metadata["journal"][-1] == entry
+
+
+def test_a_comment_of_a_done_item_or_of_another_item_does_not_change(store):
+    item, other = _new(store, "Item"), _new(store, "Other")
+    comment = _discussion(store, item)
+    with pytest.raises(LifecycleError, match=f"comment {comment} is not a comment of {other}"):
+        lifecycle.edit_comment(store, other, comment, "new")
+    with pytest.raises(LifecycleError, match="must not be empty"):
+        lifecycle.edit_comment(store, item, comment, "  ")
+    _closed(store, item)
+    for change in (lambda: lifecycle.edit_comment(store, item, comment, "new"),
+                   lambda: lifecycle.delete_comment(store, item, comment)):
+        with pytest.raises(LifecycleError, match="closed items are immutable"):
+            change()
+    assert store.get(item).metadata["journal"][0]["text"] == "A question"
+
+
+def test_a_deleted_comment_does_not_change_and_takes_replies_only_while_it_has_some(store):
+    item = _new(store, "Item")
+    root = _discussion(store, item)
+    _discussion(store, item, "An answer", reply_to=root)
+    alone = _discussion(store, item, "Alone")
+    for comment in (root, alone):
+        lifecycle.delete_comment(store, item, comment)
+        with pytest.raises(LifecycleError, match=f"comment {comment} is deleted"):
+            lifecycle.edit_comment(store, item, comment, "new")
+        with pytest.raises(LifecycleError, match=f"comment {comment} is deleted"):
+            lifecycle.delete_comment(store, item, comment)
+    joined = _discussion(store, item, "Another answer", reply_to=root)
+    assert store.get(item).metadata["journal"][-1]["reply_to"] == root and joined
+    with pytest.raises(LifecycleError, match=f"comment {alone} is deleted and has no replies"):
+        _discussion(store, item, "Too late", reply_to=alone)
+
+
+def test_only_the_person_of_the_comment_changes_it(store, sql_only):
+    item = _new(store, "Item")
+    own = _discussion(store, item, actor="claude for pytest")
+    foreign = _discussion(store, item, actor="alice")
+    acting = _discussion(store, item, actor="claude for alice")
+    lifecycle.edit_comment(store, item, own, "the person edits what an agent added for them")
+    store.actor = "codex for pytest"
+    lifecycle.delete_comment(store, item, own)
+    for comment in (foreign, acting):
+        with pytest.raises(LifecycleError, match="belongs to alice; only its owner can change it"):
+            lifecycle.edit_comment(store, item, comment, "new")
+        with pytest.raises(LifecycleError, match="belongs to alice"):
+            lifecycle.delete_comment(store, item, comment)
+
+
+def test_a_comment_change_keeps_the_review_gate_of_a_draft_and_its_parent(store):
+    parent = _new(store, "Parent", "feat")
+    child = _new(store, "Child", parent=parent)
+    ready.make_ready(store, child)
+    ready.make_ready(store, parent)
+    revisions = {key: store.get(key).metadata["revision"] for key in (parent, child)}
+    comment = _discussion(store, child)
+    lifecycle.edit_comment(store, child, comment, "changed")
+    lifecycle.delete_comment(store, child, comment)
+    assert {key: store.get(key).metadata["revision"] for key in (parent, child)} == revisions
+    assert lifecycle.finalize(store, child).draft is False
+    assert lifecycle.finalize(store, parent).draft is False
 
 
 # ---- assignee, labels, activity and last change ---------------------------
@@ -787,7 +1033,7 @@ def test_failed_operation_leaves_the_database_unchanged(store, sql_only):
 
 
 def test_store_refuses_a_database_without_the_current_schema(empty_settings, sql_only):
-    with pytest.raises(StorageConfigError, match="taskman db upgrade"):
+    with pytest.raises(StorageConfigError, match="taskmanctl db upgrade"):
         open_sql_store(empty_settings, actor="pytest")
     conn, dialect = connect(empty_settings)
     try:
@@ -835,6 +1081,17 @@ def _comment_many(settings: StorageSettings, item_id: str, prefix: str, count: i
             lifecycle.record(store, item_id, "decision", prefix, f"{prefix} {n}")
 
 
+def _create_project(settings: StorageSettings, prefix: str, barrier, results) -> None:
+    store = open_sql_store(settings, actor=prefix)
+    barrier.wait(30)
+    try:
+        with store.lock():
+            lifecycle.create_project(store, "OPS", prefix)
+        results.put("created")
+    except LifecycleError as exc:
+        results.put(exc.message)
+
+
 def _run(workers) -> None:
     for worker in workers:
         worker.start()
@@ -849,6 +1106,15 @@ def test_concurrent_writers_get_distinct_keys(store, settings, sql_only):
     _run([context.Process(target=_create_many, args=(settings, name, 15, barrier)) for name in ("left", "right")])
     keys = [item.id for item in store.items()]
     assert sorted(keys, key=lambda key: int(key.split("-")[1])) == [f"TM-{n}" for n in range(1, 31)]
+
+
+def test_concurrent_creates_of_one_project_give_one_project_and_one_refusal(store, settings, sql_only):
+    context = multiprocessing.get_context("spawn")
+    barrier, results = context.Barrier(2), context.Queue()
+    _run([context.Process(target=_create_project, args=(settings, name, barrier, results))
+          for name in ("left", "right")])
+    assert sorted(results.get(timeout=5) for _ in range(2)) == ["Project OPS exists.", "created"]
+    assert [project["key"] for project in store.projects()] == ["OPS"]
 
 
 def test_concurrent_comments_lose_no_updates(store, settings, sql_only):
@@ -914,3 +1180,102 @@ def test_the_start_of_a_transaction_is_tried_again_with_backoff(store, settings,
     # Postgres learns it only when the start fails. Either way each delay comes before one more try.
     assert waits == list(sql_store.RETRY_DELAYS)
     assert len(opened) == len(sql_store.RETRY_DELAYS) + (1 if store.dialect.name == "sqlite" else 0)
+
+
+# ---- one edit with several changes ------------------------------------------
+
+
+def _state(store, *items) -> list:
+    return [(store.get(item), store.activity(item)) for item in items]
+
+
+def test_a_change_with_one_wrong_part_saves_nothing(store):
+    parent = _new(store, "Parent", "feat")
+    item = _new(store, "Item", parent=parent)
+    _new(store, "Sibling", parent=parent)
+    good = {"title": "New", "body": "Text", "item_type": "bugfix", "assignee": "codex", "add_labels": ["ui"],
+            "position": 2}
+    before = _state(store, parent, item), store.sibling_order()
+    for wrong in (
+        {"add_dependencies": ["TM-99"]},
+        {"add_dependencies": [parent]},
+        {"add_repositories": ["/local/path"]},
+        {"add_pull_requests": ["http://example.com"]},
+        {"add_labels": ["Not A Label"]},
+        {"add_labels": ["ui"], "remove_labels": ["ui"]},
+        {"add_repositories": ["github.com/o/r"], "remove_repositories": ["git@github.com:o/r.git"]},
+        {"clear_assignee": True},
+        {"title": " "},
+        {"title": "x" * 201},
+        {"body": " \n"},
+        {"item_type": "story"},
+        {"assignee": " "},
+        {"position": 3},
+        {"position": 0},
+    ):
+        with pytest.raises(lifecycle.LifecycleError):
+            lifecycle.change(store, item, **(good | wrong))
+        assert (_state(store, parent, item), store.sibling_order()) == before, wrong
+    with pytest.raises(lifecycle.LifecycleError, match="has children"):
+        lifecycle.change(store, parent, title="New", item_type="task")
+    assert _state(store, parent, item) == before[0]
+
+
+def test_a_change_saves_all_parts_and_advances_the_revision_one_time(store):
+    parent = _new(store, "Parent", "feat")
+    item = _new(store, "Item", parent=parent)
+    other = _new(store, "Other", parent=parent)
+    revisions = [store.get(key).metadata["revision"] for key in (item, parent)]
+    lifecycle.change(store, item, title=" New ", body="Text", item_type="bugfix", position=2, assignee="codex",
+                     add_labels=["ui"], add_dependencies=[other], add_repositories=["git@github.com:o/r.git"],
+                     add_pull_requests=["https://github.com/o/r/pull/1"])
+    saved = store.get(item)
+    assert (saved.title, saved.body, saved.type) == ("New", "Text", "bugfix")
+    assert {field: saved.metadata[field] for field in
+            ("assignee", "labels", "depends_on", "repositories", "pull_requests")} == {
+        "assignee": "codex", "labels": ["ui"], "depends_on": [other], "repositories": ["github.com/o/r"],
+        "pull_requests": ["https://github.com/o/r/pull/1"]}
+    assert [row["id"] for row in ordered_siblings(store, item)] == [other, item]
+    assert [store.get(key).metadata["revision"] for key in (item, parent)] == [n + 1 for n in revisions]
+    changes = len(store.activity(item))
+    with pytest.raises(lifecycle.NoChange, match="No change"):
+        lifecycle.change(store, item, title="New", body="Text", item_type="bugfix", position=2, assignee="codex",
+                         add_labels=["ui"], add_dependencies=[other], remove_labels=["absent"])
+    assert store.get(item) == saved and len(store.activity(item)) == changes
+
+
+def test_a_change_adds_and_removes_single_entries(store):
+    item, one, two = _new(store, "Item"), _new(store, "One"), _new(store, "Two")
+    links = ["https://example.com/2", "https://example.com/1"]
+    lifecycle.change(store, item, add_dependencies=[one], add_repositories=["github.com/o/a"],
+                     add_labels=["a"], add_pull_requests=links[:1])
+    lifecycle.change(store, item, add_dependencies=[two], add_repositories=["github.com/o/b"],
+                     add_labels=["b"], add_pull_requests=links[1:])
+    metadata = store.get(item).metadata
+    assert (metadata["depends_on"], metadata["repositories"], metadata["labels"], metadata["pull_requests"]) == (
+        [one, two], ["github.com/o/a", "github.com/o/b"], ["a", "b"], links)
+    lifecycle.change(store, item, remove_dependencies=[one], remove_repositories=["https://github.com/o/a.git"],
+                     remove_labels=["a"], remove_pull_requests=links[:1])
+    metadata = store.get(item).metadata
+    assert (metadata["depends_on"], metadata["repositories"], metadata["labels"], metadata["pull_requests"]) == (
+        [two], ["github.com/o/b"], ["b"], links[1:])
+
+
+def test_a_change_of_text_parts_is_independent_and_tracking_parts_keep_the_revision(store):
+    item, _ = _new(store, "Item"), _new(store, "Other")
+    lifecycle.change(store, item, body="Text")
+    lifecycle.change(store, item, title="New")
+    assert (store.get(item).title, store.get(item).body) == ("New", "Text")
+    revision = store.get(item).metadata["revision"]
+    for part in ({"assignee": "codex"}, {"clear_assignee": True}, {"add_labels": ["ui"]}, {"position": 2},
+                 {"add_pull_requests": ["https://example.com/1"]}):
+        lifecycle.change(store, item, **part)
+        assert store.get(item).metadata["revision"] == revision
+    assert store.get(item).metadata["assignee"] is None
+
+
+def test_a_closed_item_accepts_no_change(store):
+    item = _new(store, "Item")
+    _closed(store, item)
+    with pytest.raises(lifecycle.LifecycleError, match="immutable"):
+        lifecycle.change(store, item, add_labels=["ui"])

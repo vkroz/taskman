@@ -1,6 +1,8 @@
-"""Storage settings from environment variables and a ``.env`` file.
+"""Storage settings of the server from environment variables and a ``.env`` file.
 
-The CLI loads ``.env`` from the repository root before a command runs.
+Only ``taskmanctl`` reads the storage settings (``serve``, ``db upgrade`` and
+``token``); ``taskman`` never opens a database. Both CLIs load ``.env`` from
+the repository root before a command runs.
 Variables already set in the environment win. Docker Compose and Cloud Run
 set the same variables directly.
 
@@ -21,7 +23,7 @@ ENV_FILE = ".env"
 # Read from the user's environment only, never from a repository ``.env``.
 _USER_ONLY = ("TASKMAN_SERVER_URL", "TASKMAN_TOKEN")
 BACKENDS = ("sqlite", "postgres")
-_SQL_SETTINGS = "Set TASKMAN_BACKEND=sqlite (the default) or postgres; see `taskman help`."
+_SQL_SETTINGS = "Set TASKMAN_BACKEND=sqlite (the default) or postgres; see the storage settings in README.md."
 _SOCKET_SETTINGS = ("TASKMAN_DB_SOCKET", "TASKMAN_DB_NAME", "TASKMAN_DB_USER")
 
 

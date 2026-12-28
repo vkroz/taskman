@@ -19,10 +19,16 @@ class StorageConfigError(ValueError):
     """The configured storage backend is not supported."""
 
 
-# The two ways to start: connect to a server, or start a local one.
+# What to run first, after an install.
 SETUP_HINT = (
-    "To use a Taskman server, run `taskman auth login --server URL`, or set TASKMAN_SERVER_URL and TASKMAN_TOKEN. "
-    "To start a local Taskman server in Docker, run `taskman init`."
+    "If no server is set yet, run `taskman configure`, then `taskman auth login`. "
+    "To start a local server, run `taskmanctl init`."
+)
+
+# The error of every work-item command when no server is set. The CLI works only through a server.
+NO_SERVER = (
+    "No Taskman server is set. Run `taskman configure`, then `taskman auth login`. "
+    "To start a local server, run `taskmanctl init`."
 )
 
 
@@ -102,7 +108,7 @@ class Store(Protocol):
     Write operations persist what they are given. Lifecycle rules (drafts,
     close gates, immutability, revisions) are checked by ``taskman.lifecycle``
     before a write is requested. ``actor`` is the author of the changes:
-    the ``--actor`` value, or the git ``user.name`` (decision M1).
+    the ``--actor`` value, or the person of the token.
     """
 
     actor: str
@@ -129,6 +135,13 @@ class Store(Protocol):
         """Store a new item and return it with its allocated key.
 
         A child belongs to its parent's project; a top-level item needs ``project``.
+        """
+        ...
+
+    def create_project(self, key: str, name: str) -> dict[str, str] | None:
+        """Store a new project without items, with next number 1, and return its ``key`` and ``name``.
+
+        Returns ``None`` and changes nothing when a project with this key exists.
         """
         ...
 
@@ -212,7 +225,7 @@ def begin_command() -> Callable[[], None]:
 
 
 def open_store() -> Store:
-    """The store of the running command, or a new one for the backend that the settings select."""
+    """The store of the running command, or a new one: the remote store of the configured server."""
     holder = _command_store.get()
     if holder:
         return holder[0]
@@ -223,17 +236,9 @@ def open_store() -> Store:
 
 
 def _new_store() -> Store:
+    """The remote store of the configured server. The CLI never opens a database."""
     from taskman.storage.remote import open_remote_store, server_url
-    from taskman.storage.settings import storage_settings
 
-    if server_url():
-        return open_remote_store()
-
-    from taskman.storage.sql_store import open_sql_store
-
-    settings = storage_settings()
-    if settings.backend == "sqlite" and not settings.sqlite_path.is_file():
-        raise StorageConfigError(
-            f"No Taskman server is set, and there is no local database at {settings.sqlite_path}. {SETUP_HINT}"
-        )
-    return open_sql_store(settings)
+    if not server_url():
+        raise StorageConfigError(NO_SERVER)
+    return open_remote_store()
