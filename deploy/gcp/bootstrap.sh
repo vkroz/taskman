@@ -198,13 +198,36 @@ if [[ -n ${GITHUB_REPO:-} ]]; then
   exists gcloud iam workload-identity-pools describe "$pool" "${project[@]}" --location global ||
     gcloud iam workload-identity-pools create "$pool" "${project[@]}" --location global \
       --display-name "Taskman on GitHub Actions"
-  exists gcloud iam workload-identity-pools providers describe github "${project[@]}" \
-    --location global --workload-identity-pool "$pool" ||
-    gcloud iam workload-identity-pools providers create-oidc github "${project[@]}" \
-      --location global --workload-identity-pool "$pool" \
+  provider=(github "${project[@]}" --location global --workload-identity-pool "$pool")
+  condition="assertion.repository == '$GITHUB_REPO' && assertion.ref == 'refs/heads/main'"
+  if exists gcloud iam workload-identity-pools providers describe "${provider[@]}"; then
+    current=$(gcloud iam workload-identity-pools providers describe "${provider[@]}" \
+      --format 'value(attributeCondition)')
+    if [[ $current != "$condition" ]]; then
+      # Not "delete": Google keeps the name of a deleted provider for 30 days.
+      cat >&2 <<EOF
+
+Stopped: the provider github of the pool $pool does not admit $GITHUB_REPO on main only.
+Its condition is:
+
+  $current
+
+If $GITHUB_REPO must deploy instead, update the provider as a project owner:
+
+  gcloud iam workload-identity-pools providers update-oidc github --project $PROJECT_ID \\
+    --location global --workload-identity-pool $pool \\
+    --attribute-condition "$condition"
+
+Then run this script again.
+EOF
+      exit 1
+    fi
+  else
+    gcloud iam workload-identity-pools providers create-oidc "${provider[@]}" \
       --issuer-uri https://token.actions.githubusercontent.com \
       --attribute-mapping "google.subject=assertion.sub,attribute.repository=assertion.repository" \
-      --attribute-condition "assertion.repository == '$GITHUB_REPO' && assertion.ref == 'refs/heads/main'"
+      --attribute-condition "$condition"
+  fi
   bind gcloud iam service-accounts add-iam-policy-binding "$(account "$DEPLOYER_SA")" "${project[@]}" \
     --role roles/iam.workloadIdentityUser --member \
     "principalSet://iam.googleapis.com/projects/$number/locations/global/workloadIdentityPools/$pool/attribute.repository/$GITHUB_REPO"
@@ -285,11 +308,12 @@ if [[ -n ${GITHUB_REPO:-} ]]; then
   cat <<EOF
 
 To deploy each push to main from GitHub Actions, run these commands after you set the
-values. Run the second command again after each change of $config.
+values. Run the "gh secret set" command again after each change of $config.
 
   gh api -X PUT repos/$GITHUB_REPO/environments/gcp \\
-    -F 'deployment_branch_policy[protected_branches]=true' \\
-    -F 'deployment_branch_policy[custom_branch_policies]=false'
+    -F 'deployment_branch_policy[protected_branches]=false' \\
+    -F 'deployment_branch_policy[custom_branch_policies]=true'
+  gh api repos/$GITHUB_REPO/environments/gcp/deployment-branch-policies -f name=main
   gh secret set DEPLOY_CONFIG --repo $GITHUB_REPO --env gcp < $config
   gh variable set DEPLOY_GCP --repo $GITHUB_REPO --body true
 EOF

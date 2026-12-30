@@ -43,8 +43,9 @@ case "$*" in
   *add-iam-policy-binding*) bind ;;
   "iam workload-identity-pools describe"*) [[ -e pool.$4 ]] ;;
   "iam workload-identity-pools create"*) touch "pool.$4" ;;
-  "iam workload-identity-pools providers describe"*) [[ -e provider.$5 ]] ;;
-  "iam workload-identity-pools providers create-oidc"*) touch "provider.$5" ;;
+  "iam workload-identity-pools providers describe"*) cat "provider.$5" ;;
+  # The last argument is the attribute condition.
+  "iam workload-identity-pools providers create-oidc"*) echo "${@: -1}" >"provider.$5" ;;
   "projects describe"*) echo 123 ;;
   "run services list"*) names service ;;
   "run services describe"*) echo true ;;
@@ -144,12 +145,25 @@ def test_bootstrap_sets_up_github_actions_only_when_the_repository_is_set(bootst
     assert result.returncode == 0, result.stderr
     assert "gh secret set DEPLOY_CONFIG --repo my-org/taskman --env gcp < " in result.stdout
     assert "PROJECT_NUMBER=123" in result.stdout
+    assert "-F 'deployment_branch_policy[custom_branch_policies]=true'" in result.stdout
+    assert "gh api repos/my-org/taskman/environments/gcp/deployment-branch-policies -f name=main" in result.stdout
     log = (bootstrap.state / "log").read_text()
     assert "assertion.repository == 'my-org/taskman' && assertion.ref == 'refs/heads/main'" in log
     assert "workloadIdentityPools/taskman-github/attribute.repository/my-org/taskman" in log
 
     (bootstrap.state / "log").unlink()
     assert bootstrap(GITHUB_REPO="my-org/taskman").returncode == 0
+    assert changes(bootstrap.state) == []
+
+
+def test_bootstrap_stops_when_the_provider_admits_another_repository(bootstrap):
+    assert bootstrap(GITHUB_REPO="my-org/old").returncode == 0
+    (bootstrap.state / "log").unlink()
+    result = bootstrap(GITHUB_REPO="my-org/new")
+    assert result.returncode == 1
+    assert "assertion.repository == 'my-org/old'" in result.stderr
+    assert "Done." not in result.stdout
+    assert "roles/iam.workloadIdentityUser" not in (bootstrap.state / "log").read_text()
     assert changes(bootstrap.state) == []
 
 

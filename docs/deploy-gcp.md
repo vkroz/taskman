@@ -52,7 +52,7 @@ You need the Owner role on the project, the Admin role on the repository, and th
 1. In your configuration file, set `GITHUB_REPO` to the repository, for example `my-org/taskman`.
 2. Run [`bootstrap.sh`](#set-up-with-bootstrapsh), also when the project is already set up. It creates the service account `DEPLOYER_SA` and a Workload Identity Federation pool, `taskman-github`. The pool accepts only `GITHUB_REPO` on `main`.
 3. Set `PROJECT_NUMBER` and `PUBLIC_URL` in your configuration file to the values that the script prints.
-4. Run the three `gh` commands that the script prints. They create the GitHub environment `gcp` for protected branches only, store your configuration file as its secret `DEPLOY_CONFIG`, and set the repository variable `DEPLOY_GCP` to `true`.
+4. Run the four `gh` commands that the script prints. They create the GitHub environment `gcp`, limit it to the branch `main`, store your configuration file as its secret `DEPLOY_CONFIG`, and set the repository variable `DEPLOY_GCP` to `true`.
 5. Start the workflow: `gh workflow run deploy-gcp.yml --ref main`.
 
    Result: the log of the step **Deploy** ends with `Deployed …`. The log shows `***` in place of the project ID and the service address.
