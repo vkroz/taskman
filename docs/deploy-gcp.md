@@ -1,6 +1,6 @@
 # Run the Taskman server on Google Cloud
 
-An operator deploys the Taskman server to one Google Cloud project by hand, with [`deploy/gcp/deploy.sh`](../deploy/gcp/deploy.sh). [ADR (Architecture Decision Record) 0001](adrs/0001-deploy-the-server-to-google-cloud.md) gives the design. [ADR 0002](adrs/0002-keep-deployment-configuration-out-of-the-repository.md) keeps the names of your project, and the deployment output, out of this public repository. Agents and people use the `taskman` command-line interface (CLI) with a Taskman token. They need no Google Cloud credentials. Only an environment that deploys needs them, as [Deploy from a development environment](#deploy-from-a-development-environment) shows.
+[`deploy/gcp/deploy.sh`](../deploy/gcp/deploy.sh) deploys the Taskman server to one Google Cloud project. An operator runs it by hand, or [GitHub Actions](#deploy-from-github-actions) runs it on each push to `main`. [ADR (Architecture Decision Record) 0001](adrs/0001-deploy-the-server-to-google-cloud.md) gives the design. [ADR 0002](adrs/0002-keep-deployment-configuration-out-of-the-repository.md) keeps the names of your project out of this public repository. [ADR 0003](adrs/0003-deploy-from-github-actions-and-by-hand.md) gives the deployment from GitHub Actions. Agents and people use the `taskman` command-line interface (CLI) with a Taskman token. They need no Google Cloud credentials. Only an environment that deploys needs them, as [Deploy from a development environment](#deploy-from-a-development-environment) shows.
 
 ## The configuration file
 
@@ -11,7 +11,7 @@ One file names every resource of your environment: the project, the region, the 
 
 This document calls the copy "your configuration file". The commands below read its values as shell variables, for example `$PROJECT_ID`. `bootstrap.sh` and `deploy.sh` take its path as their first argument.
 
-Do not deploy from GitHub Actions of a public repository: its logs are public, and `gcloud` prints the project ID and the service address.
+The logs of GitHub Actions in a public repository are public, and `gcloud` prints the project ID and the service address. Deploy from there only with the workflow of this repository, which masks these values.
 
 ## Choose a setup path
 
@@ -43,6 +43,24 @@ Pull requests to this repository run the checks of [`ci.yml`](../.github/workflo
 
 The service runs `taskmanctl serve` on port 8080, with 1 CPU (central processing unit), 512 MiB (mebibytes) of memory, 0 to 3 instances and a request timeout of 120 seconds. Each instance keeps one database connection. When the connection breaks, for example after a Cloud SQL restart, the next call opens a new connection. A connection that drops with no signal is found within 5 seconds. The first `/readyz` after such a drop can fail one probe. `/readyz` answers 503 only while the database is away. A liveness probe calls `/readyz` every 30 seconds, and after 3 failures Cloud Run replaces the instance.
 
+## Deploy from GitHub Actions
+
+The workflow [`deploy-gcp.yml`](../.github/workflows/deploy-gcp.yml) runs `deploy.sh` on each push to `main`, and when a person starts it on `main` in the **Actions** tab. It signs in to Google Cloud without a key. It is off until you set it up. Nobody has run it against a real project yet.
+
+You need the Owner role on the project, the Admin role on the repository, and the GitHub CLI `gh`. Keep `BUILD_WITH=docker`: the runner of GitHub has Docker.
+
+1. In your configuration file, set `GITHUB_REPO` to the repository, for example `my-org/taskman`.
+2. Run [`bootstrap.sh`](#set-up-with-bootstrapsh), also when the project is already set up. It creates the service account `DEPLOYER_SA` and a Workload Identity Federation pool, `taskman-github`. The pool accepts only `GITHUB_REPO` on `main`.
+3. Set `PROJECT_NUMBER` and `PUBLIC_URL` in your configuration file to the values that the script prints.
+4. Run the three `gh` commands that the script prints. They create the GitHub environment `gcp` for protected branches only, store your configuration file as its secret `DEPLOY_CONFIG`, and set the repository variable `DEPLOY_GCP` to `true`.
+5. Start the workflow: `gh workflow run deploy-gcp.yml --ref main`.
+
+   Result: the log of the step **Deploy** ends with `Deployed …`. The log shows `***` in place of the project ID and the service address.
+
+After each change of your configuration file, run the `gh secret set` command again. To turn the workflow off, run `gh variable set DEPLOY_GCP --body false`.
+
+The workflow does not run the tests again: `ci.yml` ran them on the pull request. Protect `main`, so that each change needs a pull request. To roll back, use `deploy.sh` with an image by hand, as [Roll back](#roll-back) shows.
+
 ## Deploy from a development environment
 
 A development environment can deploy, for example the cloud environment of an agent that runs an integration test. A project owner sets it up one time. Nobody has run these steps against a real project yet.
@@ -58,7 +76,7 @@ The environment needs:
 
 Do these steps one time, as an Owner, with the values of your configuration file as shell variables.
 
-1. Create the service account and give it the roles of a deployment. Cloud Build Editor and Viewer are for `BUILD_WITH=cloud-build`: they let the deployer start a build and follow its log.
+1. Create the service account and give it the roles of a deployment. If `bootstrap.sh` created `taskman-deployer` for GitHub Actions, skip the first command. Cloud Build Editor and Viewer are for `BUILD_WITH=cloud-build`: they let the deployer start a build and follow its log.
 
    ```bash
    gcloud iam service-accounts create taskman-deployer --project "$PROJECT_ID" --display-name "Taskman deployer"
@@ -363,13 +381,15 @@ deploy/gcp/bootstrap.sh ~/.config/taskman/gcp.env
 
 A repeated run creates only what is missing and never replaces a password. When the secret `SECRET_DB_PASSWORD` has no value but the database `DB_NAME` or the user `DB_USER` exists on `SQL_INSTANCE`, the script stops. At that point, it has turned on the APIs and set up no resource. These names belong to another application: choose other `DB_NAME` and `DB_USER` values in your configuration file, and run the script again. If an organization policy blocks the public service, the script prints what to ask of an organization administrator.
 
-At the end, it prints the service address and the redirect URI. Set `PUBLIC_URL` in your configuration file, then continue with [First deployment](#first-deployment).
+At the end, it prints the service address, the project number and the redirect URI. Set `PUBLIC_URL` and `PROJECT_NUMBER` in your configuration file, then continue with [First deployment](#first-deployment).
 
 The script differs from the Google Cloud steps in these points:
 
 - It gives `--project` to each command, and `--quiet` to the deployment of the placeholder. The steps select the project one time.
 - It stops at a taken database or user name only when the password secret has no value. Thus a repeated run continues.
 - It creates the password secret and its first version with two commands. When the user `DB_USER` exists, it sets the password of the user from the secret.
+- It waits up to 2 minutes for Google to find a new service account.
+- With `GITHUB_REPO` set, it also sets up the [deployment from GitHub Actions](#deploy-from-github-actions).
 - When the service `SERVICE` exists, it does not deploy the placeholder. It only makes the service public.
 
 ## Change the configuration

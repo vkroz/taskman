@@ -1,0 +1,188 @@
+import os
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+GCP = Path(__file__).resolve().parents[2] / "deploy" / "gcp"
+
+# A stub of gcloud. Each resource is a file KIND.NAME in $STATE, and $STATE/log has the calls.
+# The file $STATE/unready holds the number of role changes that still fail, as after the
+# creation of a service account.
+GCLOUD = r"""#!/usr/bin/env bash
+cd "$STATE" || exit 9
+echo "$*" >>log
+names() { ls | sed -n "s/^$1\.//p"; }
+bind() {
+  left=$(cat unready 2>/dev/null || echo 0)
+  if [[ $left -gt 0 ]]; then
+    echo $((left - 1)) >unready
+    echo "ERROR: ${BIND_ERROR:-Service account x does not exist.}" >&2
+    exit 1
+  fi
+}
+case "$*" in
+  "services enable"* | "sql users set-password"*) ;;
+  "secrets list"*) names secret ;;
+  "secrets describe"*) [[ -e secret.$3 ]] ;;
+  "secrets create"*) touch "secret.$3" ;;
+  "secrets versions list"*) if [[ -e version.$4 ]]; then echo 1; fi ;;
+  "secrets versions add"*) cat >"version.$4" ;;
+  "secrets versions access"*) cat version.taskman-db-password ;;
+  "sql instances list"*) names instance ;;
+  "sql instances create"*) touch "instance.$4" ;;
+  "sql databases list"*) names database ;;
+  "sql databases create"*) touch "database.$4" ;;
+  "sql users list"*) names user ;;
+  "sql users create"*) touch "user.$4" ;;
+  "artifacts repositories describe"*) [[ -e repository.$4 ]] ;;
+  "artifacts repositories create"*) touch "repository.$4" ;;
+  "iam service-accounts describe"*) [[ -e account.$4 ]] ;;
+  "iam service-accounts create"*) touch "account.$4@my-project.iam.gserviceaccount.com" ;;
+  *add-iam-policy-binding*) bind ;;
+  "iam workload-identity-pools describe"*) [[ -e pool.$4 ]] ;;
+  "iam workload-identity-pools create"*) touch "pool.$4" ;;
+  "iam workload-identity-pools providers describe"*) [[ -e provider.$5 ]] ;;
+  "iam workload-identity-pools providers create-oidc"*) touch "provider.$5" ;;
+  "projects describe"*) echo 123 ;;
+  "run services list"*) names service ;;
+  "run services describe"*) echo true ;;
+  "run deploy"*) touch "service.$3" ;;
+  *) echo "unexpected: $*" >&2; exit 9 ;;
+esac
+"""
+
+
+@pytest.fixture
+def bootstrap(tmp_path):
+    state = tmp_path / "state"
+    state.mkdir()
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    for name, text in {"gcloud": GCLOUD, "sleep": "#!/bin/sh\n"}.items():
+        (commands / name).write_text(text)
+        (commands / name).chmod(0o755)
+
+    def run(bind_error: str = "", **values: str) -> subprocess.CompletedProcess:
+        text = (GCP / "example.env").read_text()
+        for name, value in values.items():
+            text = re.sub(rf"^{name}=.*$", f"{name}={value}", text, flags=re.M)
+        config = tmp_path / "gcp.env"
+        config.write_text(text)
+        env = {**os.environ, "PATH": f"{commands}:{os.environ['PATH']}", "STATE": str(state), "BIND_ERROR": bind_error}
+        return subprocess.run(["bash", str(GCP / "bootstrap.sh"), str(config)], env=env, capture_output=True, text=True)
+
+    run.state = state
+    return run
+
+
+def changes(state: Path) -> list[str]:
+    return [line for line in (state / "log").read_text().splitlines() if re.search(r" create(-oidc)? | versions add |^run deploy ", line)]
+
+
+def test_bootstrap_creates_every_resource_and_a_second_run_creates_nothing(bootstrap):
+    result = bootstrap()
+    assert result.returncode == 0, result.stderr
+    assert "OAuth redirect URI of browser login: https://taskman-123.us-central1.run.app/auth/callback" in result.stdout
+    created = {path.name for path in bootstrap.state.iterdir()} - {"log"}
+    assert created == {
+        "account.taskman-server@my-project.iam.gserviceaccount.com",
+        "database.taskman",
+        "instance.taskman-pg",
+        "repository.taskman",
+        "secret.taskman-db-password",
+        "secret.taskman-google-client-secret",
+        "service.taskman",
+        "user.taskman",
+        "version.taskman-db-password",
+    }
+    password = (bootstrap.state / "version.taskman-db-password").read_text()
+    assert password and password not in result.stdout + result.stderr
+
+    (bootstrap.state / "log").unlink()
+    assert bootstrap().returncode == 0
+    assert changes(bootstrap.state) == []
+    assert (bootstrap.state / "version.taskman-db-password").read_text() == password
+
+
+def test_bootstrap_names_empty_settings_before_any_call(bootstrap):
+    result = bootstrap(DB_NAME="", SERVICE="")
+    assert result.returncode == 2
+    assert "Set DB_NAME SERVICE in " in result.stderr
+    assert not (bootstrap.state / "log").exists()
+
+
+def test_bootstrap_waits_for_a_new_service_account(bootstrap):
+    (bootstrap.state / "unready").write_text("3")
+    result = bootstrap()
+    assert result.returncode == 0, result.stderr
+
+
+def test_bootstrap_does_not_repeat_a_refused_role_change(bootstrap):
+    (bootstrap.state / "unready").write_text("99")
+    result = bootstrap(bind_error="PERMISSION_DENIED")
+    assert result.returncode == 1
+    assert "PERMISSION_DENIED" in result.stderr
+    assert (bootstrap.state / "unready").read_text().strip() == "98"
+
+
+def test_bootstrap_stops_at_a_database_of_another_application(bootstrap):
+    for name in ("instance.taskman-pg", "database.taskman"):
+        (bootstrap.state / name).touch()
+    result = bootstrap()
+    assert result.returncode == 1
+    assert "the database taskman" in result.stderr
+    assert changes(bootstrap.state) == []
+
+
+def test_bootstrap_sets_up_github_actions_only_when_the_repository_is_set(bootstrap):
+    assert "gh secret set" not in bootstrap().stdout
+    assert not (bootstrap.state / "pool.taskman-github").exists()
+
+    result = bootstrap(GITHUB_REPO="my-org/taskman")
+    assert result.returncode == 0, result.stderr
+    assert "gh secret set DEPLOY_CONFIG --repo my-org/taskman --env gcp < " in result.stdout
+    assert "PROJECT_NUMBER=123" in result.stdout
+    log = (bootstrap.state / "log").read_text()
+    assert "assertion.repository == 'my-org/taskman' && assertion.ref == 'refs/heads/main'" in log
+    assert "workloadIdentityPools/taskman-github/attribute.repository/my-org/taskman" in log
+
+    (bootstrap.state / "log").unlink()
+    assert bootstrap(GITHUB_REPO="my-org/taskman").returncode == 0
+    assert changes(bootstrap.state) == []
+
+
+def test_bootstrap_needs_a_deployer_for_github_actions(bootstrap):
+    result = bootstrap(GITHUB_REPO="my-org/taskman", DEPLOYER_SA="")
+    assert result.returncode == 2
+    assert "Set DEPLOYER_SA in " in result.stderr
+
+
+def github_config(tmp_path: Path, config: str) -> tuple[subprocess.CompletedProcess, str]:
+    output = tmp_path / "output"
+    output.touch()
+    env = {**os.environ, "DEPLOY_CONFIG": config, "GITHUB_OUTPUT": str(output)}
+    result = subprocess.run(["bash", str(GCP / "github-config.sh"), str(tmp_path / "gcp.env")], env=env, capture_output=True, text=True)
+    return result, output.read_text()
+
+
+def test_github_config_masks_the_private_values(tmp_path):
+    config = "PROJECT_ID=private-1\nPROJECT_NUMBER=123\nDEPLOYER_SA=deployer\nPUBLIC_URL=https://x-123.run.app\nALLOWED_EMAILS=ana@example.com,ben@example.com\nADMINS=\n"
+    result, output = github_config(tmp_path, config)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        f"::add-mask::{value}" for value in ("private-1", "123", "https://x-123.run.app", "ana@example.com", "ben@example.com")
+    ]
+    assert output.splitlines() == [
+        "provider=projects/123/locations/global/workloadIdentityPools/taskman-github/providers/github",
+        "deployer=deployer@private-1.iam.gserviceaccount.com",
+    ]
+    assert (tmp_path / "gcp.env").read_text().strip() == config.strip()
+
+
+def test_github_config_names_missing_settings(tmp_path):
+    result, output = github_config(tmp_path, "")
+    assert result.returncode == 2
+    assert "Set PROJECT_ID PROJECT_NUMBER DEPLOYER_SA in the secret DEPLOY_CONFIG" in result.stderr
+    assert output == ""

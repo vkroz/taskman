@@ -1,0 +1,49 @@
+# Deploy each push to main to Google Cloud with deploy/gcp/deploy.sh, the script that
+# an operator also runs by hand. The pull request ran the checks of ci.yml.
+#
+# The job runs only when the repository variable DEPLOY_GCP is "true". The secret
+# DEPLOY_CONFIG of the GitHub environment gcp holds the configuration file, a copy of
+# deploy/gcp/example.env. deploy/gcp/bootstrap.sh prints the commands that set both.
+# docs/deploy-gcp.md, "Deploy from GitHub Actions", gives the steps.
+#
+# The logs of a public repository are public: github-config.sh masks the private values.
+name: Deploy to Google Cloud
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment at a time; a running deployment is never cancelled.
+concurrency:
+  group: deploy-gcp
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and deploy
+    if: vars.DEPLOY_GCP == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: gcp
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read the configuration and mask its values
+        id: config
+        env:
+          DEPLOY_CONFIG: ${{ secrets.DEPLOY_CONFIG }}
+        run: deploy/gcp/github-config.sh "$RUNNER_TEMP/gcp.env"
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ steps.config.outputs.provider }}
+          service_account: ${{ steps.config.outputs.deployer }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Deploy
+        run: deploy/gcp/deploy.sh "$RUNNER_TEMP/gcp.env"

@@ -234,7 +234,7 @@ taskmanctl logs --follow         # show the server log
 
 The image is built from `taskman/Dockerfile`.
 
-To run the same image on Google Cloud Run with Cloud SQL, follow [docs/deploy-gcp.md](docs/deploy-gcp.md). `deploy/gcp/` holds the scripts that set up a project and deploy to it, and the template of their configuration file. Your copy of the template stays outside version control, and you run `deploy.sh` by hand. [`deploy/README.md`](deploy/README.md) lists the deployment targets.
+To run the same image on Google Cloud Run with Cloud SQL, follow [docs/deploy-gcp.md](docs/deploy-gcp.md). `deploy/gcp/` holds the scripts that set up a project and deploy to it, and the template of their configuration file. Your copy of the template stays outside version control. You run `deploy.sh` by hand, or GitHub Actions runs it on each push to `main`. [`deploy/README.md`](deploy/README.md) lists the deployment targets.
 
 ### Log in
 

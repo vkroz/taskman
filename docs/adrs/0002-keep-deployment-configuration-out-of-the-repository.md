@@ -1,6 +1,6 @@
 # ADR 0002: Keep deployment configuration out of the repository
 
-Status: accepted, Dec 1, 2026. It replaces the decisions "Requirement R9 amended" and "Deployment" of [ADR 0001](0001-deploy-the-server-to-google-cloud.md). The other decisions of ADR 0001 stay.
+Status: accepted, Dec 1, 2026. It replaces the decisions "Requirement R9 amended" and "Deployment" of [ADR 0001](0001-deploy-the-server-to-google-cloud.md). The other decisions of ADR 0001 stay. [ADR 0003](0003-deploy-from-github-actions-and-by-hand.md) replaces the decision "No deployment from GitHub Actions".
 
 ## Context
 
