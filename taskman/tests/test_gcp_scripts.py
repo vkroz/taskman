@@ -46,10 +46,11 @@ case "$*" in
   "iam workload-identity-pools providers describe"*) cat "provider.$5" ;;
   # The last argument is the attribute condition.
   "iam workload-identity-pools providers create-oidc"*) echo "${@: -1}" >"provider.$5" ;;
-  "projects describe"*) echo 123 ;;
+  "projects describe"*) echo 123456789012 ;;
   "run services list"*) names service ;;
   "run services describe"*) echo true ;;
   "run deploy"*) touch "service.$3" ;;
+  "run jobs deploy"* | "run jobs execute"*) ;;
   *) echo "unexpected: $*" >&2; exit 9 ;;
 esac
 """
@@ -65,14 +66,14 @@ def bootstrap(tmp_path):
         (commands / name).write_text(text)
         (commands / name).chmod(0o755)
 
-    def run(bind_error: str = "", **values: str) -> subprocess.CompletedProcess:
+    def run(bind_error: str = "", script: str = "bootstrap.sh", args: tuple[str, ...] = (), **values: str) -> subprocess.CompletedProcess:
         text = (GCP / "example.env").read_text()
         for name, value in values.items():
             text = re.sub(rf"^{name}=.*$", f"{name}={value}", text, flags=re.M)
         config = tmp_path / "gcp.env"
         config.write_text(text)
         env = {**os.environ, "PATH": f"{commands}:{os.environ['PATH']}", "STATE": str(state), "BIND_ERROR": bind_error}
-        return subprocess.run(["bash", str(GCP / "bootstrap.sh"), str(config)], env=env, capture_output=True, text=True)
+        return subprocess.run(["bash", str(GCP / script), str(config), *args], env=env, capture_output=True, text=True)
 
     run.state = state
     return run
@@ -85,7 +86,7 @@ def changes(state: Path) -> list[str]:
 def test_bootstrap_creates_every_resource_and_a_second_run_creates_nothing(bootstrap):
     result = bootstrap()
     assert result.returncode == 0, result.stderr
-    assert "OAuth redirect URI of browser login: https://taskman-123.us-central1.run.app/auth/callback" in result.stdout
+    assert "OAuth redirect URI of browser login: https://taskman-123456789012.us-central1.run.app/auth/callback" in result.stdout
     created = {path.name for path in bootstrap.state.iterdir()} - {"log"}
     assert created == {
         "account.taskman-server@my-project.iam.gserviceaccount.com",
@@ -137,23 +138,60 @@ def test_bootstrap_stops_at_a_database_of_another_application(bootstrap):
     assert changes(bootstrap.state) == []
 
 
-def test_bootstrap_sets_up_github_actions_only_when_the_repository_is_set(bootstrap):
+def test_bootstrap_stops_at_a_wrong_project_number_before_any_change(bootstrap):
+    result = bootstrap(PROJECT_NUMBER="999")
+    assert result.returncode == 1
+    assert "Set PROJECT_NUMBER=123456789012 in " in result.stderr
+    assert (bootstrap.state / "log").read_text().splitlines() == ["projects describe my-project --format value(projectNumber)"]
+
+
+@pytest.mark.parametrize("repository", ["https://github.com/my-org/taskman", "github.com/my-org/taskman", "taskman"])
+def test_bootstrap_refuses_a_repository_in_another_format(bootstrap, repository):
+    result = bootstrap(GITHUB_REPO=repository)
+    assert result.returncode == 2
+    assert "GITHUB_REPO must be OWNER/REPOSITORY" in result.stderr
+    assert not (bootstrap.state / "log").exists()
+
+
+def test_bootstrap_refuses_an_unknown_environment(bootstrap):
+    result = bootstrap(GITHUB_REPO="my-org/taskman", ENVIRONMENT="production")
+    assert result.returncode == 2
+    assert "ENVIRONMENT must be prod or stage, not production." in result.stderr
+    assert not (bootstrap.state / "log").exists()
+
+
+def test_bootstrap_without_a_repository_sets_up_no_github_deployment(bootstrap):
     assert "gh secret set" not in bootstrap().stdout
     assert not (bootstrap.state / "pool.taskman-github").exists()
 
-    result = bootstrap(GITHUB_REPO="my-org/taskman")
+
+@pytest.mark.parametrize(("environment", "branch", "variable"), [("prod", "main", "TASKMAN_DEPLOY_PROD"), ("stage", "staging", "TASKMAN_DEPLOY_STAGE")])
+def test_bootstrap_sets_up_the_github_deployment_of_an_environment(bootstrap, environment, branch, variable):
+    values = {"GITHUB_REPO": "my-org/taskman", "ENVIRONMENT": environment}
+    result = bootstrap(**values)
     assert result.returncode == 0, result.stderr
-    assert "gh secret set DEPLOY_CONFIG --repo my-org/taskman --env gcp < " in result.stdout
-    assert "PROJECT_NUMBER=123" in result.stdout
+    name = f"taskman-{environment}"
+    assert f"gh api -X PUT repos/my-org/taskman/environments/{name} " in result.stdout
     assert "-F 'deployment_branch_policy[custom_branch_policies]=true'" in result.stdout
-    assert "gh api repos/my-org/taskman/environments/gcp/deployment-branch-policies -f name=main" in result.stdout
+    assert f"gh api repos/my-org/taskman/environments/{name}/deployment-branch-policies -f name={branch}\n" in result.stdout
+    assert f"gh secret set TASKMAN_GCP_CONFIG --repo my-org/taskman --env {name} < " in result.stdout
+    assert f"gh variable set {variable} --repo my-org/taskman --body true" in result.stdout
+    assert (bootstrap.state / f"provider.{name}").read_text().strip() == (
+        f"assertion.repository == 'my-org/taskman' && assertion.ref == 'refs/heads/{branch}' && assertion.environment == '{name}'"
+    )
     log = (bootstrap.state / "log").read_text()
-    assert "assertion.repository == 'my-org/taskman' && assertion.ref == 'refs/heads/main'" in log
-    assert "workloadIdentityPools/taskman-github/attribute.repository/my-org/taskman" in log
+    assert f"projects/123456789012/locations/global/workloadIdentityPools/taskman-github/attribute.environment/{name}" in log
 
     (bootstrap.state / "log").unlink()
-    assert bootstrap(GITHUB_REPO="my-org/taskman").returncode == 0
+    assert bootstrap(**values).returncode == 0
     assert changes(bootstrap.state) == []
+
+
+def test_bootstrap_adds_stage_beside_prod(bootstrap):
+    for environment in ("prod", "stage"):
+        assert bootstrap(GITHUB_REPO="my-org/taskman", ENVIRONMENT=environment).returncode == 0
+    assert "refs/heads/main" in (bootstrap.state / "provider.taskman-prod").read_text()
+    assert "refs/heads/staging" in (bootstrap.state / "provider.taskman-stage").read_text()
 
 
 def test_bootstrap_stops_when_the_provider_admits_another_repository(bootstrap):
@@ -162,6 +200,7 @@ def test_bootstrap_stops_when_the_provider_admits_another_repository(bootstrap):
     result = bootstrap(GITHUB_REPO="my-org/new")
     assert result.returncode == 1
     assert "assertion.repository == 'my-org/old'" in result.stderr
+    assert "providers update-oidc taskman-prod " in result.stderr
     assert "Done." not in result.stdout
     assert "roles/iam.workloadIdentityUser" not in (bootstrap.state / "log").read_text()
     assert changes(bootstrap.state) == []
@@ -173,30 +212,61 @@ def test_bootstrap_needs_a_deployer_for_github_actions(bootstrap):
     assert "Set DEPLOYER_SA in " in result.stderr
 
 
-def github_config(tmp_path: Path, config: str) -> tuple[subprocess.CompletedProcess, str]:
+IMAGE = "us-central1-docker.pkg.dev/my-project/taskman/taskman@sha256:0"
+SIGN_IN = {"GOOGLE_CLIENT_ID": "id.apps.googleusercontent.com", "ALLOWED_EMAILS": "ana@example.com"}
+
+
+@pytest.mark.parametrize(("values", "url"), [
+    ({}, "https://taskman-123456789012.us-central1.run.app"),
+    ({"PUBLIC_URL": "https://taskman.example.com"}, "https://taskman.example.com"),
+    ({"PUBLIC_URL": "https://taskman.example.com", "PROJECT_NUMBER": ""}, "https://taskman.example.com"),
+])
+def test_deploy_gives_the_server_its_address(bootstrap, values, url):
+    result = bootstrap(script="deploy.sh", args=(IMAGE,), **SIGN_IN, **values)
+    assert result.returncode == 0, result.stderr
+    service = next(line for line in (bootstrap.state / "log").read_text().splitlines() if line.startswith("run deploy "))
+    assert f";TASKMAN_PUBLIC_URL={url};" in service
+
+
+def test_deploy_with_google_sign_in_needs_an_address_before_any_call(bootstrap):
+    result = bootstrap(script="deploy.sh", args=(IMAGE,), PROJECT_NUMBER="", **SIGN_IN)
+    assert result.returncode == 2
+    assert "needs PROJECT_NUMBER or PUBLIC_URL in " in result.stderr
+    assert not (bootstrap.state / "log").exists()
+
+
+def github_config(tmp_path: Path, config: str, environment: str = "taskman-prod") -> tuple[subprocess.CompletedProcess, str]:
     output = tmp_path / "output"
     output.touch()
-    env = {**os.environ, "DEPLOY_CONFIG": config, "GITHUB_OUTPUT": str(output)}
+    env = {**os.environ, "TASKMAN_GCP_CONFIG": config, "DEPLOY_ENVIRONMENT": environment, "GITHUB_OUTPUT": str(output)}
     result = subprocess.run(["bash", str(GCP / "github-config.sh"), str(tmp_path / "gcp.env")], env=env, capture_output=True, text=True)
     return result, output.read_text()
 
 
 def test_github_config_masks_the_private_values(tmp_path):
-    config = "PROJECT_ID=private-1\nPROJECT_NUMBER=123\nDEPLOYER_SA=deployer\nPUBLIC_URL=https://x-123.run.app\nALLOWED_EMAILS=ana@example.com,ben@example.com\nADMINS=\n"
+    config = "PROJECT_ID=private-1\nPROJECT_NUMBER=123\nDEPLOYER_SA=deployer\nENVIRONMENT=prod\nPUBLIC_URL=https://x-123.run.app\nALLOWED_EMAILS=ana@example.com,ben@example.com\nADMINS=\n"
     result, output = github_config(tmp_path, config)
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == [
         f"::add-mask::{value}" for value in ("private-1", "123", "https://x-123.run.app", "ana@example.com", "ben@example.com")
     ]
     assert output.splitlines() == [
-        "provider=projects/123/locations/global/workloadIdentityPools/taskman-github/providers/github",
+        "provider=projects/123/locations/global/workloadIdentityPools/taskman-github/providers/taskman-prod",
         "deployer=deployer@private-1.iam.gserviceaccount.com",
     ]
     assert (tmp_path / "gcp.env").read_text().strip() == config.strip()
 
 
+def test_github_config_stops_at_the_file_of_another_environment(tmp_path):
+    config = "PROJECT_ID=private-1\nPROJECT_NUMBER=123\nDEPLOYER_SA=deployer\nENVIRONMENT=prod\n"
+    result, output = github_config(tmp_path, config, environment="taskman-stage")
+    assert result.returncode == 1
+    assert "has ENVIRONMENT=prod, but this job deploys taskman-stage." in result.stderr
+    assert output == ""
+
+
 def test_github_config_names_missing_settings(tmp_path):
     result, output = github_config(tmp_path, "")
     assert result.returncode == 2
-    assert "Set PROJECT_ID PROJECT_NUMBER DEPLOYER_SA in the secret DEPLOY_CONFIG" in result.stderr
+    assert "Set PROJECT_ID PROJECT_NUMBER DEPLOYER_SA ENVIRONMENT in the secret TASKMAN_GCP_CONFIG of the GitHub environment taskman-prod." in result.stderr
     assert output == ""

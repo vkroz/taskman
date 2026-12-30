@@ -1,28 +1,31 @@
-# Deploy each push to main to Google Cloud with deploy/gcp/deploy.sh.
-# Off until the repository variable DEPLOY_GCP is "true".
+# Deploy Taskman to Google Cloud with deploy/gcp/deploy.sh.
+# main deploys to prod, staging to stage. Each is off until its repository variable
+# TASKMAN_DEPLOY_PROD or TASKMAN_DEPLOY_STAGE is "true".
 # Setup: docs/deploy-gcp.md, "Deploy from GitHub Actions".
 name: Deploy to Google Cloud
 
 on:
   push:
-    branches: [main]
+    branches: [main, staging]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# One deployment at a time; a running deployment is never cancelled.
+# One deployment of a branch at a time; a running deployment is never cancelled.
 concurrency:
-  group: deploy-gcp
+  group: deploy-gcp-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   deploy:
     name: Build and deploy
-    if: vars.DEPLOY_GCP == 'true' && github.ref == 'refs/heads/main'
+    if: >-
+      (github.ref == 'refs/heads/main' && vars.TASKMAN_DEPLOY_PROD == 'true') ||
+      (github.ref == 'refs/heads/staging' && vars.TASKMAN_DEPLOY_STAGE == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    environment: gcp
+    environment: ${{ github.ref == 'refs/heads/main' && 'taskman-prod' || 'taskman-stage' }}
     permissions:
       contents: read
       id-token: write
@@ -31,7 +34,8 @@ jobs:
       - name: Read the configuration and mask its values
         id: config
         env:
-          DEPLOY_CONFIG: ${{ secrets.DEPLOY_CONFIG }}
+          TASKMAN_GCP_CONFIG: ${{ secrets.TASKMAN_GCP_CONFIG }}
+          DEPLOY_ENVIRONMENT: ${{ github.ref == 'refs/heads/main' && 'taskman-prod' || 'taskman-stage' }}
         run: deploy/gcp/github-config.sh "$RUNNER_TEMP/gcp.env"
       - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:

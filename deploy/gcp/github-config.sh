@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# First step of deploy-gcp.yml: write the secret DEPLOY_CONFIG to the file CONFIG,
+# First step of deploy-gcp.yml: write the secret TASKMAN_GCP_CONFIG to the file CONFIG,
 # mask its private values in the public log, and set the sign-in outputs.
 set -euo pipefail
 
@@ -8,7 +8,7 @@ if [[ $# -ne 1 ]]; then
   exit 2
 fi
 config=$1
-printf '%s\n' "${DEPLOY_CONFIG:-}" >"$config"
+printf '%s\n' "${TASKMAN_GCP_CONFIG:-}" >"$config"
 # shellcheck source=deploy/gcp/example.env
 source "$config"
 
@@ -19,15 +19,19 @@ for value in "${private[@]}"; do
 done
 
 missing=()
-for name in PROJECT_ID PROJECT_NUMBER DEPLOYER_SA; do
+for name in PROJECT_ID PROJECT_NUMBER DEPLOYER_SA ENVIRONMENT; do
   [[ -n ${!name:-} ]] || missing+=("$name")
 done
 if [[ ${#missing[@]} -gt 0 ]]; then
-  echo "Set ${missing[*]} in the secret DEPLOY_CONFIG of the GitHub environment gcp." >&2
+  echo "Set ${missing[*]} in the secret TASKMAN_GCP_CONFIG of the GitHub environment ${DEPLOY_ENVIRONMENT:-}." >&2
   exit 2
+fi
+if [[ taskman-$ENVIRONMENT != "${DEPLOY_ENVIRONMENT:-}" ]]; then
+  echo "Stopped: the secret TASKMAN_GCP_CONFIG has ENVIRONMENT=$ENVIRONMENT, but this job deploys ${DEPLOY_ENVIRONMENT:-no environment}." >&2
+  exit 1
 fi
 {
   # The pool and the provider that bootstrap.sh creates.
-  echo "provider=projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/taskman-github/providers/github"
+  echo "provider=projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/taskman-github/providers/taskman-$ENVIRONMENT"
   echo "deployer=$DEPLOYER_SA@$PROJECT_ID.iam.gserviceaccount.com"
 } >>"$GITHUB_OUTPUT"

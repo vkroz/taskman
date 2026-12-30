@@ -91,11 +91,13 @@ if [[ -n ${GOOGLE_CLIENT_ID:-} ]]; then
     echo "Browser login needs SECRET_GOOGLE_CLIENT in $config." >&2
     exit 2
   fi
-  if [[ -z ${PUBLIC_URL:-} ]]; then
-    echo "Browser login needs PUBLIC_URL in $config: the service address that bootstrap.sh prints." >&2
+  if [[ -z ${PUBLIC_URL:-} && -z ${PROJECT_NUMBER:-} ]]; then
+    echo "Browser login needs PROJECT_NUMBER or PUBLIC_URL in $config." >&2
     exit 2
   fi
-  service_env+=("TASKMAN_GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID" "TASKMAN_PUBLIC_URL=$PUBLIC_URL")
+  # The same address as in bootstrap.sh.
+  url=${PUBLIC_URL:-https://$SERVICE-${PROJECT_NUMBER:-}.$REGION.run.app}
+  service_env+=("TASKMAN_GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID" "TASKMAN_PUBLIC_URL=$url")
   if [[ -n ${ALLOWED_DOMAINS:-} ]]; then
     service_env+=("TASKMAN_ALLOWED_DOMAINS=$ALLOWED_DOMAINS")
   fi

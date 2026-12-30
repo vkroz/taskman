@@ -8,17 +8,15 @@
 # creates: the APIs, the Artifact Registry repository, the server service account and
 # its roles, the Cloud SQL instance, the database and its user, the Secret Manager
 # secrets, and the public Cloud Run service with a placeholder image. The first
-# deployment replaces the placeholder. With GITHUB_REPO set, it also lets main of that
-# repository deploy without a key.
+# deployment replaces the placeholder. With GITHUB_REPO set, it also lets that repository
+# deploy without a key: from main for ENVIRONMENT=prod, from staging for stage.
 #
 # The database and the user get the password of the secret. When the secret has no
 # password yet but the database or the user already exists, these names belong to
 # something else: the script stops before it sets up any resource.
 #
-# At the end, it prints PUBLIC_URL, PROJECT_NUMBER, the OAuth redirect URI and the
-# GitHub commands.
-# docs/deploy-gcp.md, "Set up the environment once", gives the order of the setup
-# steps.
+# At the end, it prints the server address, the OAuth redirect URI and the GitHub
+# commands. Guide: docs/deploy-gcp.md, "Create the infrastructure".
 set -euo pipefail
 
 if [[ $# -ne 1 ]]; then
@@ -29,13 +27,31 @@ config=$1
 # shellcheck source=deploy/gcp/example.env
 source "$config"
 missing=()
-for name in PROJECT_ID REGION REPOSITORY SQL_INSTANCE SQL_TIER DB_NAME DB_USER \
-  SECRET_DB_PASSWORD SECRET_GOOGLE_CLIENT SERVER_SA SERVICE ${GITHUB_REPO:+DEPLOYER_SA}; do
+for name in PROJECT_ID PROJECT_NUMBER REGION REPOSITORY SQL_INSTANCE SQL_TIER DB_NAME \
+  DB_USER SECRET_DB_PASSWORD SECRET_GOOGLE_CLIENT SERVER_SA SERVICE \
+  ${GITHUB_REPO:+DEPLOYER_SA ENVIRONMENT}; do
   [[ -n ${!name:-} ]] || missing+=("$name")
 done
 if [[ ${#missing[@]} -gt 0 ]]; then
   echo "Set ${missing[*]} in $config." >&2
   exit 2
+fi
+if [[ -n ${GITHUB_REPO:-} ]]; then
+  repository_format='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+  if ! [[ $GITHUB_REPO =~ $repository_format ]]; then
+    echo "GITHUB_REPO must be OWNER/REPOSITORY, for example my-org/taskman, not $GITHUB_REPO." >&2
+    exit 2
+  fi
+  # deploy-gcp.yml has the same branches and names.
+  case $ENVIRONMENT in
+    prod) branch=main deploy_variable=TASKMAN_DEPLOY_PROD ;;
+    stage) branch=staging deploy_variable=TASKMAN_DEPLOY_STAGE ;;
+    *)
+      echo "ENVIRONMENT must be prod or stage, not $ENVIRONMENT." >&2
+      exit 2
+      ;;
+  esac
+  github_environment=taskman-$ENVIRONMENT
 fi
 
 project=(--project "$PROJECT_ID")
@@ -52,6 +68,12 @@ enabled_version() {
   gcloud secrets versions list "$1" "${project[@]}" --filter state=ENABLED \
     --limit 1 --format 'value(name)' 2>/dev/null
 }
+
+number=$(gcloud projects describe "$PROJECT_ID" --format 'value(projectNumber)')
+if [[ $number != "$PROJECT_NUMBER" ]]; then
+  echo "The number of the project $PROJECT_ID is $number. Set PROJECT_NUMBER=$number in $config." >&2
+  exit 1
+fi
 
 echo "Enabling APIs"
 gcloud services enable "${project[@]}" \
@@ -178,10 +200,9 @@ grant_project() {
     --condition None
 }
 grant_project "$(member "$SERVER_SA")" roles/cloudsql.client
-number=$(gcloud projects describe "$PROJECT_ID" --format 'value(projectNumber)')
 
 if [[ -n ${GITHUB_REPO:-} ]]; then
-  echo "Setting up the deployment from GitHub Actions of $GITHUB_REPO"
+  echo "Setting up the deployment of $ENVIRONMENT from GitHub Actions of $GITHUB_REPO"
   exists gcloud iam service-accounts describe "$(account "$DEPLOYER_SA")" "${project[@]}" ||
     gcloud iam service-accounts create "$DEPLOYER_SA" "${project[@]}" --display-name "Taskman deployer"
   # The deployer updates the job and the service, runs the job and pushes the image.
@@ -191,13 +212,15 @@ if [[ -n ${GITHUB_REPO:-} ]]; then
     --location "$REGION" --member "$(member "$DEPLOYER_SA")" --role roles/artifactregistry.writer
   bind gcloud iam service-accounts add-iam-policy-binding "$(account "$SERVER_SA")" "${project[@]}" \
     --member "$(member "$DEPLOYER_SA")" --role roles/iam.serviceAccountUser
-  # Only Taskman uses this pool: each provider of a pool can sign in as the deployer.
+  # Only Taskman uses this pool. Each environment has its own provider, and its deployer
+  # accepts only the tokens of that GitHub environment.
   pool=taskman-github
   exists gcloud iam workload-identity-pools describe "$pool" "${project[@]}" --location global ||
     gcloud iam workload-identity-pools create "$pool" "${project[@]}" --location global \
       --display-name "Taskman on GitHub Actions"
-  provider=(github "${project[@]}" --location global --workload-identity-pool "$pool")
-  condition="assertion.repository == '$GITHUB_REPO' && assertion.ref == 'refs/heads/main'"
+  provider=("$github_environment" "${project[@]}" --location global --workload-identity-pool "$pool")
+  condition="assertion.repository == '$GITHUB_REPO' && assertion.ref == 'refs/heads/$branch'"
+  condition+=" && assertion.environment == '$github_environment'"
   if exists gcloud iam workload-identity-pools providers describe "${provider[@]}"; then
     current=$(gcloud iam workload-identity-pools providers describe "${provider[@]}" \
       --format 'value(attributeCondition)')
@@ -205,14 +228,15 @@ if [[ -n ${GITHUB_REPO:-} ]]; then
       # Not "delete": Google keeps the name of a deleted provider for 30 days.
       cat >&2 <<EOF
 
-Stopped: the provider github of the pool $pool does not admit $GITHUB_REPO on main only.
+Stopped: the provider $github_environment of the pool $pool must admit only
+$GITHUB_REPO on $branch, in the GitHub environment $github_environment.
 Its condition is:
 
   $current
 
 If $GITHUB_REPO must deploy instead, update the provider as a project owner:
 
-  gcloud iam workload-identity-pools providers update-oidc github --project $PROJECT_ID \\
+  gcloud iam workload-identity-pools providers update-oidc $github_environment --project $PROJECT_ID \\
     --location global --workload-identity-pool $pool \\
     --attribute-condition "$condition"
 
@@ -223,12 +247,12 @@ EOF
   else
     gcloud iam workload-identity-pools providers create-oidc "${provider[@]}" \
       --issuer-uri https://token.actions.githubusercontent.com \
-      --attribute-mapping "google.subject=assertion.sub,attribute.repository=assertion.repository" \
+      --attribute-mapping "google.subject=assertion.sub,attribute.environment=assertion.environment" \
       --attribute-condition "$condition"
   fi
   bind gcloud iam service-accounts add-iam-policy-binding "$(account "$DEPLOYER_SA")" "${project[@]}" \
     --role roles/iam.workloadIdentityUser --member \
-    "principalSet://iam.googleapis.com/projects/$number/locations/global/workloadIdentityPools/$pool/attribute.repository/$GITHUB_REPO"
+    "principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/$pool/attribute.environment/$github_environment"
 fi
 
 # The service is public: Cloud Run does not check IAM for callers, because agent
@@ -286,7 +310,7 @@ fi
 # The deterministic URL of Cloud Run. The service also has a URL with a hash
 # (status.url), which Taskman does not use: the OAuth redirect URI and each saved login
 # name one exact address.
-url=${PUBLIC_URL:-https://$SERVICE-$number.$REGION.run.app}
+url=${PUBLIC_URL:-https://$SERVICE-$PROJECT_NUMBER.$REGION.run.app}
 
 cat <<EOF
 
@@ -294,25 +318,20 @@ Done.
 Service address: $url
 OAuth redirect URI of browser login: $url/auth/callback
 
-Set these values in $config:
-
-  PUBLIC_URL=$url
-  PROJECT_NUMBER=$number
-
 Next: deploy from a checkout of this repository with deploy/gcp/deploy.sh $config.
 The first deployment replaces the placeholder image.
 EOF
 if [[ -n ${GITHUB_REPO:-} ]]; then
   cat <<EOF
 
-To deploy each push to main from GitHub Actions, run these commands after you set the
-values. Run the "gh secret set" command again after each change of $config.
+To deploy each push to $branch from GitHub Actions, run these commands. Run the
+"gh secret set" command again after each change of $config.
 
-  gh api -X PUT repos/$GITHUB_REPO/environments/gcp \\
+  gh api -X PUT repos/$GITHUB_REPO/environments/$github_environment \\
     -F 'deployment_branch_policy[protected_branches]=false' \\
     -F 'deployment_branch_policy[custom_branch_policies]=true'
-  gh api repos/$GITHUB_REPO/environments/gcp/deployment-branch-policies -f name=main
-  gh secret set DEPLOY_CONFIG --repo $GITHUB_REPO --env gcp < $config
-  gh variable set DEPLOY_GCP --repo $GITHUB_REPO --body true
+  gh api repos/$GITHUB_REPO/environments/$github_environment/deployment-branch-policies -f name=$branch
+  gh secret set TASKMAN_GCP_CONFIG --repo $GITHUB_REPO --env $github_environment < $config
+  gh variable set $deploy_variable --repo $GITHUB_REPO --body true
 EOF
 fi
