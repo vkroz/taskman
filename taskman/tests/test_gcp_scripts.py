@@ -23,6 +23,7 @@ bind() {
   fi
 }
 case "$*" in
+  "auth print-access-token") [[ ! -e expired && ! -t 0 ]] ;;
   "services enable"* | "sql users set-password"*) ;;
   "secrets list"*) names secret ;;
   "secrets describe"*) [[ -e secret.$3 ]] ;;
@@ -138,11 +139,22 @@ def test_bootstrap_stops_at_a_database_of_another_application(bootstrap):
     assert changes(bootstrap.state) == []
 
 
+@pytest.mark.parametrize(("script", "args"), [("bootstrap.sh", ()), ("deploy.sh", ("image@sha256:0",))])
+def test_an_expired_sign_in_stops_a_script_before_any_other_call(bootstrap, script, args):
+    (bootstrap.state / "expired").touch()
+    result = bootstrap(script=script, args=args)
+    assert result.returncode == 1
+    assert result.stderr == 'The Google Cloud sign-in is missing or expired. Run "gcloud auth login", then run this script again.\n'
+    assert (bootstrap.state / "log").read_text().splitlines() == ["auth print-access-token"]
+
+
 def test_bootstrap_stops_at_a_wrong_project_number_before_any_change(bootstrap):
     result = bootstrap(PROJECT_NUMBER="999")
     assert result.returncode == 1
     assert "Set PROJECT_NUMBER=123456789012 in " in result.stderr
-    assert (bootstrap.state / "log").read_text().splitlines() == ["projects describe my-project --format value(projectNumber)"]
+    assert (bootstrap.state / "log").read_text().splitlines() == [
+        "auth print-access-token", "projects describe my-project --format value(projectNumber)"
+    ]
 
 
 @pytest.mark.parametrize("repository", ["https://github.com/my-org/taskman", "github.com/my-org/taskman", "taskman"])

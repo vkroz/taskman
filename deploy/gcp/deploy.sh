@@ -111,6 +111,15 @@ if [[ -n ${ADMINS:-} ]]; then
   service_env+=("TASKMAN_ADMINS=$ADMINS")
 fi
 
+# No command may wait for input. gcloud asks for a password only when standard input is a
+# terminal, and with this variable it answers "no" when it offers to enable an API.
+exec </dev/null
+export CLOUDSDK_CORE_DISABLE_PROMPTS=1
+if ! gcloud auth print-access-token >/dev/null 2>&1; then
+  echo 'The Google Cloud sign-in is missing or expired. Run "gcloud auth login", then run this script again.' >&2
+  exit 1
+fi
+
 if [[ -z $image ]]; then
   if [[ -n $(git -C "$root" status --porcelain) ]]; then
     echo "The checkout $root has uncommitted changes. Commit or stash them: the image tag names one commit." >&2

@@ -12,7 +12,7 @@ People and agents then use the server with a Taskman token. They need no Google 
 You need:
 
 - A Google Cloud project with billing, and the Owner role on it.
-- The Google Cloud command-line interface (`gcloud`), signed in: `gcloud auth login`.
+- The Google Cloud command-line interface (`gcloud`), signed in: `gcloud auth login`. The sign-in expires. The scripts then stop and ask you to run this command again.
 - Docker with buildx, and `python3`. Without Docker, see [Build without Docker](#build-without-docker).
 - A clone of this repository. Run all commands from its root folder.
 

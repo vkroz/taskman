@@ -68,6 +68,15 @@ enabled_version() {
     --limit 1 --format 'value(name)' 2>/dev/null
 }
 
+# No command may wait for input. gcloud asks for a password only when standard input is a
+# terminal, and with this variable it answers "no" when it offers to enable an API.
+exec </dev/null
+export CLOUDSDK_CORE_DISABLE_PROMPTS=1
+if ! gcloud auth print-access-token >/dev/null 2>&1; then
+  echo 'The Google Cloud sign-in is missing or expired. Run "gcloud auth login", then run this script again.' >&2
+  exit 1
+fi
+
 number=$(gcloud projects describe "$PROJECT_ID" --format 'value(projectNumber)')
 if [[ $number != "$PROJECT_NUMBER" ]]; then
   echo "The number of the project $PROJECT_ID is $number. Set PROJECT_NUMBER=$number in $config." >&2
@@ -75,8 +84,9 @@ if [[ $number != "$PROJECT_NUMBER" ]]; then
 fi
 
 echo "Enabling APIs"
-gcloud services enable "${project[@]}" \
-  run.googleapis.com sqladmin.googleapis.com secretmanager.googleapis.com \
+# gcloud run deploy needs both Cloud SQL APIs: sqladmin and sql-component.
+gcloud services enable "${project[@]}" run.googleapis.com \
+  sqladmin.googleapis.com sql-component.googleapis.com secretmanager.googleapis.com \
   artifactregistry.googleapis.com iam.googleapis.com cloudresourcemanager.googleapis.com \
   ${GITHUB_REPO:+iamcredentials.googleapis.com sts.googleapis.com}
 
