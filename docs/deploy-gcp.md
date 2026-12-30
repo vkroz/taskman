@@ -106,8 +106,8 @@ done
 
 The CLI and the server call it "browser login". Without it, an operator [creates each token](#create-a-token-as-an-operator).
 
-1. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview), select your project, and click **Get started**. If the page has no **Get started**, the configuration exists: create the client. As the audience, select **Internal** for one Google Workspace organization. Select **External** for other accounts, and add each person as a test user.
-2. Click **Clients**, then **Create client**. Select **Web application**. Add the authorized redirect URI `<server address>/auth/callback`. Click **Create**, and keep the window open.
+1. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview), select your project, and click **Get started**. If the page has no **Get started**, the configuration exists: create the client. As the audience, select **Internal** for one Google Workspace organization. Select **External** for other accounts. You do not need to add test users, because Taskman asks Google only for the email address.
+2. Click **Clients**, then **Create client**. Select **Web application**. Add the authorized redirect URI `<server address>/auth/callback`. Click **Create**, and keep the window open: Google shows the client secret only once.
 3. Store the client secret. It starts with `GOCSPX-`. Do not store the downloaded JSON file. The `read` command waits for you to paste the secret and press Enter. It does not show the secret.
 
    ```bash
@@ -121,15 +121,17 @@ The CLI and the server call it "browser login". Without it, an operator [creates
    ```
 
 4. In your configuration file, set `GOOGLE_CLIENT_ID` to the client ID. Set who can sign in: `ALLOWED_DOMAINS`, `ALLOWED_EMAILS`, or both. A personal Gmail address goes in `ALLOWED_EMAILS`.
-5. [Deploy](#deploy) again.
+5. [Deploy](#deploy) again. Then open the server address and sign in.
 
-If a sign-in fails, the page shows a code:
+If a sign-in fails, the page shows the reason:
 
-| Code | Fix |
+| Reason | Fix |
 | --- | --- |
 | `invalid_client` | The client ID or the client secret is wrong. Correct it, then deploy. |
 | `redirect_uri_mismatch` | The redirect URI of the client is not `<server address>/auth/callback`. Correct it. Google can take 5 minutes to a few hours to apply the change. |
 | `invalid_grant` | The sign-in expired. Start again. |
+| `org_internal` | The audience is **Internal**, and the account is not in your organization. Use another account, or change the audience to **External**. |
+| `may not use this Taskman server` | Add the address to `ALLOWED_EMAILS` or its domain to `ALLOWED_DOMAINS`, then deploy. |
 
 ## Connect a computer
 
