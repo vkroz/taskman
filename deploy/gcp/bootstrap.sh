@@ -33,7 +33,7 @@ for name in PROJECT_ID PROJECT_NUMBER REGION REPOSITORY SQL_INSTANCE SQL_TIER DB
   [[ -n ${!name:-} ]] || missing+=("$name")
 done
 if [[ ${#missing[@]} -gt 0 ]]; then
-  echo "Set ${missing[*]} in $config." >&2
+  echo "Set ${missing[*]} in $config. deploy/gcp/example.env explains each setting." >&2
   exit 2
 fi
 if [[ -n ${GITHUB_REPO:-} ]]; then

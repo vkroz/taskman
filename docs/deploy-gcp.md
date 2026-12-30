@@ -23,7 +23,7 @@ mkdir -p ~/.config/taskman
 cp -n deploy/gcp/example.env ~/.config/taskman/gcp.env
 ```
 
-The option `-n` keeps an existing file.
+The option `-n` keeps an existing file. If you copied the template before, add the settings that are new in it, for example `ENVIRONMENT`.
 
 Set `PROJECT_ID`, `PROJECT_NUMBER`, `REGION` and `ADMINS`. The other settings have defaults, and the comments in the file explain each one. Keep `GOOGLE_CLIENT_ID` empty until you [turn on Google sign-in](#turn-on-google-sign-in).
 
