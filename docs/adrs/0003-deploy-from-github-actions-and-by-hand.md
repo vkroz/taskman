@@ -15,11 +15,11 @@ On Dec 29, 2026, the product owner decided:
 ## Decision
 
 - **Two scripts.** [`bootstrap.sh`](../../deploy/gcp/bootstrap.sh) creates the missing infrastructure. [`deploy.sh`](../../deploy/gcp/deploy.sh) deploys one commit, by hand or from GitHub Actions.
-- **`main` deploys.** Each push to `main`, the production branch, starts [`deploy-gcp.yml`](../../.github/workflows/deploy-gcp.yml). A push to `staging` deploys nothing.
-- **Off by default.** The workflow runs only when the repository variable `DEPLOY_GCP` is `true`.
-- **One configuration file.** GitHub stores a copy as the secret `DEPLOY_CONFIG`.
+- **Two environments.** `main` deploys to prod, and `staging` deploys to stage. Each environment has its own configuration file, GitHub environment and sign-in rule.
+- **Off by default.** The repository variables `TASKMAN_DEPLOY_PROD` and `TASKMAN_DEPLOY_STAGE` turn on each environment.
+- **Names with "taskman".** Another application can deploy from the same GitHub repository, so each GitHub name contains "taskman". GitHub stores the configuration file as the secret `TASKMAN_GCP_CONFIG` of the environment `taskman-prod` or `taskman-stage`.
 - **Masked logs.** [`github-config.sh`](../../deploy/gcp/github-config.sh) hides the private values in the public logs.
-- **No key.** GitHub signs in through Workload Identity Federation. Google Cloud accepts only `main` of the configured repository.
+- **No key.** GitHub signs in through Workload Identity Federation. Google Cloud accepts only the configured repository, branch and environment.
 
 ## Options
 
@@ -33,5 +33,5 @@ On Dec 29, 2026, the product owner decided:
 ## Consequences
 
 - Add each new private setting to the mask list of `github-config.sh`.
-- Update `DEPLOY_CONFIG` after each change of the configuration file.
-- `bootstrap.sh` does not remove resources or correct manual changes.
+- Update the secret `TASKMAN_GCP_CONFIG` after each change of the configuration file.
+- `bootstrap.sh` creates missing resources. It does not remove resources or correct most manual changes.

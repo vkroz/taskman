@@ -18,7 +18,7 @@
 #    schema. When it fails, the deployment stops: the job has the new image, and the
 #    service keeps its current image.
 # 2. Deploy the service. It is public: Cloud Run does not check IAM for callers, and
-#    every request needs a Taskman token or a browser login. bootstrap.sh created the
+#    every request needs a Taskman token or a Google sign-in. bootstrap.sh created the
 #    service and made it public.
 #
 # A failure in step 2 leaves the job on the new image and the service on its current
@@ -79,20 +79,20 @@ runtime=(
   --labels app=taskman
 )
 
-# Browser login is on when GOOGLE_CLIENT_ID is set. Check it before any change.
+# Google sign-in is on when GOOGLE_CLIENT_ID is set. Check it before any change.
 service_env=("${database_env[@]}")
 service_secrets=$database_secret
 if [[ -n ${GOOGLE_CLIENT_ID:-} ]]; then
   if [[ -z ${ALLOWED_DOMAINS:-} && -z ${ALLOWED_EMAILS:-} ]]; then
-    echo "Browser login needs ALLOWED_DOMAINS or ALLOWED_EMAILS in $config." >&2
+    echo "Google sign-in needs ALLOWED_DOMAINS or ALLOWED_EMAILS in $config." >&2
     exit 2
   fi
   if [[ -z ${SECRET_GOOGLE_CLIENT:-} ]]; then
-    echo "Browser login needs SECRET_GOOGLE_CLIENT in $config." >&2
+    echo "Google sign-in needs SECRET_GOOGLE_CLIENT in $config." >&2
     exit 2
   fi
   if [[ -z ${PUBLIC_URL:-} && -z ${PROJECT_NUMBER:-} ]]; then
-    echo "Browser login needs PROJECT_NUMBER or PUBLIC_URL in $config." >&2
+    echo "Google sign-in needs PROJECT_NUMBER or PUBLIC_URL in $config." >&2
     exit 2
   fi
   # The same address as in bootstrap.sh.

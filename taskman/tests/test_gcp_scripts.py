@@ -86,7 +86,7 @@ def changes(state: Path) -> list[str]:
 def test_bootstrap_creates_every_resource_and_a_second_run_creates_nothing(bootstrap):
     result = bootstrap()
     assert result.returncode == 0, result.stderr
-    assert "OAuth redirect URI of browser login: https://taskman-123456789012.us-central1.run.app/auth/callback" in result.stdout
+    assert "OAuth redirect URI of Google sign-in: https://taskman-123456789012.us-central1.run.app/auth/callback" in result.stdout
     created = {path.name for path in bootstrap.state.iterdir()} - {"log"}
     assert created == {
         "account.taskman-server@my-project.iam.gserviceaccount.com",

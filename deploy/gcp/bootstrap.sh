@@ -162,7 +162,7 @@ fi
 unset db_password
 
 echo "Creating the secret of the Google OAuth client"
-# Without a value: the project owner adds the client secret for browser login.
+# Without a value: the project owner adds the client secret for Google sign-in.
 exists gcloud secrets describe "$SECRET_GOOGLE_CLIENT" "${project[@]}" ||
   gcloud secrets create "$SECRET_GOOGLE_CLIENT" "${project[@]}" --replication-policy automatic
 
@@ -316,7 +316,7 @@ cat <<EOF
 
 Done.
 Service address: $url
-OAuth redirect URI of browser login: $url/auth/callback
+OAuth redirect URI of Google sign-in: $url/auth/callback
 
 Next: deploy from a checkout of this repository with deploy/gcp/deploy.sh $config.
 The first deployment replaces the placeholder image.
