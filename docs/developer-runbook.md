@@ -66,7 +66,7 @@ taskman install claude-code codex --source "$PWD"
 
 `taskman install` refuses the checkout when the plugin came from another source before. The [user guide](user-guide.md#installation) shows how to remove that source.
 
-To return to the released version, remove that source, then do the [quick start](../README.md#quick-start) again. If your checkout added a schema version, the released version cannot open the local database. Test a schema change [without Docker](#run-your-code-without-docker).
+To return to the released version, remove the checkout as the plugin source in the same way. Then do the [quick start](../README.md#quick-start) again. If your checkout added a schema version, the released version cannot open the local database. Test a schema change [without Docker](#run-your-code-without-docker).
 
 ## Run the tests
 

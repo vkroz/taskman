@@ -322,7 +322,7 @@ Cloud Run reads `/readyz` every 30 seconds. It replaces an instance after 3 fail
 
 ### Deploy a new version
 
-If GitHub Actions deploys, push to the branch. By hand:
+If GitHub Actions deploys, merge the change into the branch that deploys. By hand:
 
 1. Check out the commit that you want to run.
 2. [Deploy](#deploy) it. The deployment also upgrades the database schema.
@@ -500,7 +500,7 @@ Do this on a platform without the scripts, or to try the server with SQLite.
    taskmanctl serve
    ```
 
-The server listens on `127.0.0.1`. With `--host 0.0.0.0`, other computers can reach it. The CLI refuses a plain `http` address of another computer, so put an HTTPS proxy in front of the server. Set `TASKMAN_PUBLIC_URL` to the `https` address. The proxy must pass the original `Host` header: without these two, the UI refuses each sign-in and change.
+The server listens on `127.0.0.1`. With `--host 0.0.0.0`, other computers can reach it. The CLI refuses a plain `http` address of another computer, so put an HTTPS proxy in front of the server. Set `TASKMAN_PUBLIC_URL` to the `https` address. The proxy must pass the original `Host` header. Otherwise, the UI can refuse sign-ins and changes.
 
 For a new version, stop the server, install the CLI again, run `taskmanctl db upgrade`, then start the server.
 

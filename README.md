@@ -73,4 +73,4 @@ The browser shows each step while the agent works.
 | [Specification](docs/specification.md) | What Taskman does, and its rules |
 | [Architecture](docs/architecture.md) | How Taskman works inside, and why |
 
-The [LICENSE](LICENSE) file has the terms of use.
+Taskman has the [Apache License 2.0](LICENSE).

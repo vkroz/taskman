@@ -211,5 +211,5 @@ Claude Code and Codex read the same skills. The skills call only the `taskman` C
 - Google is the only sign-in provider. Without it, people use personal access tokens.
 - Each read of the item list reads all items of the database. Each open page does this every 5 seconds.
 - All requests share one database connection, so the server handles one database operation at a time.
-- Anyone can open `/auth/web` and `/auth/cli`. Each request writes a row in `logins`, and Taskman does not limit the rate. At each new sign-in, the server deletes the rows older than 1 hour. It keeps the row of a person who signed in for 1 day.
+- Anyone can open `/auth/web` and `/auth/cli`. Each request writes a row in `logins`, and Taskman does not limit the rate. At each new sign-in, the server deletes the rows older than 1 hour. For a completed sign-in, it keeps the row for 1 day.
 - Taskman has no permissions for single projects.

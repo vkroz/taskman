@@ -192,7 +192,7 @@ If Taskman refuses, it names each open condition. In the UI, the card **Close re
 
 ## Find items
 
-**UI.** The sidebar selects a view and a project. The view **Attention** shows the items that wait for you or for the next agent. Search finds text, and a key such as `TM-42` with Enter opens that item. The address of the page keeps the view and the filters, so you can save it or send it.
+**UI.** The sidebar selects a view and a project. The view **Attention** shows the items that wait for you or for the next agent. Search finds text, and a key such as `TM-42` with Enter opens that item. The address of the page keeps the view and the filters, so you can save it or send it. Press `?` to see the keyboard shortcuts.
 
 **CLI.** The filters combine:
 
@@ -391,9 +391,9 @@ codex plugin marketplace remove taskman
 **Taskman shows a name that you do not want.** On the local server, `taskmanctl init` takes your name from `git config user.email`. Without that value, it takes `git config user.name`, then your login name on the computer. To change the name:
 
 1. Run `taskman auth logout`.
-2. Run `git config --global user.email ada@example.com` with the name that you want.
+2. Run `git config --global user.email ada@example.com` with the name that you want. This also changes the author of your later git commits.
 3. In `~/.local/share/taskman/server/.env`, set `TASKMAN_ADMINS` to the same name.
-4. Run `taskmanctl init`.
+4. Run `taskmanctl init` in a folder outside git repositories: a repository can have its own `user.email`.
 
 Earlier changes keep the old name.
 
@@ -450,4 +450,12 @@ For problems of the local server itself, see the [operations runbook](operations
    rm -f ~/.config/taskman/config.toml ~/.config/taskman/credentials.json
    ```
 
-To start again with an empty local server, delete only its data, image and files. Then run `taskmanctl init`.
+### Start again with an empty local server
+
+**These commands delete all items on the local server.** They keep the CLI, the plugin and the logins of other servers.
+
+```bash
+(cd ~/.local/share/taskman/server && docker compose down --volumes)
+rm -r ~/.local/share/taskman/server
+taskmanctl init
+```
