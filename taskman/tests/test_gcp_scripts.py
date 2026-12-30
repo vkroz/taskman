@@ -41,6 +41,10 @@ case "$*" in
   "artifacts repositories create"*) touch "repository.$4" ;;
   "iam service-accounts describe"*) [[ -e account.$4 ]] ;;
   "iam service-accounts create"*) touch "account.$4@my-project.iam.gserviceaccount.com" ;;
+  "iam service-accounts list"*) names account ;;
+  "iam service-accounts get-iam-policy"*) cat "members.$4" 2>/dev/null || true ;;
+  # The last argument is the member.
+  *"add-iam-policy-binding"*"roles/iam.workloadIdentityUser"*) bind && echo "${@: -1}" >>"members.$4" ;;
   *add-iam-policy-binding*) bind ;;
   "iam workload-identity-pools describe"*) [[ -e pool.$4 ]] ;;
   "iam workload-identity-pools create"*) touch "pool.$4" ;;
@@ -202,10 +206,30 @@ def test_bootstrap_sets_up_the_github_deployment_of_a_branch(bootstrap, branch):
     assert changes(bootstrap.state) == []
 
 
-def test_bootstrap_adds_a_branch_beside_another(bootstrap):
+def test_bootstrap_adds_a_branch_with_its_own_deployer(bootstrap):
     for branch in ("main", "staging"):
-        assert bootstrap(GITHUB_REPO="my-org/taskman", GITHUB_BRANCH=branch).returncode == 0
+        result = bootstrap(GITHUB_REPO="my-org/taskman", GITHUB_BRANCH=branch, DEPLOYER_SA=f"deployer-{branch}")
+        assert result.returncode == 0, result.stderr
         assert f"refs/heads/{branch}'" in (bootstrap.state / f"provider.taskman-{branch}").read_text()
+        members = (bootstrap.state / f"members.deployer-{branch}@my-project.iam.gserviceaccount.com").read_text().splitlines()
+        assert [member.rpartition("/")[2] for member in members] == [f"taskman-{branch}"]
+
+
+def test_bootstrap_stops_when_the_deployer_accepts_another_branch(bootstrap):
+    assert bootstrap(GITHUB_REPO="my-org/taskman", GITHUB_BRANCH="staging").returncode == 0
+    (bootstrap.state / "log").unlink()
+    result = bootstrap(GITHUB_REPO="my-org/taskman", GITHUB_BRANCH="main")
+    assert result.returncode == 1
+    account = "taskman-deployer@my-project.iam.gserviceaccount.com"
+    assert f"The service account {account}\nalready accepts the GitHub environment taskman-staging." in result.stderr
+    assert "set another DEPLOYER_SA in " in result.stderr
+    member = "principalSet://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/taskman-github/attribute.environment/taskman-staging"
+    assert (
+        f"  gcloud iam service-accounts remove-iam-policy-binding {account} --project my-project \\\n"
+        f'    --role roles/iam.workloadIdentityUser --member "{member}"\n'
+    ) in result.stderr
+    assert changes(bootstrap.state) == []
+    assert "add-iam-policy-binding" not in (bootstrap.state / "log").read_text()
 
 
 def test_bootstrap_stops_when_the_provider_admits_another_repository(bootstrap):
@@ -216,7 +240,7 @@ def test_bootstrap_stops_when_the_provider_admits_another_repository(bootstrap):
     assert "assertion.repository == 'my-org/old'" in result.stderr
     assert "providers update-oidc taskman-main " in result.stderr
     assert "Done." not in result.stdout
-    assert "roles/iam.workloadIdentityUser" not in (bootstrap.state / "log").read_text()
+    assert "--role roles/iam.workloadIdentityUser" not in (bootstrap.state / "log").read_text()
     assert changes(bootstrap.state) == []
 
 

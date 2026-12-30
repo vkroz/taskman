@@ -124,6 +124,34 @@ if [[ -z $had_password && ${#taken[@]} -gt 0 ]]; then
   exit 1
 fi
 
+# A deployer must accept one branch only: its roles cover one environment.
+if [[ -n ${GITHUB_REPO:-} ]]; then
+  deployer=$(account "$DEPLOYER_SA")
+  accounts=$(gcloud iam service-accounts list "${project[@]}" --format 'value(email)')
+  if grep -qxF -- "$deployer" <<<"$accounts"; then
+    members=$(gcloud iam service-accounts get-iam-policy "$deployer" "${project[@]}" \
+      --flatten 'bindings[].members' --filter 'bindings.role=roles/iam.workloadIdentityUser' \
+      --format 'value(bindings.members)')
+    while read -r member; do
+      other=${member##*/attribute.environment/}
+      [[ $other != "$member" && $other != "$github_environment" ]] || continue
+      cat >&2 <<EOF
+Stopped before the setup of any resource. The service account $deployer
+already accepts the GitHub environment $other. This run would add $github_environment.
+
+If this is a separate environment, set another DEPLOYER_SA in $config.
+If you changed GITHUB_BRANCH, remove the old GitHub environment from the account:
+
+  gcloud iam service-accounts remove-iam-policy-binding $deployer --project $PROJECT_ID \\
+    --role roles/iam.workloadIdentityUser --member "$member"
+
+Then run this script again.
+EOF
+      exit 1
+    done <<<"$members"
+  fi
+fi
+
 echo "Creating the Artifact Registry repository"
 exists gcloud artifacts repositories describe "$REPOSITORY" "${project[@]}" --location "$REGION" ||
   gcloud artifacts repositories create "$REPOSITORY" "${project[@]}" --location "$REGION" \

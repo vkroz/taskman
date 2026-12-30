@@ -203,14 +203,9 @@ In one project, give each environment its own `SERVICE`, `UPGRADE_JOB`, `DB_NAME
 
 For Google sign-in, one project has one app name, and the environments share it. Create one client for each environment, with the redirect URI of its server address.
 
-To change `GITHUB_BRANCH` of an environment, edit the file and run `bootstrap.sh` again. Then remove the right of the old branch to deploy:
+The deployer service account of each environment can change the Cloud Run services of all environments in the project. Its role, Cloud Run Developer, covers the whole project.
 
-```bash
-source ~/.config/taskman/gcp.env
-old_branch=staging
-gcloud iam service-accounts remove-iam-policy-binding "$DEPLOYER_SA@$PROJECT_ID.iam.gserviceaccount.com" --project "$PROJECT_ID" --role roles/iam.workloadIdentityUser \
-  --member "principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/taskman-github/attribute.environment/taskman-$old_branch"
-```
+If you change `GITHUB_BRANCH` of an environment, run `bootstrap.sh` again. It stops and prints the command that removes the old branch from the deployer.
 
 ## Deploy from a cloud agent
 
