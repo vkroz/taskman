@@ -97,7 +97,7 @@ done
 
 ## Turn on Google sign-in
 
-Without Google sign-in, an operator [creates each token](#create-a-token-as-an-operator).
+The CLI and the server call it "browser login". Without it, an operator [creates each token](#create-a-token-as-an-operator).
 
 1. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview), select your project, and click **Get started**. If the page has no **Get started**, the configuration exists: create the client. As the audience, select **Internal** for one Google Workspace organization. Select **External** for other accounts, and add each person as a test user.
 2. Click **Clients**, then **Create client**. Select **Web application**. Add the authorized redirect URI `<server address>/auth/callback`. Click **Create**, and keep the window open.
@@ -186,7 +186,7 @@ The environment needs:
 
 ### Create the deployer service account
 
-Do these steps once, as an Owner. First load your configuration file: `source ~/.config/taskman/gcp.env`.
+Do these steps once, as an Owner. Use one terminal for all commands: later commands use the variables of earlier ones. First load your configuration file: `source ~/.config/taskman/gcp.env`.
 
 1. Create the service account and give it its roles. Skip the first command if `bootstrap.sh` created the account: it does so when `GITHUB_REPO` is set. The last two roles in the list are for `BUILD_WITH=cloud-build`.
 
@@ -203,7 +203,7 @@ Do these steps once, as an Owner. First load your configuration file: `source ~/
      --project "$PROJECT_ID" --member "$deployer" --role roles/iam.serviceAccountUser
    ```
 
-2. For `BUILD_WITH=cloud-build`, first do the setup in [Build without Docker](#build-without-docker). Then let the deployer use the bucket:
+2. For `BUILD_WITH=cloud-build`, first do the setup in [Build without Docker](#build-without-docker), in the same terminal. Then let the deployer use the bucket:
 
    ```bash
    gcloud storage buckets add-iam-policy-binding "gs://${PROJECT_ID}_cloudbuild" --member "$deployer" --role roles/storage.admin
