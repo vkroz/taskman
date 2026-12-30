@@ -25,7 +25,7 @@ All Python code is in `taskman/src/taskman/`.
 | Component | Code | Responsibility |
 | --- | --- | --- |
 | CLI | `cli.py`, `commands/` | Reads arguments, calls the server, prints results and sets exit codes. |
-| Server control | `ctl.py`, `commands/init.py`, `commands/stack.py`, `local/compose.yaml` | Runs the local server in Docker. Upgrades the schema and manages tokens. |
+| Server control | `ctl.py`, `commands/init.py`, `commands/stack.py`, `commands/serve.py`, `commands/db.py`, `local/compose.yaml` | Runs the local server in Docker. Upgrades the schema and manages tokens. |
 | Server | `server.py`, `login.py` | Checks the token of each request. Runs operations. Signs people in. |
 | Life cycle | `lifecycle.py`, `model/` | Checks all rules of work items. |
 | Store interface | `storage/store.py` | The operations of a store: read, create, save, delete, reorder. |
@@ -85,7 +85,7 @@ Agents change items at the same time. Each change is one transaction that holds 
 
 - SQLite takes the lock with `BEGIN IMMEDIATE`. Postgres uses an advisory lock.
 - A change waits 30 seconds for the lock, then stops with an error.
-- Reads use a snapshot and do not wait.
+- The server takes the same lock for reads, so that one answer never mixes two states. A read can wait for a change.
 
 The number of a new item comes from its project row in the same transaction. Thus two items never get the same key.
 
@@ -117,7 +117,7 @@ A sign-in works one time, within 10 minutes. The one-time code works for 2 minut
 
 ### Browser
 
-The UI signs a browser in at `/auth/web`, with Google or with a personal access token. The browser gets a session token in a cookie with `HttpOnly` and `SameSite=Lax`. With HTTPS, the cookie also has `Secure`.
+The UI signs a browser in at `/auth/web`, with Google, or with a personal access token when Google sign-in is off. The browser gets a session token in a cookie with `HttpOnly` and `SameSite=Lax`. With HTTPS, the cookie also has `Secure`.
 
 A sign-in completes only in the browser that started it. Without this rule, an attacker can send a person a link that signs them in to the account of the attacker.
 
@@ -130,7 +130,7 @@ A sign-in completes only in the browser that started it. Without this rule, an a
 | `/api/...` | The API of the workspace UI. | Browser session |
 | `/auth/...` | Sign-in and sign-out. | None |
 | `/healthz` | The process runs. | None |
-| `/readyz` | The database answers. | None |
+| `/readyz` | The database answers. Otherwise, the status is 503. | None |
 
 Main requests of `/api/v1`:
 
@@ -142,21 +142,23 @@ Main requests of `/api/v1`:
 | `GET tokens`, `POST tokens`, `POST tokens/ID/revoke` | The tokens of the caller. |
 | `GET admin/tokens`, `POST admin/tokens`, `POST admin/tokens/ID/revoke` | The tokens of all people, for administrators. |
 
-An error is JSON (JavaScript Object Notation) with a kind and a message. These statuses are the most important:
+An error of `/api/v1` is JSON (JavaScript Object Notation) with a kind and a message. An error of the API of the UI has only a message. These are the main statuses of `/api/v1`:
 
 | Status | Meaning |
 | --- | --- |
 | 401 | The token is not valid. |
 | 403 | The person does not have the necessary role. |
-| 409 | The database could not save the change. |
-| 422 | The life cycle refused the operation. |
-| 503 | The database does not answer. |
+| 409 | The store refused or could not save the change. |
+| 422 | The life cycle refused the operation, or a value is not valid. |
+| 500 | The server failed, for example because the database does not answer. |
+
+In the API of the UI, 409 means that the title or the description changed after the editor opened.
 
 **JSON of an item.** `taskman task show --json` and `taskman task context` give an item with these keys:
 
 | Key | Content |
 | --- | --- |
-| `id` | The key of the item. |
+| `id` | The key of the item, only in `context`. In `show`, read `id` in `frontmatter`. |
 | `path` | The location, for example `server:TM-42`. |
 | `frontmatter` | The fields of the item. Its list `journal` holds the comments. |
 | `body` | The description. |
@@ -200,7 +202,7 @@ The [operations runbook](operations-runbook.md) gives the steps. These decisions
 
 ## Coding tools
 
-`taskman install` uses the plugin commands of each coding tool. A new tool needs one entry in `PLATFORMS` in `commands/install.py`. The storage and the life cycle do not change.
+`taskman install` uses the plugin commands of each coding tool. A new tool needs an entry in `PLATFORMS` in `commands/install.py`, and a branch in `install()` if it updates plugins in another way. The storage and the life cycle do not change.
 
 Claude Code and Codex read the same skills. The skills call only the `taskman` CLI, so both tools follow the same rules.
 
@@ -209,5 +211,5 @@ Claude Code and Codex read the same skills. The skills call only the `taskman` C
 - Google is the only sign-in provider. Without it, people use personal access tokens.
 - Each read of the item list reads all items of the database. Each open page does this every 5 seconds.
 - All requests share one database connection, so the server handles one database operation at a time.
-- Anyone can open `/auth/web` and `/auth/cli`. Each request writes a row in `logins`, and Taskman does not limit the rate. The server deletes old rows after 1 hour or 1 day.
+- Anyone can open `/auth/web` and `/auth/cli`. Each request writes a row in `logins`, and Taskman does not limit the rate. At each new sign-in, the server deletes the rows older than 1 hour. It keeps the row of a person who signed in for 1 day.
 - Taskman has no permissions for single projects.

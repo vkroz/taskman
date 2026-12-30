@@ -32,7 +32,8 @@ In the other recipes, "repository root" is the folder of the clone. `taskman/` i
 
    ```bash
    export TASKMAN_BACKEND=sqlite
-   export TASKMAN_DATABASE_URL=sqlite:////tmp/taskman-dev.db
+   export TASKMAN_ADMINS=dev
+   export TASKMAN_DATABASE_URL=sqlite:///tmp/taskman-dev.db
    uv run taskmanctl db upgrade
    uv run taskmanctl token create --person dev
    uv run taskmanctl serve --port 8090
@@ -47,13 +48,13 @@ In the other recipes, "repository root" is the folder of the clone. `taskman/` i
    uv run taskman auth status
    ```
 
-**Result:** `Logged in to http://127.0.0.1:8090 as dev (from TASKMAN_SERVER_URL).` Restart the server after each change of the server code. Delete `/tmp/taskman-dev.db` when you are done.
+**Result:** the output starts with `Logged in to http://127.0.0.1:8090 as dev`. Restart the server after each change of the server code. Delete `/tmp/taskman-dev.db` when you are done.
 
 ## Run your code as the installed Taskman
 
 **When:** you want to use your checkout for daily work, or test `taskmanctl init`.
 
-From the repository root:
+From the repository root, with only the coding tools that you have:
 
 ```bash
 uv tool install --force --editable ./taskman
@@ -61,11 +62,11 @@ taskmanctl init
 taskman install claude-code codex --source "$PWD"
 ```
 
-**Result:** `taskman` runs the code of the checkout. The local server in Docker has an image of that code. It keeps the data of your local server. After a change of the server code, run `taskmanctl init` again.
+**Result:** `taskman` runs the code of the checkout. The local server in Docker has an image of that code. It keeps the data of your local server. After a change of the server code, run `taskmanctl init` again. If this computer uses another server, `init` stops: `taskmanctl init --switch` changes to the local server.
 
 `taskman install` refuses the checkout when the plugin came from another source before. The [user guide](user-guide.md#installation) shows how to remove that source.
 
-To return to the released version, do the [quick start](../README.md#quick-start) again.
+To return to the released version, remove that source, then do the [quick start](../README.md#quick-start) again. If your checkout added a schema version, the released version cannot open the local database. Test a schema change [without Docker](#run-your-code-without-docker).
 
 ## Run the tests
 
@@ -114,12 +115,12 @@ The tests delete all data in that database, so its name must end with `_test`. U
 
 1. If the command changes items, write the operation in `lifecycle.py`. Give it the decorator `@served`, and add it to `OPERATIONS` in `server.py`.
 2. Write the command in a module of `commands/`. Keep the rules in `lifecycle.py`.
-3. Register the command in `cli.py`, in the group `task`, `project` or `auth`.
-4. Add its line to the help screen in `commands/screens.py`. The tests refuse a command without one.
+3. Register the command: `task` and `project` commands in `cli.py`, `auth` commands in `commands/auth.py`.
+4. Add a `task` or top-level command to the help screen in `commands/screens.py`. The tests refuse one without a line there.
 5. Describe the command in `commands/guide.py` when agents need it. A line has at most 80 characters.
 6. Add tests for success and failure. Then update the [specification](specification.md) and the [user guide](user-guide.md).
 
-**Result:** `uv run pytest` passes, and `uv run taskman task` shows the command.
+**Result:** `uv run pytest` passes, and the help of the CLI shows the command.
 
 ## Add a schema version
 
@@ -140,14 +141,15 @@ The tests delete all data in that database, so its name must end with `_test`. U
 
 1. Add an entry to `PLATFORMS` in `commands/install.py`, with the program name and the arguments of its install command.
 2. Check how the tool lists and updates a marketplace. The class `Platform` reads the JSON (JavaScript Object Notation) output of that command.
-3. Add cases to `tests/test_install.py`.
-4. Test the installation in the tool itself.
+3. If the tool updates a plugin in another way than Codex, add a branch to `install()`.
+4. Add cases to `tests/test_install.py`.
+5. Test the installation in the tool itself.
 
 **Result:** `taskman install` lists the tool, and `taskman install NAME` installs the plugin.
 
 ## Change the version
 
-**When:** a release needs a new version number.
+**When:** a release has changes for users. Claude Code updates the plugin only when its version changed.
 
 1. Change `version` in `taskman/pyproject.toml` and in `plugins/tm/.claude-plugin/plugin.json`.
 2. In `taskman/`, run `uv sync --extra dev --extra postgres --extra ui`. This updates `uv.lock`.
@@ -167,14 +169,15 @@ The tests delete all data in that database, so its name must end with `_test`. U
    gh pr create --base staging
    ```
 
-**Result:** GitHub runs `ci.yml`: all tests with Postgres and a browser, `shellcheck`, and a build of the container image.
+**Result:** GitHub runs `ci.yml`: all tests with Postgres and a browser, `shellcheck`, and a build of the container image. If GitHub Actions deploys `staging`, the merge deploys your change.
 
 ## Release
 
 **When:** `staging` has the changes that users must get. `main` is the production branch: `uv tool install` and `taskman install` use it.
 
-1. Check that the CI run of the last pull request passed.
-2. Open a pull request from `staging` to `main`: `gh pr create --base main --head staging`.
-3. Merge it with a merge commit. Do not squash or rebase.
+1. If `plugins/tm/` changed since the last release, check that its [version changed](#change-the-version) too.
+2. Check that the CI run of the last pull request passed.
+3. Open a pull request from `staging` to `main`: `gh pr create --base main --head staging`.
+4. Merge it with a merge commit. Do not squash or rebase.
 
-**Result:** new installations get the release. Users get it when they [update Taskman](user-guide.md#update-taskman). A shared server gets it with its next [deployment](operations-runbook.md#deploy-a-new-version).
+**Result:** new installations get the release. Users get it when they [update Taskman](user-guide.md#update-taskman). If GitHub Actions deploys `main`, the merge deploys the release to that server immediately. For another server, the operator [deploys it](operations-runbook.md#deploy-a-new-version).

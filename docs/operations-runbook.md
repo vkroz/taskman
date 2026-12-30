@@ -21,7 +21,7 @@ Two scripts set up and deploy the Taskman server in your Google Cloud project:
 
 People and agents then use the server with a Taskman token. They need no Google Cloud account.
 
-**What is not tested.** On Dec 30, 2026, nobody had run `bootstrap.sh`, the GitHub Actions workflow or the steps for a cloud agent on a real project. The maintainers did the Google Cloud steps of `bootstrap.sh` by hand on Nov 14 and 15, 2026.
+**What is not tested.** On Dec 30, 2026, three things had no test on a real project: `bootstrap.sh`, the GitHub Actions workflow and the steps for a cloud agent. The maintainers did the Google Cloud steps of `bootstrap.sh` by hand on Nov 14 and 15, 2026.
 
 ### Before you start
 
@@ -66,12 +66,13 @@ The script creates:
 
 At the end, the script prints the server address. Use only this address: a saved login works for one exact address. The Google Cloud console can show a second one.
 
-You can run the script again: it creates only what is missing, and it never replaces a password. If it stops, it prints the reason. Two reasons need a decision:
+You can run the script again: it creates only what is missing, and it never replaces a password. If it stops, it prints the reason. Three reasons need a decision:
 
 | Reason | What to do |
 | --- | --- |
 | The database or the user exists, but the password secret is empty | Another application uses the name. Set other `DB_NAME` and `DB_USER` values. |
 | An organization policy blocked the public service | Ask an organization administrator to allow it. The message names the policy. |
+| The GitHub provider admits another repository or branch | If your repository must deploy instead, run the command that the script prints. Then run the script again. |
 
 The service is public because agents have no Google account. Taskman checks the token of each call.
 
@@ -81,13 +82,18 @@ The service is public because agents have no Google account. Taskman checks the 
 deploy/gcp/deploy.sh ~/.config/taskman/gcp.env
 ```
 
-The script deploys the current commit, so commit your changes first. Deploy only a commit that passed its checks on GitHub. The script builds the image, upgrades the database schema, then starts the new version.
+The script deploys the current commit. It stops if the checkout has changes or untracked files. Deploy only a commit that passed its checks on GitHub. The script builds the image, upgrades the database schema, then starts the new version.
 
 If a step fails, the previous version stays in place. If the failure comes after the schema upgrade, correct the error and deploy again immediately. The previous version cannot start new instances on the new schema.
 
 Then [check the server](#check-the-server).
 
-A person without the Owner role needs these roles: Cloud Run Developer, Cloud SQL Viewer, Artifact Registry Writer, and Service Account User on the server service account.
+A person without the Owner role needs these roles:
+
+- Cloud Run Developer
+- Cloud SQL Viewer
+- Artifact Registry Writer
+- Service Account User, on the server service account
 
 The service has 1 CPU, 512 MiB of memory, and 0 to 3 instances.
 
@@ -113,7 +119,7 @@ done
 
 ### Turn on Google sign-in
 
-With Google sign-in, people log in with a Google account, in the browser and in the CLI (command-line interface). Without it, an operator [creates each token](#create-a-token-as-an-operator).
+With Google sign-in, people log in with a Google account, in the browser and in the CLI (command-line interface). The messages of the server call it "browser login". Without it, an operator [creates one token](#create-a-token-as-an-operator) for the first administrator. That administrator issues all other tokens.
 
 1. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview), select your project, and click **Get started**. If the page has no **Get started**, the configuration exists: go to the next step. As the audience, select **Internal** for one Google Workspace organization. Select **External** for other accounts, and add each person as a test user.
 2. Click **Clients**, then **Create client**. Select **Web application**. Add the authorized redirect URI (web address) `<server address>/auth/callback`. Click **Create**, and keep the window open.
@@ -143,7 +149,7 @@ You need the Admin role on the GitHub repository and the GitHub CLI (`gh`).
 1. In your configuration file, set `GITHUB_REPO` and `GITHUB_BRANCH`. The examples in this section use the branch `main`. Keep `BUILD_WITH=docker`.
 2. Run `bootstrap.sh` again. It gives the GitHub repository permission to deploy, without a key.
 3. Run the `gh` commands that the script prints. They store the configuration in GitHub and turn on the deployment.
-4. Start the first deployment: `gh workflow run deploy-gcp.yml --ref main`. The branch must contain the workflow file `deploy-gcp.yml`.
+4. Start the first deployment: `gh workflow run deploy-gcp.yml --ref main`. That branch and the default branch of the repository must contain the workflow file `deploy-gcp.yml`.
 
 After each change of the configuration file, store it in GitHub again:
 
@@ -234,20 +240,29 @@ Create the deployer service account once, as an Owner. Use one terminal for all 
    gcloud auth activate-service-account --key-file "$HOME/taskman-deployer.json"
    ```
 
-To stop an environment from deploying, delete its key. `gcloud iam service-accounts keys list` shows the keys of the account, and `gcloud iam service-accounts keys delete` deletes one.
+To stop an environment from deploying, delete its key. The first command lists the keys of the account:
+
+```bash
+source ~/.config/taskman/gcp.env
+gcloud iam service-accounts keys list --iam-account "$DEPLOYER_SA@$PROJECT_ID.iam.gserviceaccount.com"
+```
+
+```bash
+gcloud iam service-accounts keys delete <key ID> --iam-account "$DEPLOYER_SA@$PROJECT_ID.iam.gserviceaccount.com"
+```
 
 ## Give people access
 
 ### Connect a person
 
-- **With Google sign-in:** add the person to `ALLOWED_EMAILS` or their organization to `ALLOWED_DOMAINS`, then [deploy](#deploy).
+- **With Google sign-in:** add the person to `ALLOWED_EMAILS` or their organization to `ALLOWED_DOMAINS`, as in [Change a setting](#change-a-setting). For the audience **External**, also add the person as a test user in Google Auth Platform.
 - **Without Google sign-in:** an administrator issues a token on the Admin page.
 
 Then send the person the server address and the link to [Log in to a shared server](user-guide.md#log-in-to-a-shared-server).
 
 ### Manage the tokens of all people
 
-An administrator sees, issues and revokes the tokens of all people. `ADMINS` in the configuration file names the administrators, separated by commas. For Google sign-in, the name is the email address. A change needs a deployment.
+An administrator sees, issues and revokes the tokens of all people. `ADMINS` in the configuration file names the administrators, separated by commas. For Google sign-in, the name is the email address. Upper and lower case are the same. To change the list, see [Change a setting](#change-a-setting).
 
 - **UI:** open `<server address>/admin`, or select your name in the sidebar, then **Admin**. **Issue token** creates a personal access token for a person. **Revoke** stops a token.
 - **CLI:**
@@ -262,16 +277,16 @@ A token that an administrator issues ends after 90 days. A new person name adds 
 
 ### Remove a person
 
-1. Remove the person from `ALLOWED_EMAILS`, or remove their account from your Google Workspace organization. Then deploy.
+1. Remove the person from `ALLOWED_EMAILS` and `ADMINS`, as in [Change a setting](#change-a-setting). For a person of an allowed domain, remove their account from your Google Workspace organization.
 2. Revoke each token of the person on the Admin page. A change of the sign-in lists does not stop existing tokens.
 
 ### Create a token as an operator
 
-Use this when Google sign-in is off and no administrator can log in, or in an emergency.
+Use this for the first administrator when Google sign-in is off, or when no administrator can log in. For an administrator, use a name from `ADMINS`.
 
 You need [uv](https://docs.astral.sh/uv/) and the [Cloud SQL Auth Proxy version 2](https://github.com/GoogleCloudPlatform/cloud-sql-proxy). You also need the roles Cloud SQL Client and Secret Manager Secret Accessor; the Owner role has them. Run `gcloud auth application-default login` once: the proxy uses that sign-in.
 
-Check out the commit of the deployed image: Taskman refuses a database with a different schema version. Then run:
+Check out the commit of the deployed image: Taskman refuses a database with a different schema version. In Artifact Registry, the tag of the image is that commit. Then run:
 
 ```bash
 source ~/.config/taskman/gcp.env
@@ -291,6 +306,8 @@ unset TASKMAN_BACKEND TASKMAN_DATABASE_URL TASKMAN_DB_PASSWORD
 kill %1
 ```
 
+With Google sign-in on, the browser accepts no pasted token. Use this token in the CLI: `taskman auth login --with-token`.
+
 Do not run `token create` as a Cloud Run job: Cloud Logging would keep the token.
 
 ## Operate the server
@@ -304,6 +321,8 @@ Do not use `/healthz` on Google Cloud: Google answers that path itself. On other
 Cloud Run reads `/readyz` every 30 seconds. It replaces an instance after 3 failures in a row. Taskman sends no alerts: set up an uptime check on `/readyz` in your monitoring tool.
 
 ### Deploy a new version
+
+If GitHub Actions deploys, push to the branch. By hand:
 
 1. Check out the commit that you want to run.
 2. [Deploy](#deploy) it. The deployment also upgrades the database schema.
@@ -335,6 +354,7 @@ If GitHub Actions deploys, the next push to the branch deploys its newer version
 Store the new secret as in [Turn on Google sign-in](#turn-on-google-sign-in), then deploy. Then disable the old version:
 
 ```bash
+source ~/.config/taskman/gcp.env
 gcloud secrets versions list "$SECRET_GOOGLE_CLIENT" --project "$PROJECT_ID"
 ```
 
@@ -344,7 +364,7 @@ gcloud secrets versions disable <old version> --secret "$SECRET_GOOGLE_CLIENT" -
 
 ### Read the logs
 
-The log of the server is in the Google Cloud console: open Cloud Run, select the service, then **Logs**. It has one line for each request and no token values.
+The log of the server is in the Google Cloud console: open Cloud Run, select the service, then **Logs**. It has one line for each request and no token values. It does not give the cause of a status 500 or 503.
 
 This command prints the log of the schema upgrade:
 
@@ -360,44 +380,54 @@ gcloud logging read "resource.type=\"cloud_run_job\" AND resource.labels.job_nam
 | Daily backup of Cloud SQL | `bootstrap.sh` turns it on for a new instance, at 02:00 UTC (Coordinated Universal Time). It does not change an existing instance. |
 | Number of backups that Google keeps | The default of Cloud SQL. The script does not set it. |
 | Recovery to a point in time | The script does not turn it on. |
-| Restore procedure | None is written or tested. Google describes [how to restore an instance](https://docs.cloud.google.com/sql/docs/postgres/backup-recovery/restoring). |
+| Restore procedure | Taskman has no tested procedure. Google describes [how to restore an instance](https://docs.cloud.google.com/sql/docs/postgres/backup-recovery/restoring). |
 | Backup command of Taskman | None exists, for any database. |
 
 Test a restore before you depend on the backups. A restore returns the whole instance to the time of the backup, with all its databases.
 
 ## Correct a failure
 
-### The server does not answer, or `/readyz` gives 503
+These steps are for Google Cloud. For your own computer, see [Local server](#local-server).
 
-The server cannot reach its database.
+### `/readyz` gives 503
+
+The server runs, but the database does not answer.
 
 1. In the Google Cloud console, check that the Cloud SQL instance runs.
-2. [Read the logs](#read-the-logs) of the service.
-3. If the instance runs, wait one minute. The server connects again by itself, and Cloud Run replaces an instance that stays in this state.
+2. If it runs, wait 3 minutes. The server connects again by itself, and Cloud Run replaces an instance that stays in this state.
+
+### The server does not answer
+
+The server did not start. [Read the log](#read-the-logs) of the service: it gives the reason. If the reason is the schema, see [The database schema does not match](#the-database-schema-does-not-match).
 
 ### A deployment fails
 
 | Message or step | What to do |
 | --- | --- |
 | "The Google Cloud sign-in is missing or expired" | Run `gcloud auth login`, then deploy again. |
-| "The checkout … has uncommitted changes" | Commit the changes, then deploy again. |
+| "The checkout … has uncommitted changes" | Stash or remove the changes and the untracked files, then deploy again. Commit them only if they belong to the version that you deploy. |
 | "Set … in …" | Set the named settings in the configuration file. |
 | The schema upgrade fails | Read [its log](#read-the-logs). The previous version stays in place. |
 | The new version does not start | Read the log of the service. The schema is already new, so correct the error and deploy immediately. |
 
 ### Google sign-in fails
 
-| Code on the page | What to do |
+| Code or message on the page | What to do |
 | --- | --- |
 | `invalid_client` | The client ID or the client secret is wrong. Correct it, then deploy. |
 | `redirect_uri_mismatch` | The redirect URI of the client is not `<server address>/auth/callback`. Correct it. Google can take 5 minutes to a few hours to apply the change. |
 | `invalid_grant` | The sign-in expired. Start again. |
+| "… may not use this Taskman server" | [Connect the person](#connect-a-person). For `ALLOWED_DOMAINS`, the Google Workspace organization must manage the account. An address in the domain is not enough. |
 
 ### A token is in the wrong hands
 
-1. Revoke the token on the Admin page. The next request with it fails.
-2. Look at **Last used** in the list of tokens.
-3. Read the history of the items for changes by that person: `taskman task show KEY --history`.
+A stolen token can create other tokens for the same person. A token of an administrator can create tokens for all people.
+
+1. On the Admin page, revoke all active tokens of the person, also the browser sessions and the machine logins. The next request with each one fails.
+2. If the person is an administrator, check the tokens and the names of all people. Revoke the tokens that you do not know.
+3. Compare **Created** and **Last used** to find when the misuse started.
+4. Read the history of the items that changed after that time: `taskman task show KEY --history`.
+5. Give the person a new token, or ask them to log in again.
 
 ### The database schema does not match
 
@@ -414,10 +444,10 @@ The error says that the schema is older, newer or incomplete. The server and the
 | `TASKMAN_DB_SOCKET`, `TASKMAN_DB_NAME`, `TASKMAN_DB_USER` | The unix socket folder, the database and the user, instead of a Postgres URL. Set all three. |
 | `TASKMAN_DB_PASSWORD` or `TASKMAN_DB_PASSWORD_FILE` | The Postgres password, or a file that holds it. Do not set both. |
 | `TASKMAN_ADMINS` | The names of the administrators, separated by commas. |
-| `TASKMAN_PUBLIC_URL` | The address that people open, for example `https://taskman.example.com`. Google sign-in needs it. |
+| `TASKMAN_PUBLIC_URL` | The address that people open, for example `https://taskman.example.com`. Google sign-in needs it, and so does a server behind an HTTPS proxy. |
 | `TASKMAN_GOOGLE_CLIENT_ID` | The ID of the Google client. Without it, Google sign-in is off. |
-| `TASKMAN_GOOGLE_CLIENT_SECRET` or `TASKMAN_GOOGLE_CLIENT_SECRET_FILE` | The secret of the Google client, or a file that holds it. |
-| `TASKMAN_ALLOWED_EMAILS` | The email addresses that can sign in, separated by commas. |
+| `TASKMAN_GOOGLE_CLIENT_SECRET` or `TASKMAN_GOOGLE_CLIENT_SECRET_FILE` | The secret of the Google client, or a file that holds it. Do not set both. |
+| `TASKMAN_ALLOWED_EMAILS` | The email addresses that can sign in, separated by commas. Google sign-in needs this list, `TASKMAN_ALLOWED_DOMAINS` or both. |
 | `TASKMAN_ALLOWED_DOMAINS` | Google Workspace domains, separated by commas. Each member of these organizations can sign in. |
 | `PORT` | The port of the server. The default is 8080. |
 
@@ -449,7 +479,7 @@ The work items are in the Docker volume `taskman_db-data`. Taskman has no comman
 
 To manage tokens, use `taskman auth token`. `taskmanctl token` cannot open the database in Docker.
 
-If the server does not start, read `taskmanctl logs`. If the database restarted, run `taskmanctl restart`. The [user guide](user-guide.md#troubleshooting) explains the errors of `taskmanctl init`.
+If the server does not start, read `taskmanctl logs`. For the logs of the database and the schema upgrade, run `docker compose logs db upgrade` in the folder of these files. The [user guide](user-guide.md#troubleshooting) explains the errors of `taskmanctl init`.
 
 ## Run the server by hand
 
@@ -470,7 +500,7 @@ Do this on a platform without the scripts, or to try the server with SQLite.
    taskmanctl serve
    ```
 
-The server listens on `127.0.0.1`. With `--host 0.0.0.0`, other computers can reach it. Put HTTPS in front of it then: the CLI refuses a plain `http` address of another computer.
+The server listens on `127.0.0.1`. With `--host 0.0.0.0`, other computers can reach it. The CLI refuses a plain `http` address of another computer, so put an HTTPS proxy in front of the server. Set `TASKMAN_PUBLIC_URL` to the `https` address. The proxy must pass the original `Host` header: without these two, the UI refuses each sign-in and change.
 
 For a new version, stop the server, install the CLI again, run `taskmanctl db upgrade`, then start the server.
 

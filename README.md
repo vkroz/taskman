@@ -4,7 +4,7 @@ Taskman keeps the tasks of your software projects on one server, for you and you
 
 It solves two problems of work with agents:
 
-- **Unclear tasks.** An agent reviews each task with you before the work starts. The work can start only when the task has a description, a repository and a passing review.
+- **Unclear tasks.** An agent reviews each task with you before the work starts. Work can start only after the task has a description, a repository and a passing review, and you approve it.
 - **Lost context.** Requirements, decisions, progress and test results stay with the task, not in a chat. Another agent, or the same agent in a new session, continues from there.
 
 ## How it works
@@ -17,9 +17,9 @@ The server runs on your computer in Docker, or in the cloud for a team.
 
 You need:
 
-- Python 3.11 or later and [uv](https://docs.astral.sh/uv/)
-- Docker with Docker Compose, for example Docker Desktop. Start it before step 2.
-- Claude Code or Codex
+- Git, Python 3.11 or later, and [uv](https://docs.astral.sh/uv/)
+- Docker with Docker Compose, for example Docker Desktop
+- Claude Code or Codex, with its command `claude` or `codex` in the terminal
 
 1. Install the command-line tool:
 
@@ -27,7 +27,7 @@ You need:
    uv tool install 'git+https://github.com/vkroz/taskman.git@main#subdirectory=taskman'
    ```
 
-2. Start the server on your computer. The first run takes a few minutes. The command prints an address and a token.
+2. Start Docker. Then start the Taskman server on your computer. The first run takes a few minutes. The command prints an address and a token.
 
    ```bash
    taskmanctl init
@@ -52,14 +52,14 @@ If a step fails, see [Troubleshooting](docs/user-guide.md#troubleshooting).
 
 ## Your first task
 
-Use a project that is a git repository with a remote address, for example on GitHub.
+You need a git repository with a remote address, for example on GitHub.
 
 1. In the browser, select **+** at **Projects**. Enter a name and a short key, for example `TM`.
 2. Select **New**. Enter a title and describe the result that you want. Then select **Create task**.
-3. Open the new task in the view **Drafts** and select the link icon, **Copy link**.
-4. In the folder of your repository, start a new session of Claude Code or Codex. Enter `/tm:review` and paste the link. The agent asks about unclear points and improves the description.
-5. Answer yes when the agent asks to finalize the task. The task is then ready for work.
-6. Enter `/tm:implement` and the key of the task, for example `TM-1`. The agent does the work, records the test results and closes the task.
+3. The new task is a draft until you approve it. Open it in the view **Drafts** and select the link icon, **Copy link**.
+4. In the folder of your repository, start a new session of your coding tool. In Claude Code, enter `/tm:review`. In Codex, enter `$tm:review`. Then paste the link. The agent asks about unclear points and improves the description.
+5. When the agent asks to finalize the task, answer yes to approve it.
+6. Enter `/tm:implement TM-1`, or `$tm:implement TM-1` in Codex, with the key of your task. The agent does the work, records the test results and closes the task.
 
 The browser shows each step while the agent works.
 
@@ -68,7 +68,7 @@ The browser shows each step while the agent works.
 | Document | Content |
 | --- | --- |
 | [User guide](docs/user-guide.md) | Daily work, shared servers, cloud agents, update, troubleshooting |
-| [Operations runbook](docs/operations-runbook.md) | Run a server for a team on Google Cloud |
+| [Operations runbook](docs/operations-runbook.md) | Run a server on Google Cloud, on your computer or on another platform |
 | [Developer runbook](docs/developer-runbook.md) | Change the code of Taskman |
 | [Specification](docs/specification.md) | What Taskman does, and its rules |
 | [Architecture](docs/architecture.md) | How Taskman works inside, and why |

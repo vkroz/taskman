@@ -1,26 +1,30 @@
 # Taskman user guide
 
-This guide shows how to do daily work with Taskman. First install Taskman, as the [README](../README.md#quick-start) shows. The [specification](specification.md) defines the terms and the rules.
+This guide shows how to do daily work with Taskman. First install Taskman, as the [README](../README.md#quick-start) shows. If your team has a server, [log in to it](#log-in-to-a-shared-server) instead. The [specification](specification.md) defines the terms and the rules.
 
 You can work in two ways:
 
 - **Workspace UI** (user interface). Open the server address in a browser. `taskman auth status` prints that address.
 - **Command-line interface (CLI).** `taskman task` lists the commands with examples. `--help` after a command prints its options.
 
-Taskman has four types of work: epic, feature, task and bugfix. This guide calls each of them an item. In the examples, `TM` is a project and `TM-42` is an item. Replace them with your own keys.
+Taskman has four types of work: epic, feature, task and bugfix. This guide calls each of them an item. The README and the help of the CLI call it a task. In the examples, `TM` is a project and `TM-42` is an item. Replace them with your own keys.
 
 ## Work with an agent
 
 This is the usual path of one item. The next sections explain each step.
 
+The agent has skills for this work, for example `/tm:review`. In Codex, write `$` in place of `/`: `$tm:review`.
+
 1. In the UI, create an item and describe the outcome.
 2. Open the item and select **Copy link**.
-3. In the git checkout of your project, start Claude Code or Codex. Enter `/tm:review` and paste the link. The agent asks you about each unclear point.
+3. In the git checkout of your project, start your coding tool. Enter `/tm:review` and paste the link. The agent asks you about each unclear point.
 4. When the agent asks "Finalize?", answer yes if you agree with the text.
 5. Enter `/tm:implement TM-42`. The agent does the work, records a summary and a verification, and closes the item.
 6. Read the result in the UI.
 
-For a large item, enter `/tm:plan TM-42` after the review. The agent divides the item into smaller items.
+For a large outcome, create an epic or a feature. After the review, enter `/tm:plan TM-42`. The agent divides it into smaller items.
+
+The agent can also write the items: enter `/tm:define` and describe what you want.
 
 ## Projects
 
@@ -70,7 +74,7 @@ Name the git repository that the work changes. Use its remote address, not a loc
 
 ### Review and finalize
 
-- **With an agent:** enter `/tm:review TM-42` in Claude Code or Codex. The agent checks the draft, asks you about open points, corrects the description and records the review. It finalizes the item after your yes.
+- **With an agent:** enter `/tm:review TM-42`. The agent checks the draft, asks you about open points, corrects the description and records the review. It finalizes the item after your yes.
 - **Without an agent:** `taskman guide` prints the reviewer checklist. Write the result of each check in a file, then run:
 
   ```bash
@@ -90,13 +94,11 @@ If you change the title or the description after the review, the review is out o
 taskman task edit TM-43 --add-dependency TM-42
 ```
 
-`taskman project check` finds dependencies on unknown items and dependencies that make a cycle.
-
-**Position.** In the UI, sort by **Manual** and drag an item among the items with the same parent. In the CLI, run `taskman task edit TM-43 --position 1`.
+**Position.** In the UI, open the view **Active**, **Backlog** or **Drafts** and sort by **Manual**. Then drag the item among the items with the same parent. In the CLI, run `taskman task edit TM-43 --position 1`.
 
 ## Work on an item
 
-1. Find the items that can start. In the UI, open the view **Ready**. In the CLI, run `taskman task list --ready`.
+1. Find the items that can start. In the UI, open the view **Ready**. In the CLI, run `taskman task list --ready --status backlog`.
 2. Set the status. In the UI, click the status field. In the CLI, run `taskman task status TM-42 active`.
 3. Do the work. With an agent, enter `/tm:implement TM-42`.
 
@@ -117,9 +119,9 @@ The first command prints a cursor. The second command prints only what changed a
 
 ## Change an item
 
-You can change each open item. A done item never changes: create a new item that refers to it.
+You can change each open item, but not its parent. A done item never changes: create a new item that refers to it.
 
-- **UI:** click a field. It saves when you leave it. Esc cancels the change.
+- **UI:** click a field. It saves when you leave it. Esc cancels the change. To change the type or a dependency, use the CLI.
 - **CLI:** one `edit` command can change more than one field:
 
   ```bash
@@ -150,7 +152,15 @@ With `--body-file -`, the command reads the text from standard input. `taskman t
 
 Record each important choice as a decision, with its reason. Before you stop unfinished work, add a handoff that tells the next agent where to continue. The specification lists [all kinds of comments](specification.md#comments).
 
-You can edit or delete your own comments of the kind `comment`. The other kinds are evidence and never change.
+You can edit or delete your own comments of the kind `comment` while the item is open. The other kinds are evidence and never change.
+
+- **UI:** select **Edit** or **Delete** on the comment.
+- **CLI:**
+
+  ```bash
+  taskman task comment TM-42 --edit 17 --body "Which time zone do we use?"
+  taskman task comment TM-42 --delete 17
+  ```
 
 An agent adds its name with `--actor`, for example `--actor "Claude Code"`. The author is then `Claude Code for ada@example.com`.
 
@@ -193,7 +203,7 @@ taskman task list --search "csv"
 taskman task show TM-42 --history --deps
 ```
 
-The list shows parents before their children, and siblings in the order of their position. The text output puts the items of each status together.
+The list shows parents before their children, and siblings in the order of their position. Without `--ready` or `--search`, the text output groups the items by status.
 
 `--history` adds the field changes. `--deps` adds the open dependencies and the items that wait for this one. `--json` prints JSON (JavaScript Object Notation) for scripts.
 
@@ -203,7 +213,9 @@ Only the UI deletes items. Open the draft, open the menu **More actions** (**⋯
 
 ## Log in to a shared server
 
-A computer uses one server. `taskmanctl init` sets the local server and logs you in to it. For another server, ask its operator for the address. Then run:
+A computer uses one server. A shared server needs no Docker and no `taskmanctl init` on your computer. Ask the operator of the server for its address.
+
+Install the CLI with the first command of the [README](../README.md#quick-start). Then run:
 
 ```bash
 taskman configure --server https://taskman.example.com
@@ -211,7 +223,7 @@ taskman auth login
 taskman auth status
 ```
 
-`taskman auth login` opens the browser, and you sign in with your Google account. `taskman auth status` must print `Logged in to https://taskman.example.com as` and your name.
+`taskman auth login` opens the browser, and you sign in with your Google account. `taskman auth status` must print `Logged in to https://taskman.example.com as` and your name. Then install the plugin with `taskman install claude-code` or `taskman install codex`.
 
 **On a machine without a browser**, or on a server without Google sign-in, use a personal access token:
 
@@ -223,7 +235,17 @@ taskman auth status
 
 **Log out.** Run `taskman auth logout`. This revokes the token of this computer.
 
-Taskman keeps the server in `~/.config/taskman/config.toml` and the tokens in `~/.config/taskman/credentials.json`. The environment variables `TASKMAN_SERVER_URL` and `TASKMAN_TOKEN` replace the saved values.
+Taskman keeps the server in `~/.config/taskman/config.toml` and the tokens in `~/.config/taskman/credentials.json`. If you set `XDG_CONFIG_HOME`, the folder is `$XDG_CONFIG_HOME/taskman/`. The environment variables `TASKMAN_SERVER_URL` and `TASKMAN_TOKEN` replace the saved values.
+
+## Control the local server
+
+```bash
+taskmanctl status
+taskmanctl stop
+taskmanctl start
+```
+
+`stop` keeps your items. The [operations runbook](operations-runbook.md#local-server) explains the files and the logs of this server.
 
 ## Manage your tokens
 
@@ -257,11 +279,13 @@ Each environment needs four settings:
 
 After the setup, ask the agent to run `taskman auth status`. It must print `Logged in to` and your server address.
 
+The setup does not install the `tm` plugin. Tell the agent to read `taskman guide` before it works on an item.
+
 ### Claude Code on the web
 
 In the settings of the [cloud environment](https://code.claude.com/docs/en/cloud-environments):
 
-1. Set the network access to **Limited**. Add the host to **Allowed domains**.
+1. Set the network access to **Limited**. Add the host to **Allowed domains**. Keep the access to package managers on: the setup command needs it.
 2. Put the setup command in **Setup script**.
 3. In **Environment variables**, add these two lines:
 
@@ -270,7 +294,7 @@ In the settings of the [cloud environment](https://code.claude.com/docs/en/cloud
    TASKMAN_TOKEN=proxy-injected
    ```
 
-4. In **Network secrets**, add a secret of the type **Bearer** with your token. Set the host as the allowed website.
+4. In **Network secrets**, add a secret of the type **Bearer** with your token. Set the host as the allowed website. On some Team and Enterprise accounts, this form has the fields **Host** and **Token** instead.
 
 The network proxy adds the real token to each request, so the agent does not see it. The CLI needs a value in `TASKMAN_TOKEN`, and `proxy-injected` is that placeholder.
 
@@ -336,7 +360,15 @@ The channel reads the item every 10 seconds. It sends comments and changes of ot
 
 **This computer uses another server.** Run `taskmanctl init --switch` to change to the local server.
 
-**A Docker volume holds a database from an earlier setup.** The volume has data, but its password file is missing. If you have the password file, copy it to `~/.local/share/taskman/server/secrets/db_password` and run `taskmanctl init` again. To delete that data instead, run `docker volume rm taskman_db-data`.
+**A Docker volume holds a database from an earlier setup.** The volume has data, but its password file is missing. To keep the data, copy the password file from the checkout where you ran Docker Compose. In that checkout, run:
+
+```bash
+mkdir -p ~/.local/share/taskman/server/secrets
+cp taskman/.secrets/db_password ~/.local/share/taskman/server/secrets/db_password
+taskmanctl init
+```
+
+To delete the data instead, run `docker volume rm taskman_db-data`, then `taskmanctl init`.
 
 **`taskman install` says that the tool already has a `taskman` marketplace.** The plugin came from another source before. Remove that source, then run `taskman install` again:
 
@@ -352,11 +384,18 @@ codex plugin marketplace remove taskman
 **The server refused the token.** The token ended or someone revoked it.
 
 - On the local server, run `taskmanctl init` again. The login that it makes ends after 90 days.
-- On a shared server, run `taskman auth login`.
+- On a shared server, [log in again](#log-in-to-a-shared-server).
 
 **The browser asks for a token.** Run `taskman auth token create browser` and paste the token that it prints. Each browser signs in separately. The addresses `localhost` and `127.0.0.1` also count as different.
 
-**Taskman shows a name that you do not want.** On the local server, `taskmanctl init` takes your name from `git config user.email`. Without that value, it takes `git config user.name`, then your login name on the computer. Set the name that you want before the first `taskmanctl init`. A token never changes its name.
+**Taskman shows a name that you do not want.** On the local server, `taskmanctl init` takes your name from `git config user.email`. Without that value, it takes `git config user.name`, then your login name on the computer. To change the name:
+
+1. Run `taskman auth logout`.
+2. Run `git config --global user.email ada@example.com` with the name that you want.
+3. In `~/.local/share/taskman/server/.env`, set `TASKMAN_ADMINS` to the same name.
+4. Run `taskmanctl init`.
+
+Earlier changes keep the old name.
 
 **`taskman auth status` names a server that you did not expect.** The environment variable `TASKMAN_SERVER_URL` wins over the saved server. The output then contains `(from TASKMAN_SERVER_URL)`.
 
@@ -387,6 +426,8 @@ For problems of the local server itself, see the [operations runbook](operations
    taskman auth logout
    ```
 
+   If you used other servers, log out of each one: `TASKMAN_SERVER_URL=https://taskman.example.com taskman auth logout`.
+
 3. If you use the local server, remove it. **This command deletes all items on the local server:**
 
    ```bash
@@ -409,4 +450,4 @@ For problems of the local server itself, see the [operations runbook](operations
    rm -f ~/.config/taskman/config.toml ~/.config/taskman/credentials.json
    ```
 
-To start again with an empty local server, do steps 2 to 4. Then run `taskmanctl init`.
+To start again with an empty local server, delete only its data, image and files. Then run `taskmanctl init`.

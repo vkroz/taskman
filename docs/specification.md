@@ -23,7 +23,7 @@ Each request to the server has a token, and each token belongs to one person. An
 Taskman records the author of each change and each comment:
 
 - The author is the person of the token, for example `ada@example.com`.
-- An agent gives its name with `--actor`. The author is then `Claude Code for ada@example.com`.
+- An agent gives its name with `--actor`. The author is then `Claude Code for ada@example.com`. The name has 1 to 35 characters.
 
 Every person with a valid token can read and change all projects. Only administrators can see, create and revoke the tokens of other people.
 
@@ -50,7 +50,7 @@ A work item, or item, is one unit of work.
 | Description | Markdown text with the requirements. |
 | Status | `backlog`, `active` or `done`. |
 | Draft | Yes for each new item, until someone finalizes the item. |
-| Parent | One item of the same project, or none. |
+| Parent | One item of the same project, or none. The parent cannot change. |
 | Dependencies | Items of the same project that must be done first. |
 | Position | The place among the items with the same parent. |
 | Assignee | One person or agent, 1 to 100 characters. Optional. |
@@ -63,7 +63,7 @@ A work item, or item, is one unit of work.
 
 **Dependencies.** Taskman refuses a dependency that makes a cycle. A parent closes after its children, so an item cannot depend on its own ancestor.
 
-**Repositories.** Taskman stores the host and the path, without the scheme, the user or `.git`. It refuses local paths and `localhost`, because they name a different place on each computer. An item without repositories inherits those of its nearest ancestor that has them.
+**Repositories.** Taskman stores the host and the path, without the scheme, the user, the port or `.git`. It refuses local paths and `localhost`, because they name a different place on each computer. An item without repositories inherits those of its nearest ancestor that has them.
 
 **Pull requests.** Taskman shows a GitHub link as `OWNER/REPO#N`. It does not contact GitHub and does not show the state of a pull request. An item also shows the pull requests of its descendants.
 
@@ -134,7 +134,7 @@ Taskman does not detect changes in your code. A verification comment therefore n
 
 ### Deletion
 
-Only a person can delete an item, in the workspace UI (user interface). The item must be a draft without children, and no other item can depend on it. The deletion removes its comments and its history.
+Only the workspace UI (user interface) deletes items. The CLI has no command for it, and the plugin tells agents not to delete. The item must be a draft without children, and no other item can depend on it. The deletion removes its comments and its history.
 
 ## Comments
 
@@ -160,7 +160,7 @@ Taskman records each field change with the old value, the new value, the author 
 
 ## Command-line interface
 
-`taskman` is the command-line interface (CLI). It does everything that the workspace UI does, with two exceptions: it does not delete items, and it has no advanced filter. `tm` is a second name for `taskman`.
+`taskman` is the command-line interface (CLI). It makes each change that the workspace UI makes, except the deletion of items. The advanced filter and the views Attention, Blocked and Drafts exist only in the UI. `tm` is a second name for `taskman`.
 
 - **All or nothing.** One command can change more than one field. If Taskman refuses one change, it saves none.
 - **Context for agents.** `taskman task context` prints, as JSON (JavaScript Object Notation), the item with its ancestors, descendants, dependencies, comments and history. It also prints a cursor. With that cursor, the next call prints only what is new.
@@ -193,13 +193,13 @@ The item page shows the fields, the description, the children, the pull requests
 - **Definition of ready**, for a draft. Each condition shows pass or fail. **Finalize** works only when all pass.
 - **Close readiness**, for an open item. Each condition shows pass or fail, and who can correct it.
 
-A person edits each field of an open item in place. The status field offers only the moves that the life cycle allows, and gives the reason for each other move.
+A person edits an open item in place: the title, description, status, assignee, labels, repositories and pull requests. Only the CLI changes the type and the dependencies. The status field offers only the moves that the life cycle allows, and gives the reason for each other move.
 
 If two people change the same title or description, the second person must choose. They can load the other text or replace it. The page keeps their own text until they decide.
 
 ### Updates
 
-The page reads new data every 5 seconds. An update does not replace text that a person types. When the server does not answer, the page keeps the last data and shows that it is offline.
+The page reads new data every 5 seconds while its browser tab is visible. An update does not replace text that a person types. When the server does not answer, the page keeps the last data and shows that it is offline.
 
 The page also works on a phone. It has a light and a dark theme, and keyboard shortcuts for the most used actions.
 
@@ -207,9 +207,9 @@ The page also works on a phone. It has a light and a dark theme, and keyboard sh
 
 | Kind | How a person gets it | When it ends |
 | --- | --- | --- |
-| Machine login | `taskman auth login` in a browser | When the person revokes it or logs out |
+| Machine login | `taskman auth login` in a browser | When someone revokes it, when the person logs out, or when a new browser login on the same computer replaces it |
 | Personal access token | The Tokens page or `taskman auth token create` | After 90 days, or when someone revokes it |
-| Browser session | A sign-in to the workspace UI | After 30 days, or when the person signs out |
+| Browser session | A sign-in to the workspace UI | After 30 days, when the person signs out, or when someone revokes it |
 
 Taskman shows the value of a token one time. A revoked token stops at the next request.
 
