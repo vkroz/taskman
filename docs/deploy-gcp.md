@@ -25,7 +25,12 @@ cp -n deploy/gcp/example.env ~/.config/taskman/gcp.env
 
 The option `-n` keeps an existing file. If your file comes from an older version, add the settings that it does not have. This command shows the differences: `diff deploy/gcp/example.env ~/.config/taskman/gcp.env`.
 
-Set `PROJECT_ID`, `PROJECT_NUMBER`, `REGION` and `ADMINS`. The other settings have defaults, and the comments in the file explain each one. Keep `GOOGLE_CLIENT_ID` empty until you [turn on Google sign-in](#turn-on-google-sign-in).
+Set `PROJECT_ID`, `PROJECT_NUMBER`, `REGION` and `ADMINS`. The other settings have defaults, and the comments in the file explain each one.
+
+These settings stay empty for now:
+
+- `GOOGLE_CLIENT_ID`, `ALLOWED_DOMAINS` and `ALLOWED_EMAILS`: you set them when you [turn on Google sign-in](#turn-on-google-sign-in), after the first deployment.
+- `PUBLIC_URL`: set it only if you use your own domain.
 
 The file holds no passwords: they are in Secret Manager. Keep a backup of the file.
 
