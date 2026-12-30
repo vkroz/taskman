@@ -1,6 +1,6 @@
 # Deploy the Taskman server
 
-This repository gives the deployment scripts and templates. You keep the values of your environment in a configuration file outside version control, as with `.env` and `.env.example`. Git ignores `deploy/*/*.env` except the templates `example.env`. You deploy by hand or from GitHub Actions, with the same script.
+This repository gives the deployment scripts and a configuration template. Keep your values in a copy outside version control, as with `.env` and `.env.example`. Git ignores `deploy/*/*.env` except `example.env`. Deploy by hand or from GitHub Actions, with the same script.
 
 | Target | What this repository gives | What you keep private | Guide |
 | --- | --- | --- | --- |
@@ -10,7 +10,7 @@ This repository gives the deployment scripts and templates. You keep the values 
 
 A development environment, for example the cloud environment of an agent, can also deploy to Google Cloud. It gets the values as environment variables, as [Deploy from a development environment](../docs/deploy-gcp.md#deploy-from-a-development-environment) shows.
 
-To deploy each push to `main` from GitHub Actions, follow [Deploy from GitHub Actions](../docs/deploy-gcp.md#deploy-from-github-actions).
+To deploy from GitHub Actions, follow [Deploy from GitHub Actions](../docs/deploy-gcp.md#deploy-from-github-actions).
 
 Google Cloud, in short:
 

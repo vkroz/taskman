@@ -1,33 +1,37 @@
-# ADR 0003: Deploy from GitHub Actions and by hand with one script
+# ADR 0003: Deploy with one script, by hand or from GitHub Actions
 
-Status: accepted, Dec 29, 2026. It replaces the decision "No deployment from GitHub Actions" of [ADR 0002](0002-keep-deployment-configuration-out-of-the-repository.md). The other decisions of ADR 0002 stay. An ADR (Architecture Decision Record) records one decision.
+Status of this Architecture Decision Record (ADR): accepted, Dec 29, 2026. It replaces "No deployment from GitHub Actions" of [ADR 0002](0002-keep-deployment-configuration-out-of-the-repository.md).
 
 ## Context
 
-ADR 0002 stopped deployments from GitHub Actions: the logs of a public repository are public, and `gcloud` prints private values. Each release then needed a computer with `gcloud`, Docker and the configuration file.
+ADR 0002 stopped deployment from GitHub Actions: `gcloud` prints private values, and the logs of this repository are public. Each release then needed the operator's computer.
 
-The product owner decided on Dec 29, 2026: shell scripts set up the infrastructure, without Terraform. A separate script deploys Taskman, from GitHub Actions and from a local computer. Sensitive values are in Secret Manager.
+On Dec 29, 2026, the product owner decided:
+
+- Shell scripts replace Terraform.
+- One script deploys from GitHub and from a local computer.
+- Secret Manager holds the secrets.
 
 ## Decision
 
-- **Two scripts.** [`bootstrap.sh`](../../deploy/gcp/bootstrap.sh) sets up the infrastructure once, and a repeated run creates only what is missing. [`deploy.sh`](../../deploy/gcp/deploy.sh) deploys one commit. The workflow [`deploy-gcp.yml`](../../.github/workflows/deploy-gcp.yml) runs the same `deploy.sh` as an operator.
-- **A push to `main` deploys.** `main` is the production branch, and only a reviewed release pull request changes it. A merge to `staging` deploys nothing.
-- **Off by default.** The workflow runs only when the repository variable `DEPLOY_GCP` is `true`. Thus a fork, or a repository before its setup, deploys nothing.
-- **One configuration file.** The operator stores the file as the secret `DEPLOY_CONFIG` of the GitHub environment `gcp`. The file holds names and addresses. The passwords stay in Secret Manager.
-- **Masked logs.** [`github-config.sh`](../../deploy/gcp/github-config.sh) registers each private value of the file as a mask before any other step prints it: the project ID and number, the service address, the database instance, the OAuth client ID, the domains and the people. The logs still show general names, such as the region and the service.
-- **No key.** GitHub signs in through Workload Identity Federation. The provider accepts only the configured repository on `main`. Its pool serves only Taskman.
+- **Two scripts.** [`bootstrap.sh`](../../deploy/gcp/bootstrap.sh) creates the missing infrastructure. [`deploy.sh`](../../deploy/gcp/deploy.sh) deploys one commit, by hand or from GitHub Actions.
+- **`main` deploys.** Each push to `main`, the production branch, starts [`deploy-gcp.yml`](../../.github/workflows/deploy-gcp.yml). A push to `staging` deploys nothing.
+- **Off by default.** The workflow runs only when the repository variable `DEPLOY_GCP` is `true`.
+- **One configuration file.** GitHub stores a copy as the secret `DEPLOY_CONFIG`.
+- **Masked logs.** [`github-config.sh`](../../deploy/gcp/github-config.sh) hides the private values in the public logs.
+- **No key.** GitHub signs in through Workload Identity Federation. Google Cloud accepts only `main` of the configured repository.
 
 ## Options
 
 | Option | Fit |
 | --- | --- |
-| Deployment by hand only (ADR 0002) | No private value in GitHub. Each release needs the operator's computer. |
-| Private deployment repository | Private logs. It needs a second repository and a token that expires. |
-| Public repository with masked logs (chosen) | One repository and one script. A value that nobody added to the mask list can show in a log. |
-| Terraform | It adds a state file and a second language for one project with about 10 resources. |
+| By hand only (ADR 0002) | Nothing private in GitHub. Each release needs the operator's computer. |
+| Private deployment repository | Private logs. Needs a second repository and a token that expires. |
+| Public repository, masked logs (chosen) | One repository. A value missing from the mask list shows in the logs. |
+| Terraform | Corrects manual changes. Adds a state file and a second language for about 10 resources. |
 
 ## Consequences
 
-- A new private setting in `example.env` needs an entry in the mask list of `github-config.sh`.
-- After a change of the configuration file, the operator updates the secret `DEPLOY_CONFIG`. Otherwise the next deployment from GitHub uses the old values.
-- `bootstrap.sh` does not remove a resource, and it does not correct a resource that a person changed by hand. Terraform does both.
+- Add each new private setting to the mask list of `github-config.sh`.
+- Update `DEPLOY_CONFIG` after each change of the configuration file.
+- `bootstrap.sh` does not remove resources or correct manual changes.

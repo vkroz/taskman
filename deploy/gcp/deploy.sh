@@ -6,8 +6,8 @@
 #
 # CONFIG is your copy of deploy/gcp/example.env, or "-": the values are then
 # environment variables with the names of example.env, as in a development
-# environment that deploys. Run the script with your own gcloud sign-in; the workflow
-# .github/workflows/deploy-gcp.yml runs it as the deployer service account. Without
+# environment that deploys. Run the script with your own gcloud sign-in;
+# deploy-gcp.yml uses the deployer service account. Without
 # IMAGE, the script needs a clean checkout: it builds taskman/Dockerfile for
 # linux/amd64, pushes it to Artifact Registry with the commit as its tag, and deploys
 # it by digest. BUILD_WITH selects the build: docker (the default) needs Docker with

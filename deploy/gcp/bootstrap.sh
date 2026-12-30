@@ -8,16 +8,15 @@
 # creates: the APIs, the Artifact Registry repository, the server service account and
 # its roles, the Cloud SQL instance, the database and its user, the Secret Manager
 # secrets, and the public Cloud Run service with a placeholder image. The first
-# deployment replaces the placeholder. With GITHUB_REPO set, it also creates the
-# deployer service account and Workload Identity Federation: the workflow
-# .github/workflows/deploy-gcp.yml then signs in without a key, from main only.
+# deployment replaces the placeholder. With GITHUB_REPO set, it also lets main of that
+# repository deploy without a key.
 #
 # The database and the user get the password of the secret. When the secret has no
 # password yet but the database or the user already exists, these names belong to
 # something else: the script stops before it sets up any resource.
 #
-# It prints the values of PUBLIC_URL and PROJECT_NUMBER, the OAuth redirect URI and the
-# commands of the GitHub setup at the end.
+# At the end, it prints PUBLIC_URL, PROJECT_NUMBER, the OAuth redirect URI and the
+# GitHub commands.
 # docs/deploy-gcp.md, "Set up the environment once", gives the order of the setup
 # steps.
 set -euo pipefail
@@ -145,8 +144,8 @@ echo "Creating the secret of the Google OAuth client"
 exists gcloud secrets describe "$SECRET_GOOGLE_CLIENT" "${project[@]}" ||
   gcloud secrets create "$SECRET_GOOGLE_CLIENT" "${project[@]}" --replication-policy automatic
 
-# bind COMMAND...: run a command that adds a role. A new service account can take
-# 1 minute to become usable, so try again for 2 minutes while Google does not find it.
+# bind COMMAND...: add a role. Google needs up to 1 minute to find a new service
+# account, so retry for 2 minutes.
 bind() {
   local error
   for _ in {1..13}; do
@@ -192,8 +191,7 @@ if [[ -n ${GITHUB_REPO:-} ]]; then
     --location "$REGION" --member "$(member "$DEPLOYER_SA")" --role roles/artifactregistry.writer
   bind gcloud iam service-accounts add-iam-policy-binding "$(account "$SERVER_SA")" "${project[@]}" \
     --member "$(member "$DEPLOYER_SA")" --role roles/iam.serviceAccountUser
-  # A pool for Taskman only: each provider of a pool can sign in as the deployer.
-  # github-config.sh names the same pool and provider.
+  # Only Taskman uses this pool: each provider of a pool can sign in as the deployer.
   pool=taskman-github
   exists gcloud iam workload-identity-pools describe "$pool" "${project[@]}" --location global ||
     gcloud iam workload-identity-pools create "$pool" "${project[@]}" --location global \
