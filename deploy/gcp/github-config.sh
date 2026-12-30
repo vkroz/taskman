@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
-# The first step of .github/workflows/deploy-gcp.yml:
-#
-#   deploy/gcp/github-config.sh CONFIG
-#
-# It writes the secret DEPLOY_CONFIG to the file CONFIG, masks the private values in the
-# log of the job, and sets the step outputs "provider" and "deployer", with which the
-# workflow signs in to Google Cloud.
+# First step of deploy-gcp.yml: write the secret DEPLOY_CONFIG to the file CONFIG,
+# mask its private values in the public log, and set the sign-in outputs.
 set -euo pipefail
 
 if [[ $# -ne 1 ]]; then
@@ -17,8 +12,7 @@ printf '%s\n' "${DEPLOY_CONFIG:-}" >"$config"
 # shellcheck source=deploy/gcp/example.env
 source "$config"
 
-# GitHub hides a secret only where its whole value shows, so mask each value. The log
-# still shows general names, for example the region and the service.
+# GitHub masks only whole secrets, so mask each private value.
 IFS=, read -ra private <<<"${PROJECT_ID:-},${PROJECT_NUMBER:-},${PUBLIC_URL:-},${SQL_INSTANCE:-},${GOOGLE_CLIENT_ID:-},${ALLOWED_DOMAINS:-},${ALLOWED_EMAILS:-},${ADMINS:-}"
 for value in "${private[@]}"; do
   [[ -z $value ]] || echo "::add-mask::$value"

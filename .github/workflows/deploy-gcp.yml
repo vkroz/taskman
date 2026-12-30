@@ -1,12 +1,6 @@
-# Deploy each push to main to Google Cloud with deploy/gcp/deploy.sh, the script that
-# an operator also runs by hand. The pull request ran the checks of ci.yml.
-#
-# The job runs only when the repository variable DEPLOY_GCP is "true". The secret
-# DEPLOY_CONFIG of the GitHub environment gcp holds the configuration file, a copy of
-# deploy/gcp/example.env. deploy/gcp/bootstrap.sh prints the commands that set both.
-# docs/deploy-gcp.md, "Deploy from GitHub Actions", gives the steps.
-#
-# The logs of a public repository are public: github-config.sh masks the private values.
+# Deploy each push to main to Google Cloud with deploy/gcp/deploy.sh.
+# Off until the repository variable DEPLOY_GCP is "true".
+# Setup: docs/deploy-gcp.md, "Deploy from GitHub Actions".
 name: Deploy to Google Cloud
 
 on:
