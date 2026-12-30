@@ -37,8 +37,6 @@ One file describes one environment. For production and staging, for example, wri
 deploy/gcp/bootstrap.sh ~/.config/taskman/gcp.env
 ```
 
-Nobody has run this script on a real project yet. The maintainers did its Google Cloud steps by hand on Nov 14 and 15, 2026.
-
 The script creates:
 
 | Resource | Purpose |
@@ -49,6 +47,8 @@ The script creates:
 | Artifact Registry repository | The container images. |
 | Service account | The identity of the server. It can read the two secrets and connect to Cloud SQL. |
 | Cloud Run service | The public web address, with a placeholder page until the first deployment. |
+
+With `GITHUB_REPO` set, it also creates the deployer service account and the sign-in rule for [GitHub Actions](#deploy-from-github-actions).
 
 At the end, the script prints the server address. Use only this address: a saved login works for one exact address. The Google Cloud console can show a second one.
 
