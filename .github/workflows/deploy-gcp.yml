@@ -1,11 +1,13 @@
 # Deploy Taskman to Google Cloud with deploy/gcp/deploy.sh.
-# main deploys to prod, staging to stage. Each is off until its repository variable
-# TASKMAN_DEPLOY_PROD or TASKMAN_DEPLOY_STAGE is "true".
+# A push to a branch deploys with the configuration of the GitHub environment
+# taskman-BRANCH. The repository variable TASKMAN_DEPLOY_BRANCHES lists the branches that
+# deploy, for example main,staging. Without it, no branch deploys.
 # Setup: docs/deploy-gcp.md, "Deploy from GitHub Actions".
 name: Deploy to Google Cloud
 
 on:
   push:
+    # GitHub reads no variable here: add each other branch that deploys.
     branches: [main, staging]
   workflow_dispatch:
 
@@ -20,12 +22,13 @@ concurrency:
 jobs:
   deploy:
     name: Build and deploy
+    # The commas make it an exact match: "main" must not match "maintenance".
     if: >-
-      (github.ref == 'refs/heads/main' && vars.TASKMAN_DEPLOY_PROD == 'true') ||
-      (github.ref == 'refs/heads/staging' && vars.TASKMAN_DEPLOY_STAGE == 'true')
+      github.ref_type == 'branch' &&
+      contains(format(',{0},', vars.TASKMAN_DEPLOY_BRANCHES), format(',{0},', github.ref_name))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    environment: ${{ github.ref == 'refs/heads/main' && 'taskman-prod' || 'taskman-stage' }}
+    environment: taskman-${{ github.ref_name }}
     permissions:
       contents: read
       id-token: write
@@ -35,7 +38,6 @@ jobs:
         id: config
         env:
           TASKMAN_GCP_CONFIG: ${{ secrets.TASKMAN_GCP_CONFIG }}
-          DEPLOY_ENVIRONMENT: ${{ github.ref == 'refs/heads/main' && 'taskman-prod' || 'taskman-stage' }}
         run: deploy/gcp/github-config.sh "$RUNNER_TEMP/gcp.env"
       - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:

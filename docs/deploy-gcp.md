@@ -25,9 +25,11 @@ cp -n deploy/gcp/example.env ~/.config/taskman/gcp.env
 
 The option `-n` keeps an existing file. If your file comes from an older version, add the settings that it does not have. This command shows the differences: `diff deploy/gcp/example.env ~/.config/taskman/gcp.env`.
 
-Set `PROJECT_ID`, `PROJECT_NUMBER`, `REGION`, `ADMINS` and `ENVIRONMENT`. For `ENVIRONMENT`, use `prod`, or `stage` for a system-test environment. The other settings have defaults, and the comments in the file explain each one. Keep `GOOGLE_CLIENT_ID` empty until you [turn on Google sign-in](#turn-on-google-sign-in).
+Set `PROJECT_ID`, `PROJECT_NUMBER`, `REGION` and `ADMINS`. The other settings have defaults, and the comments in the file explain each one. Keep `GOOGLE_CLIENT_ID` empty until you [turn on Google sign-in](#turn-on-google-sign-in).
 
 The file holds no passwords: they are in Secret Manager. Keep a backup of the file.
+
+One file describes one environment. For production and staging, for example, write two files: see [More than one environment](#more-than-one-environment).
 
 ## Create the infrastructure
 
@@ -142,34 +144,45 @@ For a cloud agent, follow [Connect an agent cloud environment](../README.md#conn
 
 ## Deploy from GitHub Actions
 
-GitHub Actions runs the same `deploy.sh`. A push to `main` deploys to the production environment (prod). A push to `staging` deploys to the system-test environment (stage). Both are off until you set them up. Nobody has run this workflow on a real project yet.
+GitHub Actions runs the same `deploy.sh`. A push to a branch deploys with the configuration file of that branch. No branch deploys until you set it up. Nobody has run this workflow on a real project yet.
 
 You need the Admin role on the GitHub repository and the GitHub CLI (`gh`).
 
-1. In your configuration file, set `GITHUB_REPO`. Set `ENVIRONMENT=prod` or `ENVIRONMENT=stage`. Keep `BUILD_WITH=docker`.
+1. In your configuration file, set `GITHUB_REPO` and `GITHUB_BRANCH`. The examples in this section use the branch `main`. Keep `BUILD_WITH=docker`.
 2. Run `bootstrap.sh` again. It gives the GitHub repository permission to deploy, without a key.
 3. Run the `gh` commands that the script prints. They store the configuration in GitHub and turn on the deployment.
-4. Start the first deployment, for prod: `gh workflow run deploy-gcp.yml --ref main`. For stage, use `--ref staging`. The branch must contain the workflow file `deploy-gcp.yml`.
+4. Start the first deployment: `gh workflow run deploy-gcp.yml --ref main`. The branch must contain the workflow file `deploy-gcp.yml`.
 
-After each change of the configuration file, store it in GitHub again. For prod:
+After each change of the configuration file, store it in GitHub again:
 
 ```bash
-gh secret set TASKMAN_GCP_CONFIG --env taskman-prod < ~/.config/taskman/gcp.env
+gh secret set TASKMAN_GCP_CONFIG --env taskman-main < ~/.config/taskman/gcp.env
 ```
 
-To turn off prod, run `gh variable set TASKMAN_DEPLOY_PROD --body false`. For stage, use `taskman-stage` and `TASKMAN_DEPLOY_STAGE`.
+The repository variable `TASKMAN_DEPLOY_BRANCHES` lists the branches that deploy, with commas and without spaces, for example `main,staging`. To stop one branch, set the list without it: `gh variable set TASKMAN_DEPLOY_BRANCHES --body staging`. To stop all branches, run `gh variable delete TASKMAN_DEPLOY_BRANCHES`.
 
-The workflow does not run the tests. Protect both branches, so that each change passes the pull request checks first.
+The workflow does not run the tests. Protect each branch that deploys, so that each change passes the pull request checks first.
 
 The logs of a public repository are public. The workflow shows these values as `***`: the project ID and number, `PUBLIC_URL`, `SQL_INSTANCE`, `GOOGLE_CLIENT_ID`, `ALLOWED_DOMAINS`, `ALLOWED_EMAILS` and `ADMINS`. Other names, for example of the region and the service, stay visible.
 
-### Prod and stage
+## More than one environment
 
-Use one configuration file for each environment, for example `gcp-prod.env` and `gcp-stage.env`. Set `ENVIRONMENT=stage` in the stage file before you run `bootstrap.sh`. The template has `prod`, so a wrong value replaces the prod configuration in GitHub.
+Write one configuration file for each environment. Then run `bootstrap.sh` and `deploy.sh` with that file. For example:
 
-We recommend a separate Google Cloud project for stage: the two environments then share nothing.
+| Configuration file | `GITHUB_REPO` | `GITHUB_BRANCH` | How it deploys |
+| --- | --- | --- | --- |
+| `gcp-prod.env` | `my-org/taskman` | `main` | A push to `main` |
+| `gcp-stage.env` | `my-org/taskman` | `staging` | A push to `staging` |
+| `gcp-test.env` | Empty | Empty | By hand |
 
-In one project, give stage its own `SERVICE`, `UPGRADE_JOB`, `DB_NAME`, `DB_USER`, `SECRET_DB_PASSWORD`, `SECRET_GOOGLE_CLIENT`, `SERVER_SA` and `DEPLOYER_SA`. Both can use the same Cloud SQL instance, but the database user of stage then has administrator rights on the prod database.
+By hand, you can deploy any number of environments. GitHub Actions has these limits:
+
+- One branch deploys to one environment. A second file with the same `GITHUB_BRANCH` replaces the first one in GitHub.
+- A branch other than `main` and `staging` also needs an entry under `branches` in [`deploy-gcp.yml`](../.github/workflows/deploy-gcp.yml).
+
+We recommend a separate Google Cloud project for each environment: the environments then share nothing.
+
+In one project, give each environment its own `SERVICE`, `UPGRADE_JOB`, `DB_NAME`, `DB_USER`, `SECRET_DB_PASSWORD`, `SECRET_GOOGLE_CLIENT`, `SERVER_SA` and `DEPLOYER_SA`. The environments can share one Cloud SQL instance. Each database user then has administrator rights on the databases of the other environments.
 
 Each environment has its own server address. Thus Google sign-in needs the redirect URI of each one.
 

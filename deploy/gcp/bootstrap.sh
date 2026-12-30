@@ -9,7 +9,7 @@
 # its roles, the Cloud SQL instance, the database and its user, the Secret Manager
 # secrets, and the public Cloud Run service with a placeholder image. The first
 # deployment replaces the placeholder. With GITHUB_REPO set, it also lets that repository
-# deploy without a key: from main for ENVIRONMENT=prod, from staging for stage.
+# deploy from the branch GITHUB_BRANCH without a key.
 #
 # The database and the user get the password of the secret. When the secret has no
 # password yet but the database or the user already exists, these names belong to
@@ -29,7 +29,7 @@ source "$config"
 missing=()
 for name in PROJECT_ID PROJECT_NUMBER REGION REPOSITORY SQL_INSTANCE SQL_TIER DB_NAME \
   DB_USER SECRET_DB_PASSWORD SECRET_GOOGLE_CLIENT SERVER_SA SERVICE \
-  ${GITHUB_REPO:+DEPLOYER_SA ENVIRONMENT}; do
+  ${GITHUB_REPO:+DEPLOYER_SA GITHUB_BRANCH}; do
   [[ -n ${!name:-} ]] || missing+=("$name")
 done
 if [[ ${#missing[@]} -gt 0 ]]; then
@@ -42,16 +42,15 @@ if [[ -n ${GITHUB_REPO:-} ]]; then
     echo "GITHUB_REPO must be OWNER/REPOSITORY, for example my-org/taskman, not $GITHUB_REPO." >&2
     exit 2
   fi
-  # deploy-gcp.yml has the same branches and names.
-  case $ENVIRONMENT in
-    prod) branch=main deploy_variable=TASKMAN_DEPLOY_PROD ;;
-    stage) branch=staging deploy_variable=TASKMAN_DEPLOY_STAGE ;;
-    *)
-      echo "ENVIRONMENT must be prod or stage, not $ENVIRONMENT." >&2
-      exit 2
-      ;;
-  esac
-  github_environment=taskman-$ENVIRONMENT
+  # The branch is part of the provider ID below. Google allows only these characters
+  # there, and 32 in total.
+  branch_format='^[abcdefghijklmnopqrstuvwxyz0123456789-]{1,24}$'
+  if ! [[ $GITHUB_BRANCH =~ $branch_format ]]; then
+    echo "GITHUB_BRANCH must have only lowercase letters, digits and hyphens, and at most 24 characters, not $GITHUB_BRANCH." >&2
+    exit 2
+  fi
+  # deploy-gcp.yml and github-config.sh use the same name.
+  github_environment=taskman-$GITHUB_BRANCH
 fi
 
 project=(--project "$PROJECT_ID")
@@ -202,7 +201,7 @@ grant_project() {
 grant_project "$(member "$SERVER_SA")" roles/cloudsql.client
 
 if [[ -n ${GITHUB_REPO:-} ]]; then
-  echo "Setting up the deployment of $ENVIRONMENT from GitHub Actions of $GITHUB_REPO"
+  echo "Setting up the deployment of the branch $GITHUB_BRANCH of $GITHUB_REPO from GitHub Actions"
   exists gcloud iam service-accounts describe "$(account "$DEPLOYER_SA")" "${project[@]}" ||
     gcloud iam service-accounts create "$DEPLOYER_SA" "${project[@]}" --display-name "Taskman deployer"
   # The deployer updates the job and the service, runs the job and pushes the image.
@@ -212,14 +211,14 @@ if [[ -n ${GITHUB_REPO:-} ]]; then
     --location "$REGION" --member "$(member "$DEPLOYER_SA")" --role roles/artifactregistry.writer
   bind gcloud iam service-accounts add-iam-policy-binding "$(account "$SERVER_SA")" "${project[@]}" \
     --member "$(member "$DEPLOYER_SA")" --role roles/iam.serviceAccountUser
-  # Only Taskman uses this pool. Each environment has its own provider, and its deployer
-  # accepts only the tokens of that GitHub environment.
+  # Only Taskman uses this pool. Each branch has its own provider, and its deployer accepts
+  # only the tokens of the GitHub environment of that branch.
   pool=taskman-github
   exists gcloud iam workload-identity-pools describe "$pool" "${project[@]}" --location global ||
     gcloud iam workload-identity-pools create "$pool" "${project[@]}" --location global \
       --display-name "Taskman on GitHub Actions"
   provider=("$github_environment" "${project[@]}" --location global --workload-identity-pool "$pool")
-  condition="assertion.repository == '$GITHUB_REPO' && assertion.ref == 'refs/heads/$branch'"
+  condition="assertion.repository == '$GITHUB_REPO' && assertion.ref == 'refs/heads/$GITHUB_BRANCH'"
   condition+=" && assertion.environment == '$github_environment'"
   if exists gcloud iam workload-identity-pools providers describe "${provider[@]}"; then
     current=$(gcloud iam workload-identity-pools providers describe "${provider[@]}" \
@@ -229,7 +228,7 @@ if [[ -n ${GITHUB_REPO:-} ]]; then
       cat >&2 <<EOF
 
 Stopped: the provider $github_environment of the pool $pool must admit only
-$GITHUB_REPO on $branch, in the GitHub environment $github_environment.
+$GITHUB_REPO on $GITHUB_BRANCH, in the GitHub environment $github_environment.
 Its condition is:
 
   $current
@@ -324,14 +323,16 @@ EOF
 if [[ -n ${GITHUB_REPO:-} ]]; then
   cat <<EOF
 
-To deploy each push to $branch from GitHub Actions, run these commands. Run the
+To deploy each push to $GITHUB_BRANCH from GitHub Actions, run these commands. Run the
 "gh secret set" command again after each change of $config.
+The last command replaces the list of the branches that deploy. If other branches
+deploy already, include them, for example main,staging.
 
   gh api -X PUT repos/$GITHUB_REPO/environments/$github_environment \\
     -F 'deployment_branch_policy[protected_branches]=false' \\
     -F 'deployment_branch_policy[custom_branch_policies]=true'
-  gh api repos/$GITHUB_REPO/environments/$github_environment/deployment-branch-policies -f name=$branch
+  gh api repos/$GITHUB_REPO/environments/$github_environment/deployment-branch-policies -f name=$GITHUB_BRANCH
   gh secret set TASKMAN_GCP_CONFIG --repo $GITHUB_REPO --env $github_environment < $config
-  gh variable set $deploy_variable --repo $GITHUB_REPO --body true
+  gh variable set TASKMAN_DEPLOY_BRANCHES --repo $GITHUB_REPO --body $GITHUB_BRANCH
 EOF
 fi

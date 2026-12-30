@@ -19,19 +19,20 @@ for value in "${private[@]}"; do
 done
 
 missing=()
-for name in PROJECT_ID PROJECT_NUMBER DEPLOYER_SA ENVIRONMENT; do
+for name in PROJECT_ID PROJECT_NUMBER DEPLOYER_SA GITHUB_BRANCH; do
   [[ -n ${!name:-} ]] || missing+=("$name")
 done
 if [[ ${#missing[@]} -gt 0 ]]; then
-  echo "Set ${missing[*]} in the secret TASKMAN_GCP_CONFIG of the GitHub environment ${DEPLOY_ENVIRONMENT:-}." >&2
+  echo "Set ${missing[*]} in the secret TASKMAN_GCP_CONFIG of the GitHub environment taskman-${GITHUB_REF_NAME:-}." >&2
   exit 2
 fi
-if [[ taskman-$ENVIRONMENT != "${DEPLOY_ENVIRONMENT:-}" ]]; then
-  echo "Stopped: the secret TASKMAN_GCP_CONFIG has ENVIRONMENT=$ENVIRONMENT, but this job deploys ${DEPLOY_ENVIRONMENT:-no environment}." >&2
+# GitHub sets GITHUB_REF_NAME to the branch of the run.
+if [[ $GITHUB_BRANCH != "${GITHUB_REF_NAME:-}" ]]; then
+  echo "Stopped: the secret TASKMAN_GCP_CONFIG has GITHUB_BRANCH=$GITHUB_BRANCH, but this run deploys the branch ${GITHUB_REF_NAME:-}." >&2
   exit 1
 fi
 {
   # The pool and the provider that bootstrap.sh creates.
-  echo "provider=projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/taskman-github/providers/taskman-$ENVIRONMENT"
+  echo "provider=projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/taskman-github/providers/taskman-$GITHUB_BRANCH"
   echo "deployer=$DEPLOYER_SA@$PROJECT_ID.iam.gserviceaccount.com"
 } >>"$GITHUB_OUTPUT"
