@@ -57,9 +57,9 @@ You need a git repository with a remote address, for example on GitHub.
 1. In the browser, select **+** at **Projects**. Enter a name and a short key, for example `TM`.
 2. Select **New**. Enter a title and describe the result that you want. Then select **Create task**.
 3. The new task is a draft until you approve it. Open it in the view **Drafts** and select the link icon, **Copy link**.
-4. In the folder of your repository, start a new session of your coding tool. In Claude Code, enter `/tm:review`. In Codex, enter `$tm:review`. Then paste the link. The agent asks about unclear points and improves the description.
+4. In the folder of your repository, start a new session of your coding tool. In Claude Code, type `/tm:review`. In Codex, type `$` and select the skill `review` of the `tm` plugin. Then paste the link and press Enter. The agent asks about unclear points and improves the description.
 5. When the agent asks to finalize the task, answer yes to approve it.
-6. Enter `/tm:implement TM-1`, or `$tm:implement TM-1` in Codex, with the key of your task. The agent does the work, records the test results and closes the task.
+6. In Claude Code, type `/tm:implement`. In Codex, type `$` and select the skill `implement` of the `tm` plugin. Then type the key of your task, for example `TM-1`, and press Enter. The agent does the work, records the test results and closes the task.
 
 The browser shows each step while the agent works.
 

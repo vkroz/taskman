@@ -13,7 +13,7 @@ Taskman has four types of work: epic, feature, task and bugfix. This guide calls
 
 This is the usual path of one item. The next sections explain each step.
 
-The agent has skills for this work, for example `/tm:review`. In Codex, write `$` in place of `/`: `$tm:review`.
+The agent has skills for this work. This guide writes them in the form of Claude Code, for example `/tm:review`. In Codex, type `$` and select the skill with that name, for example `review` of the `tm` plugin.
 
 1. In the UI, create an item and describe the outcome.
 2. Open the item and select **Copy link**.
