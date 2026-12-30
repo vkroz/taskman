@@ -19,7 +19,7 @@
 # something else: the script stops before it sets up any resource.
 #
 # At the end, it prints the server address, the OAuth redirect URI and the GitHub
-# commands. Guide: docs/deploy-gcp.md, "Create the infrastructure".
+# commands. Guide: docs/operations-runbook.md, "Create the infrastructure".
 set -euo pipefail
 
 if [[ $# -ne 1 ]]; then

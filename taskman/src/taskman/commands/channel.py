@@ -200,6 +200,6 @@ def channel(
 
     Claude Code runs this command itself, as a channel on stdin and stdout.
 
-    Name it in .mcp.json and start Claude Code with it enabled, as README.md describes. Channels are a research preview of Claude Code.
+    Name it in .mcp.json and start Claude Code with it enabled, as docs/user-guide.md describes. Channels are a research preview of Claude Code.
     """
     Channel(sys.stdin, sys.stdout, interval).serve()

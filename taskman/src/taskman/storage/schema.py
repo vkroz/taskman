@@ -1,4 +1,4 @@
-"""Versioned SQL schema for the work-item model in ``docs/data-model.md``.
+"""Versioned SQL schema for the work-item model in ``docs/architecture.md``.
 
 Each migration has a version number. ``upgrade`` applies the migrations
 that the database has not recorded, in order, in one transaction, and

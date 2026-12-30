@@ -1,4 +1,4 @@
-"""SQL backend: the work-item model of ``docs/data-model.md``.
+"""SQL backend: the work-item model of ``docs/architecture.md``.
 
 Lifecycle rules stay in ``taskman.lifecycle``. This store translates the
 item data that lifecycle writes into rows: changed fields become column

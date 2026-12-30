@@ -1,10 +1,10 @@
 # ADR 0003: Deploy with one script, by hand or from GitHub Actions
 
-Status of this Architecture Decision Record (ADR): accepted, Dec 29, 2026. It replaces "No deployment from GitHub Actions" of [ADR 0002](0002-keep-deployment-configuration-out-of-the-repository.md).
+Status of this Architecture Decision Record (ADR): accepted, Dec 29, 2026. It replaces the earlier decision to deploy only by hand.
 
 ## Context
 
-ADR 0002 stopped deployment from GitHub Actions: `gcloud` prints private values, and the logs of this repository are public. Each release then needed the operator's computer.
+Until Dec 29, 2026, Taskman had no deployment from GitHub Actions: `gcloud` prints private values, and the logs of this repository are public. Each release then needed the operator's computer.
 
 On Dec 29, 2026, the product owner decided:
 
@@ -26,7 +26,7 @@ On Dec 29, 2026, the product owner decided:
 
 | Option | Fit |
 | --- | --- |
-| By hand only (ADR 0002) | Nothing private in GitHub. Each release needs the operator's computer. |
+| By hand only | Nothing private in GitHub. Each release needs the operator's computer. |
 | Private deployment repository | Private logs. Needs a second repository and a token that expires. |
 | Public repository, masked logs (chosen) | One repository. A value missing from the mask list shows in the logs. |
 | Setting with the fixed values prod and stage | Allows two environments only. Repeats what the configuration file defines. |
