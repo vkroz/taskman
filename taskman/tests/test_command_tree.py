@@ -87,7 +87,7 @@ def test_the_examples_of_the_task_screen_run_from_start_to_end(sqlite_env, tmp_p
 
 # ---- texts that name a command ---------------------------------------------
 
-_SKIPPED = ("tasks/", "docs/taskman-history/", "taskman/tests/", "taskman/.venv/", ".claude/plans/", "taskman/uv.lock")
+_SKIPPED = ("tasks/", "docs/taskman-history/", "taskman/tests/", "taskman/.venv/", "taskman/uv.lock")
 # A command in code style, in a code block or in a string: `taskman WORD ...`.
 _COMMAND = re.compile(r"(?<![\w/.\-@])(taskman|taskmanctl|tm) ((?:[a-z][a-z-]*)(?: [a-z][a-z-]*)*)")
 # Prose and names that follow the word taskman and are no command.

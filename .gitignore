@@ -8,3 +8,6 @@ _taskman.lock
 deploy/*/*.env
 !deploy/*/example.env
 .HOME.config.taskman
+
+# The sign-in file of google-github-actions/auth. deploy.sh needs a clean checkout.
+gha-creds-*.json

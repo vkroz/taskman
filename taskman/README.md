@@ -1,12 +1,6 @@
-# Taskman CLI
+# Taskman CLI and server
 
-The `taskman` and `tm` commands share one Python implementation. See the [project README](../README.md) for installation, agent handoffs and the complete workflow.
+This folder is the Python package of [Taskman](https://github.com/vkroz/taskman). It installs `taskman` (also as `tm`), the command-line interface (CLI) for people and agents, and `taskmanctl`, which sets up and runs the server.
 
-```sh
-uv sync --extra dev
-uv run pytest
-uv run taskman --help
-uv run taskman guide
-```
-
-`taskman` is the CLI for agents and people. It works only through a Taskman server. `taskman task` shows the task commands. `taskmanctl` sets up and runs the server. All task mutations go through the server, from the CLI or the UI. Closed tasks are immutable.
+- To install and use Taskman, read the [project README](https://github.com/vkroz/taskman#readme).
+- To change the code, read the [developer runbook](../docs/developer-runbook.md).
