@@ -21,7 +21,7 @@ Two scripts set up and deploy the Taskman server in your Google Cloud project:
 
 People and agents then use the server with a Taskman token. They need no Google Cloud account.
 
-**What is not tested.** On Dec 30, 2026, three things had no test on a real project: `bootstrap.sh`, the GitHub Actions workflow and the steps for a cloud agent. The maintainers did the Google Cloud steps of `bootstrap.sh` by hand on Nov 14 and 15, 2026.
+**What is not tested.** On Dec 30, 2026, two things had no test on a real project: the GitHub Actions workflow and the steps for a cloud agent.
 
 ### Before you start
 
@@ -41,7 +41,12 @@ cp -n deploy/gcp/example.env ~/.config/taskman/gcp.env
 
 The option `-n` keeps an existing file. If your file comes from an older version, add the settings that it does not have. This command shows the differences: `diff deploy/gcp/example.env ~/.config/taskman/gcp.env`.
 
-Set `PROJECT_ID`, `PROJECT_NUMBER`, `REGION` and `ADMINS`. The other settings have defaults, and the comments in the file explain each one. Keep `GOOGLE_CLIENT_ID` empty until you [turn on Google sign-in](#turn-on-google-sign-in).
+Set `PROJECT_ID`, `PROJECT_NUMBER`, `REGION` and `ADMINS`. The other settings have defaults, and the comments in the file explain each one.
+
+These settings stay empty at first:
+
+- `GOOGLE_CLIENT_ID`, `ALLOWED_DOMAINS` and `ALLOWED_EMAILS`. You set them when you [turn on Google sign-in](#turn-on-google-sign-in), after the first deployment.
+- `PUBLIC_URL`. Set it only if you use your own domain.
 
 The file holds no passwords: they are in Secret Manager. Keep a backup of the file, and do not commit it to a public repository.
 
@@ -63,16 +68,20 @@ The script creates:
 | Artifact Registry repository | The container images. |
 | Service account | The identity of the server. It can read the two secrets and connect to Cloud SQL. |
 | Cloud Run service | The public web address, with a placeholder page until the first deployment. |
+| Cloud Run job | The upgrade job. It upgrades the database schema. Only a deployment runs it. |
+
+With `GITHUB_REPO` set, the script also creates the deployer service account and the sign-in rule for [GitHub Actions](#deploy-from-github-actions).
 
 At the end, the script prints the server address. Use only this address: a saved login works for one exact address. The Google Cloud console can show a second one.
 
-You can run the script again: it creates only what is missing, and it never replaces a password. If it stops, it prints the reason. Three reasons need a decision:
+You can run the script again: it creates only what is missing, and it never replaces a password. If it stops, it prints the reason. Four reasons need a decision:
 
 | Reason | What to do |
 | --- | --- |
 | The database or the user exists, but the password secret is empty | Another application uses the name. Set other `DB_NAME` and `DB_USER` values. |
 | An organization policy blocked the public service | Ask an organization administrator to allow it. The message names the policy. |
 | The GitHub provider admits another repository or branch | If your repository must deploy instead, run the command that the script prints. Then run the script again. |
+| The deployer service account already accepts another GitHub environment | For a separate environment, set another `DEPLOYER_SA`. If you changed `GITHUB_BRANCH`, run the command that the script prints. Then run the script again. |
 
 The service is public because agents have no Google account. Taskman checks the token of each call.
 
@@ -90,10 +99,13 @@ Then [check the server](#check-the-server).
 
 A person without the Owner role needs these roles:
 
-- Cloud Run Developer
-- Cloud SQL Viewer
-- Artifact Registry Writer
-- Service Account User, on the server service account
+| Role | Resource |
+| --- | --- |
+| Cloud Run Developer | The Cloud Run service and the upgrade job |
+| Cloud Run Viewer | The project |
+| Cloud SQL Viewer | The project |
+| Artifact Registry Writer | The Artifact Registry repository |
+| Service Account User | The server service account |
 
 The service has 1 CPU, 512 MiB of memory, and 0 to 3 instances.
 
@@ -121,14 +133,35 @@ done
 
 With Google sign-in, people log in with a Google account, in the browser and in the CLI (command-line interface). The messages of the server call it "browser login". Without it, an operator [creates one token](#create-a-token-as-an-operator) for the first administrator. That administrator issues all other tokens.
 
-1. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview), select your project, and click **Get started**. If the page has no **Get started**, the configuration exists: go to the next step. As the audience, select **Internal** for one Google Workspace organization. Select **External** for other accounts, and add each person as a test user.
-2. Click **Clients**, then **Create client**. Select **Web application**. Add the authorized redirect URI (web address) `<server address>/auth/callback`. Click **Create**, and keep the window open.
-3. Store the client secret. It starts with `GOCSPX-`. Do not store the downloaded JSON file. The `read` command waits for you to paste the secret and press Enter. It does not show the secret.
+Google has no command that creates the app and the client, so you do this part in the Google Cloud console.
+
+1. Create the app. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview), select your project, and click **Get started**. If the page has no **Get started**, the app exists: create the client.
+
+   - **Name.** A project has one app. All applications in the project share its name and its audience. If the project has other applications, choose a name that covers them all, for example your company name.
+   - **Audience.** Select **Internal** if all people are in one Google Workspace organization. Otherwise, select **External**. You do not need to add test users, because Taskman asks Google only for the email address.
+
+2. Create the client. Click **Clients**, then **Create client**, and select **Web application**.
+
+   - **Name.** Name the client after this environment, for example `Taskman` for production and `Taskman Staging` for staging. Only administrators see this name.
+   - **Use this client for an AI-powered agent.** Leave this checkbox empty: people use this client, and agents use a Taskman token.
+   - **Authorized redirect URI** (web address). Add `<server address>/auth/callback`.
+
+   Click **Create**, and keep the window open: Google shows the client secret only once.
+
+3. Store the client secret. It starts with `GOCSPX-`. Do not store the downloaded JSON file. Run these commands, paste the secret, then press Enter. The terminal does not show the pasted text.
 
    ```bash
    source ~/.config/taskman/gcp.env
-   read -rs CLIENT_SECRET
+   printf 'Client secret: '; read -rs CLIENT_SECRET; echo
    ```
+
+   Continue only if this command prints `ok`:
+
+   ```bash
+   [[ $CLIENT_SECRET == GOCSPX-* ]] && echo ok || echo 'Not a client secret. Repeat the read command.'
+   ```
+
+   Store the secret, then remove it from the terminal:
 
    ```bash
    printf %s "$CLIENT_SECRET" | gcloud secrets versions add "$SECRET_GOOGLE_CLIENT" --project "$PROJECT_ID" --data-file -
@@ -136,7 +169,7 @@ With Google sign-in, people log in with a Google account, in the browser and in 
    ```
 
 4. In your configuration file, set `GOOGLE_CLIENT_ID` to the client ID. Set who can sign in: `ALLOWED_DOMAINS`, `ALLOWED_EMAILS`, or both. A personal Gmail address goes in `ALLOWED_EMAILS`.
-5. [Deploy](#deploy) again.
+5. [Deploy](#deploy) again. Then open the server address and sign in.
 
 If a sign-in fails, see [Google sign-in fails](#google-sign-in-fails).
 
@@ -182,7 +215,11 @@ We recommend a separate Google Cloud project for each environment: the environme
 
 In one project, give each environment its own `SERVICE`, `UPGRADE_JOB`, `DB_NAME`, `DB_USER`, `SECRET_DB_PASSWORD`, `SECRET_GOOGLE_CLIENT`, `SERVER_SA` and `DEPLOYER_SA`. The environments can share one Cloud SQL instance. Each database user then has administrator rights on the databases of the other environments. The same is true for other applications on that instance.
 
-Each environment has its own server address. Thus Google sign-in needs the redirect URI of each one.
+For Google sign-in, all environments in a project share [one app](#turn-on-google-sign-in). Create one client for each environment, with the redirect URI of its server address.
+
+In Cloud Run, the deployer service account of an environment can change only the service and the upgrade job of that environment. It can view all services and jobs in the project.
+
+If you change `GITHUB_BRANCH` of an environment, run `bootstrap.sh` again. It stops and prints the command that removes the old branch from the deployer service account. Run that command, then run `bootstrap.sh` again. At the end, the script prints the `gh` commands for the new branch: run them too.
 
 ### Deploy from a cloud agent
 
@@ -195,7 +232,7 @@ The environment needs:
 3. **Network access.** Allow `*.googleapis.com`. With `BUILD_WITH=docker`, also allow `REGION-docker.pkg.dev`, Docker Hub and the Python Package Index (`pypi.org`, `files.pythonhosted.org`).
 4. **Tools.** `gcloud` and `git`. With `BUILD_WITH=docker`, also Docker with buildx, and `python3`.
 
-Create the deployer service account once, as an Owner. Use one terminal for all commands: later commands use the variables of earlier ones. First load your configuration file: `source ~/.config/taskman/gcp.env`.
+First run [`bootstrap.sh`](#create-the-infrastructure): it creates the service and the upgrade job. Then create the deployer service account once, as an Owner. Use one terminal for all commands: later commands use the variables of earlier ones. First load your configuration file: `source ~/.config/taskman/gcp.env`.
 
 1. Create the service account and give it its roles. Skip the first command if `bootstrap.sh` created the account: it does so when `GITHUB_REPO` is set. The last two roles in the list are for `BUILD_WITH=cloud-build`.
 
@@ -205,7 +242,11 @@ Create the deployer service account once, as an Owner. Use one terminal for all 
 
    ```bash
    deployer="serviceAccount:$DEPLOYER_SA@$PROJECT_ID.iam.gserviceaccount.com"
-   for role in roles/run.developer roles/cloudsql.viewer roles/artifactregistry.writer roles/cloudbuild.builds.editor roles/viewer; do
+   gcloud run services add-iam-policy-binding "$SERVICE" --project "$PROJECT_ID" --region "$REGION" \
+     --member "$deployer" --role roles/run.developer
+   gcloud run jobs add-iam-policy-binding "$UPGRADE_JOB" --project "$PROJECT_ID" --region "$REGION" \
+     --member "$deployer" --role roles/run.developer
+   for role in roles/run.viewer roles/cloudsql.viewer roles/artifactregistry.writer roles/cloudbuild.builds.editor roles/viewer; do
      gcloud projects add-iam-policy-binding "$PROJECT_ID" --member "$deployer" --role "$role" --condition None
    done
    gcloud iam service-accounts add-iam-policy-binding "$SERVER_SA@$PROJECT_ID.iam.gserviceaccount.com" \
@@ -255,7 +296,7 @@ gcloud iam service-accounts keys delete <key ID> --iam-account "$DEPLOYER_SA@$PR
 
 ### Connect a person
 
-- **With Google sign-in:** add the person to `ALLOWED_EMAILS` or their organization to `ALLOWED_DOMAINS`, as in [Change a setting](#change-a-setting). For the audience **External**, also add the person as a test user in Google Auth Platform.
+- **With Google sign-in:** add the person to `ALLOWED_EMAILS` or their organization to `ALLOWED_DOMAINS`, as in [Change a setting](#change-a-setting).
 - **Without Google sign-in:** an administrator issues a token on the Admin page.
 
 Then send the person the server address and the link to [Log in to a shared server](user-guide.md#log-in-to-a-shared-server).
@@ -351,10 +392,9 @@ If GitHub Actions deploys, the next push to the branch deploys its newer version
 
 ### Replace the client secret
 
-Store the new secret as in [Turn on Google sign-in](#turn-on-google-sign-in), then deploy. Then disable the old version:
+Store the new secret as in [Turn on Google sign-in](#turn-on-google-sign-in), then deploy. Then disable the old version. In a new terminal, first run `source ~/.config/taskman/gcp.env`.
 
 ```bash
-source ~/.config/taskman/gcp.env
 gcloud secrets versions list "$SECRET_GOOGLE_CLIENT" --project "$PROJECT_ID"
 ```
 
@@ -417,6 +457,7 @@ The server did not start. [Read the log](#read-the-logs) of the service: it give
 | `invalid_client` | The client ID or the client secret is wrong. Correct it, then deploy. |
 | `redirect_uri_mismatch` | The redirect URI of the client is not `<server address>/auth/callback`. Correct it. Google can take 5 minutes to a few hours to apply the change. |
 | `invalid_grant` | The sign-in expired. Start again. |
+| `org_internal` | The audience is **Internal**, and the account is not in your organization. Use another account, or change the audience to **External**. |
 | "… may not use this Taskman server" | [Connect the person](#connect-a-person). For `ALLOWED_DOMAINS`, the Google Workspace organization must manage the account. An address in the domain is not enough. |
 
 ### A token is in the wrong hands

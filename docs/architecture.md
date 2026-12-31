@@ -198,7 +198,7 @@ The [operations runbook](operations-runbook.md) gives the steps. These decisions
 - **The schema upgrade runs before the service changes.** If the upgrade fails, the old version continues. During a deployment, the old version runs on the new schema. Thus a schema change must stay compatible with the previous version.
 - **The repository holds no private values.** Taskman is open source, so `deploy/gcp/example.env` holds only example values. Each operator keeps a copy outside the repository. A committed file for each environment would publish the names of private projects.
 - **Passwords stay in Secret Manager.** Cloud Run gives them to the server as environment variables. Mounted files also work, but they need a volume.
-- **One script deploys, by hand and from GitHub Actions.** GitHub signs in through Workload Identity Federation, without a stored key. The workflow hides private values in its public logs. [ADR 0003](adrs/0003-deploy-from-github-actions-and-by-hand.md), an architecture decision record, gives the options.
+- **One script deploys, by hand and from GitHub Actions.** GitHub signs in through Workload Identity Federation, without a stored key. It acts as the deployer service account of one environment. In Cloud Run, this account can change only the service and the upgrade job of that environment, so one environment cannot replace another. The workflow hides private values in its public logs. [ADR 0003](adrs/0003-deploy-from-github-actions-and-by-hand.md), an architecture decision record, gives the options.
 
 ## Coding tools
 
