@@ -155,12 +155,12 @@ EOF
   fi
 fi
 
-echo "Creating the Artifact Registry repository"
+echo "Checking the Artifact Registry repository"
 exists gcloud artifacts repositories describe "$REPOSITORY" "${project[@]}" --location "$REGION" ||
   gcloud artifacts repositories create "$REPOSITORY" "${project[@]}" --location "$REGION" \
     --repository-format docker --description "Taskman images"
 
-echo "Creating the server service account"
+echo "Checking the server service account"
 exists gcloud iam service-accounts describe "$(account "$SERVER_SA")" "${project[@]}" ||
   gcloud iam service-accounts create "$SERVER_SA" "${project[@]}" --display-name "Taskman server"
 
@@ -186,7 +186,7 @@ create_secret() {
   fi
 }
 
-echo "Creating the database $DB_NAME and its user $DB_USER"
+echo "Setting up the database $DB_NAME and its user $DB_USER"
 create_secret "$SECRET_DB_PASSWORD"
 [[ $database_exists == true ]] || gcloud sql databases create "$DB_NAME" "${instance[@]}"
 # The password of the user is the secret; setting it again keeps it. No file log: the
@@ -201,7 +201,7 @@ else
 fi
 unset db_password
 
-echo "Creating the secret of the Google OAuth client"
+echo "Checking the secret of the Google OAuth client"
 # Without a value: the project owner adds the client secret for Google sign-in.
 exists gcloud secrets describe "$SECRET_GOOGLE_CLIENT" "${project[@]}" ||
   gcloud secrets create "$SECRET_GOOGLE_CLIENT" "${project[@]}" --replication-policy automatic
@@ -244,7 +244,8 @@ grant_project "$(member "$SERVER_SA")" roles/cloudsql.client
 # The service is public: Cloud Run does not check IAM for callers, because agent
 # machines have no Google identity. Taskman checks its own token on each request.
 # deploy.sh changes no IAM setting, so the service stays public.
-echo "Creating the public service $SERVICE"
+echo "Checking the public service $SERVICE"
+service_created=false
 # A list, not "exists ... describe": gcloud run deploy also replaces an existing service,
 # so an error must stop the script instead of reading as "absent".
 services=$(gcloud run services list "${project[@]}" --region "$REGION" --format 'value(metadata.name)')
@@ -267,6 +268,7 @@ Then run this script again.
 EOF
     exit 1
   fi
+  service_created=true
 else
   iam_disabled=$(gcloud run services describe "$SERVICE" "${common[@]}" \
     --format 'value(metadata.annotations."run.googleapis.com/invoker-iam-disabled")')
@@ -294,7 +296,7 @@ EOF
   fi
 fi
 
-echo "Creating the upgrade job $UPGRADE_JOB"
+echo "Checking the upgrade job $UPGRADE_JOB"
 # Nothing runs the job here: deploy.sh gives it the Taskman image, then runs it.
 jobs=$(gcloud run jobs list "${project[@]}" --region "$REGION" --format 'value(metadata.name)')
 grep -qxF -- "$UPGRADE_JOB" <<<"$jobs" ||
@@ -372,8 +374,10 @@ Service address: $url
 OAuth redirect URI of Google sign-in: $url/auth/callback
 
 Next: deploy from a checkout of this repository with deploy/gcp/deploy.sh $config.
-The first deployment replaces the placeholder image.
 EOF
+if [[ $service_created == true ]]; then
+  echo "The first deployment replaces the placeholder image."
+fi
 if [[ -n ${GITHUB_REPO:-} ]]; then
   cat <<EOF
 
