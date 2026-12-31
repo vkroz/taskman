@@ -123,17 +123,17 @@ Google has no command that creates this client, so steps 1 and 2 use the Google 
 
    As the audience, select **Internal** for one Google Workspace organization. Select **External** for other accounts. You do not need to add test users, because Taskman asks Google only for the email address.
 2. Click **Clients**, then **Create client**. Select **Web application**. Name the client after this environment, for example `Taskman` for production and `Taskman Staging` for staging. Only administrators see this name. Leave **Use this client for an AI-powered agent** empty: people use this client, and agents use a Taskman token. Add the authorized redirect URI `<server address>/auth/callback`. Click **Create**, and keep the window open: Google shows the client secret only once.
-3. Store the client secret. It starts with `GOCSPX-`. Do not store the downloaded JSON file. The `read` command waits for you to paste the secret and press Enter. It does not show the secret.
+3. Store the client secret. It starts with `GOCSPX-`. Do not store the downloaded JSON file. Run these commands, paste the secret, then press Enter. The terminal does not show the pasted text.
 
    ```bash
    source ~/.config/taskman/gcp.env
-   read -rs CLIENT_SECRET
+   printf 'Client secret: '; read -rs CLIENT_SECRET; echo
    ```
 
    Continue only if this command prints `ok`:
 
    ```bash
-   [[ $CLIENT_SECRET == GOCSPX-* ]] && echo ok
+   [[ $CLIENT_SECRET == GOCSPX-* ]] && echo ok || echo 'Not a client secret. Repeat the read command.'
    ```
 
    Store the secret, then remove it from the terminal:
