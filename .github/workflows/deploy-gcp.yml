@@ -2,7 +2,7 @@
 # A push to a branch deploys with the configuration of the GitHub environment
 # taskman-BRANCH. The repository variable TASKMAN_DEPLOY_BRANCHES lists the branches that
 # deploy, for example main,staging. Without it, no branch deploys.
-# Setup: docs/deploy-gcp.md, "Deploy from GitHub Actions".
+# Setup: docs/operations-runbook.md, "Deploy from GitHub Actions".
 name: Deploy to Google Cloud
 
 on:

@@ -20,9 +20,9 @@ This repository ships the `taskman` marketplace for Codex and Claude Code, and i
 | `plugins/tm/` | Plugin manifests, skills, agents and rules. |
 | `taskman/` | The Python 3.11+ CLI and server, with the `Dockerfile` of the image. |
 | `taskman/src/taskman/commands/` | Typer commands. They use the storage interface in `storage/store.py` and check lifecycle rules through `lifecycle.py`. |
-| `taskman/src/taskman/storage/` | `sql_store.py` is the SQL backend (SQLite and Postgres) for the model in `docs/data-model.md`. `settings.py`, `sql.py` and `schema.py` hold the settings, connections and schema versions. |
+| `taskman/src/taskman/storage/` | `sql_store.py` is the SQL backend (SQLite and Postgres) for the model in `docs/specification.md`. `settings.py`, `sql.py` and `schema.py` hold the settings, connections and schema versions. |
 | `taskman/tests/` | pytest tests. `test_storage_contract.py` holds the cases that every SQL backend must pass. |
-| `docs/` | Product documentation. |
+| `docs/` | The user guide, the developer and operations runbooks, the specification and the architecture. |
 | `.github/workflows/` | Continuous integration (CI) and the deployment workflow. |
 | `deploy/gcp/` | `bootstrap.sh` sets up a Google Cloud project. `deploy.sh` deploys to it, by hand or from GitHub Actions (`docs/adrs/0003-deploy-from-github-actions-and-by-hand.md`). |
 
@@ -30,7 +30,7 @@ This repository ships the `taskman` marketplace for Codex and Claude Code, and i
 
 **Other repositories.** Work only in this repository. Any change to another repository needs the owner's approval first. Taskman development needs no other repository; such a need signals unwanted coupling.
 
-**Private deployments.** Never commit values of a private deployment (`docs/adrs/0002-keep-deployment-configuration-out-of-the-repository.md`). Actions logs are public: add each new private setting to the mask list of `deploy/gcp/github-config.sh`.
+**Private deployments.** Never commit values of a private deployment (`docs/architecture.md`, "Deployment"). Actions logs are public: add each new private setting to the mask list of `deploy/gcp/github-config.sh`.
 
 ## Build, Test, and Development Commands
 
@@ -42,11 +42,11 @@ uv run playwright install chromium   # install the browser of the browser tests;
 uv run pytest                   # run the full test suite; Postgres tests skip without a test database
 TASKMAN_TEST_DATABASE_URL=postgresql://user:pass@host:5432/taskman_test uv run pytest   # include Postgres; the name must end in _test
 TASKMAN_TEST_REQUIRE_BROWSER=1 uv run pytest   # as in CI: browser tests fail, not skip, without Playwright or Chromium
-uv run pytest tests/test_model_names.py -q
+uv run pytest tests/test_command_tree.py -q   # run one file
 uv run taskman --help           # exercise the local CLI entry point
 ```
 
-`taskman project check` checks the dependency graph of the work items on the configured server. To test plugin changes, install the checkout with `taskman install TOOL --source PATH`, then start new sessions in both hosts, as `README.md` describes.
+`taskman project check` checks the dependency graph of the work items on the configured server. To test plugin changes, install the checkout with `taskman install TOOL --source PATH`, then start new sessions in both hosts, as `docs/developer-runbook.md` describes.
 
 ## Coding Style & Naming Conventions
 
@@ -84,5 +84,7 @@ The slug uses lowercase letters, digits, `-`, `_` and `.`. If a tool or platform
 **Commits.** Use short, imperative subjects such as `Ship ...`, `Enable ...`, `Remove ...` and `Update ...`. You can append the closed task or feature. Keep each commit to one outcome.
 
 **Pull requests.** State the affected plugin or CLI behavior, link the work item when there is one, and list the verification that you did. Update user-facing documentation when commands or workflows change.
+
+**Architecture decision records (ADRs).** An ADR in `docs/adrs/` is temporary. When its change is in `main`, move its content into `docs/specification.md` and `docs/architecture.md`, then delete the ADR.
 
 Change work items only through the `taskman` CLI or UI, so lifecycle rules, revisions and activity stay consistent.

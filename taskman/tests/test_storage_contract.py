@@ -1,4 +1,4 @@
-"""Contract every SQL backend must satisfy: the work-item model of ``docs/data-model.md``.
+"""Contract every SQL backend must satisfy: the work-item model of ``docs/specification.md``.
 
 Each backend supplies one function that returns settings for an empty
 database. Every case uses ``taskman.lifecycle`` and the store, so a new

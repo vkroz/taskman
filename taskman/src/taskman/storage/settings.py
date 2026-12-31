@@ -23,7 +23,7 @@ ENV_FILE = ".env"
 # Read from the user's environment only, never from a repository ``.env``.
 _USER_ONLY = ("TASKMAN_SERVER_URL", "TASKMAN_TOKEN")
 BACKENDS = ("sqlite", "postgres")
-_SQL_SETTINGS = "Set TASKMAN_BACKEND=sqlite (the default) or postgres; see the storage settings in README.md."
+_SQL_SETTINGS = "Set TASKMAN_BACKEND=sqlite (the default) or postgres; see the server settings in docs/operations-runbook.md."
 _SOCKET_SETTINGS = ("TASKMAN_DB_SOCKET", "TASKMAN_DB_NAME", "TASKMAN_DB_USER")
 
 

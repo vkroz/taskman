@@ -206,7 +206,8 @@ ENVIRONMENT
                        TASKMAN_TOKEN=proxy-injected. The proxy replaces it.
 
   The settings of the server, for example its database, belong to
-  `taskmanctl` and the server. README.md describes them for operators.
+  `taskmanctl` and the server. docs/operations-runbook.md describes them
+  for operators.
 
   SERVER AND LOGIN. `taskman configure` saves the address of the one server
   that this computer uses. It asks for the address, or takes `--server URL`.
