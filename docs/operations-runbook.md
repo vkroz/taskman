@@ -21,7 +21,7 @@ Two scripts set up and deploy the Taskman server in your Google Cloud project:
 
 People and agents then use the server with a Taskman token. They need no Google Cloud account.
 
-**What is not tested.** On Dec 30, 2026, two things had no test on a real project: the GitHub Actions workflow and the steps for a cloud agent.
+**What is not tested.** On Dec 30, 2026, two things had no test on a real project: the build with Cloud Build and the steps for a cloud agent.
 
 ### Before you start
 
