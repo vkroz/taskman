@@ -94,6 +94,8 @@ def test_bootstrap_creates_every_resource_and_a_second_run_creates_nothing(boots
     result = bootstrap()
     assert result.returncode == 0, result.stderr
     assert "OAuth redirect URI of Google sign-in: https://taskman-123456789012.us-central1.run.app/auth/callback" in result.stdout
+    placeholder = "The first deployment replaces the placeholder image."
+    assert placeholder in result.stdout
     created = {path.name for path in bootstrap.state.iterdir()} - {"log"}
     assert created == {
         "account.taskman-server@my-project.iam.gserviceaccount.com",
@@ -111,7 +113,9 @@ def test_bootstrap_creates_every_resource_and_a_second_run_creates_nothing(boots
     assert password and password not in result.stdout + result.stderr
 
     (bootstrap.state / "log").unlink()
-    assert bootstrap().returncode == 0
+    result = bootstrap()
+    assert result.returncode == 0
+    assert "Creating" not in result.stdout and placeholder not in result.stdout
     assert changes(bootstrap.state) == []
     assert (bootstrap.state / "version.taskman-db-password").read_text() == password
 
