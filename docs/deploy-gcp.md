@@ -108,8 +108,12 @@ The CLI and the server call it "browser login". Without it, an operator [creates
 
 Google has no command that creates this client, so steps 1 and 2 use the Google Cloud console.
 
-1. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview), select your project, and click **Get started**. If the page has no **Get started**, the configuration exists: create the client. As the audience, select **Internal** for one Google Workspace organization. Select **External** for other accounts. You do not need to add test users, because Taskman asks Google only for the email address.
-2. Click **Clients**, then **Create client**. Select **Web application**. Add the authorized redirect URI `<server address>/auth/callback`. Click **Create**, and keep the window open: Google shows the client secret only once.
+1. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview), select your project, and click **Get started**. If the page has no **Get started**, the configuration exists: create the client.
+
+   A project has one app, and all applications in the project share its name and audience. If the project hosts other applications, choose a name that covers them all, for example your company name.
+
+   As the audience, select **Internal** for one Google Workspace organization. Select **External** for other accounts. You do not need to add test users, because Taskman asks Google only for the email address.
+2. Click **Clients**, then **Create client**. Select **Web application**. Name the client after this environment, for example `Taskman` for production and `Taskman Staging` for staging. Only administrators see this name. Add the authorized redirect URI `<server address>/auth/callback`. Click **Create**, and keep the window open: Google shows the client secret only once.
 3. Store the client secret. It starts with `GOCSPX-`. Do not store the downloaded JSON file. The `read` command waits for you to paste the secret and press Enter. It does not show the secret.
 
    ```bash
@@ -201,7 +205,7 @@ We recommend a separate Google Cloud project for each environment: the environme
 
 In one project, give each environment its own `SERVICE`, `UPGRADE_JOB`, `DB_NAME`, `DB_USER`, `SECRET_DB_PASSWORD`, `SECRET_GOOGLE_CLIENT`, `SERVER_SA` and `DEPLOYER_SA`. The environments can share one Cloud SQL instance. Each database user then has administrator rights on the databases of the other environments.
 
-For Google sign-in, one project has one app name, and the environments share it. Create one client for each environment, with the redirect URI of its server address.
+All environments and other applications in a project share [one app for Google sign-in](#turn-on-google-sign-in). Create one client for each environment, with the redirect URI of its server address.
 
 The deployer service account of each environment can change the Cloud Run services of all environments in the project. Its role, Cloud Run Developer, covers the whole project.
 
