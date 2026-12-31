@@ -7,9 +7,12 @@
 # A repeated run creates only what is missing and never replaces a password. It
 # creates: the APIs, the Artifact Registry repository, the server service account and
 # its roles, the Cloud SQL instance, the database and its user, the Secret Manager
-# secrets, and the public Cloud Run service with a placeholder image. The first
-# deployment replaces the placeholder. With GITHUB_REPO set, it also lets that repository
-# deploy from the branch GITHUB_BRANCH without a key.
+# secrets, the public Cloud Run service and the upgrade job. The service and the job get a
+# placeholder image, which the first deployment replaces.
+#
+# With GITHUB_REPO set, it also lets that repository deploy from the branch GITHUB_BRANCH
+# without a key, as the deployer service account. In Cloud Run, this account can change
+# only the service and the upgrade job.
 #
 # The database and the user get the password of the secret. When the secret has no
 # password yet but the database or the user already exists, these names belong to
@@ -28,7 +31,7 @@ config=$1
 source "$config"
 missing=()
 for name in PROJECT_ID PROJECT_NUMBER REGION REPOSITORY SQL_INSTANCE SQL_TIER DB_NAME \
-  DB_USER SECRET_DB_PASSWORD SECRET_GOOGLE_CLIENT SERVER_SA SERVICE \
+  DB_USER SECRET_DB_PASSWORD SECRET_GOOGLE_CLIENT SERVER_SA SERVICE UPGRADE_JOB \
   ${GITHUB_REPO:+DEPLOYER_SA GITHUB_BRANCH}; do
   [[ -n ${!name:-} ]] || missing+=("$name")
 done
@@ -238,60 +241,6 @@ grant_project() {
 }
 grant_project "$(member "$SERVER_SA")" roles/cloudsql.client
 
-if [[ -n ${GITHUB_REPO:-} ]]; then
-  echo "Setting up the deployment of the branch $GITHUB_BRANCH of $GITHUB_REPO from GitHub Actions"
-  exists gcloud iam service-accounts describe "$(account "$DEPLOYER_SA")" "${project[@]}" ||
-    gcloud iam service-accounts create "$DEPLOYER_SA" "${project[@]}" --display-name "Taskman deployer"
-  # The deployer updates the job and the service, runs the job and pushes the image.
-  grant_project "$(member "$DEPLOYER_SA")" roles/run.developer
-  grant_project "$(member "$DEPLOYER_SA")" roles/cloudsql.viewer
-  bind gcloud artifacts repositories add-iam-policy-binding "$REPOSITORY" "${project[@]}" \
-    --location "$REGION" --member "$(member "$DEPLOYER_SA")" --role roles/artifactregistry.writer
-  bind gcloud iam service-accounts add-iam-policy-binding "$(account "$SERVER_SA")" "${project[@]}" \
-    --member "$(member "$DEPLOYER_SA")" --role roles/iam.serviceAccountUser
-  # Only Taskman uses this pool. Each branch has its own provider, and its deployer accepts
-  # only the tokens of the GitHub environment of that branch.
-  pool=taskman-github
-  exists gcloud iam workload-identity-pools describe "$pool" "${project[@]}" --location global ||
-    gcloud iam workload-identity-pools create "$pool" "${project[@]}" --location global \
-      --display-name "Taskman on GitHub Actions"
-  provider=("$github_environment" "${project[@]}" --location global --workload-identity-pool "$pool")
-  condition="assertion.repository == '$GITHUB_REPO' && assertion.ref == 'refs/heads/$GITHUB_BRANCH'"
-  condition+=" && assertion.environment == '$github_environment'"
-  if exists gcloud iam workload-identity-pools providers describe "${provider[@]}"; then
-    current=$(gcloud iam workload-identity-pools providers describe "${provider[@]}" \
-      --format 'value(attributeCondition)')
-    if [[ $current != "$condition" ]]; then
-      # Not "delete": Google keeps the name of a deleted provider for 30 days.
-      cat >&2 <<EOF
-
-Stopped: the provider $github_environment of the pool $pool must admit only
-$GITHUB_REPO on $GITHUB_BRANCH, in the GitHub environment $github_environment.
-Its condition is:
-
-  $current
-
-If $GITHUB_REPO must deploy instead, update the provider as a project owner:
-
-  gcloud iam workload-identity-pools providers update-oidc $github_environment --project $PROJECT_ID \\
-    --location global --workload-identity-pool $pool \\
-    --attribute-condition "$condition"
-
-Then run this script again.
-EOF
-      exit 1
-    fi
-  else
-    gcloud iam workload-identity-pools providers create-oidc "${provider[@]}" \
-      --issuer-uri https://token.actions.githubusercontent.com \
-      --attribute-mapping "google.subject=assertion.sub,attribute.environment=assertion.environment" \
-      --attribute-condition "$condition"
-  fi
-  bind gcloud iam service-accounts add-iam-policy-binding "$(account "$DEPLOYER_SA")" "${project[@]}" \
-    --role roles/iam.workloadIdentityUser --member \
-    "principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/$pool/attribute.environment/$github_environment"
-fi
-
 # The service is public: Cloud Run does not check IAM for callers, because agent
 # machines have no Google identity. Taskman checks its own token on each request.
 # deploy.sh changes no IAM setting, so the service stays public.
@@ -344,6 +293,73 @@ EOF
     fi
   fi
 fi
+
+echo "Creating the upgrade job $UPGRADE_JOB"
+# Nothing runs the job here: deploy.sh gives it the Taskman image, then runs it.
+jobs=$(gcloud run jobs list "${project[@]}" --region "$REGION" --format 'value(metadata.name)')
+grep -qxF -- "$UPGRADE_JOB" <<<"$jobs" ||
+  gcloud run jobs create "$UPGRADE_JOB" "${common[@]}" --image "$placeholder" \
+    --service-account "$(account "$SERVER_SA")" --labels app=taskman
+
+if [[ -n ${GITHUB_REPO:-} ]]; then
+  echo "Setting up the deployment of the branch $GITHUB_BRANCH of $GITHUB_REPO from GitHub Actions"
+  exists gcloud iam service-accounts describe "$(account "$DEPLOYER_SA")" "${project[@]}" ||
+    gcloud iam service-accounts create "$DEPLOYER_SA" "${project[@]}" --display-name "Taskman deployer"
+  # The deployer updates the job and the service, runs the job and pushes the image.
+  bind gcloud run services add-iam-policy-binding "$SERVICE" "${common[@]}" \
+    --member "$(member "$DEPLOYER_SA")" --role roles/run.developer
+  bind gcloud run jobs add-iam-policy-binding "$UPGRADE_JOB" "${common[@]}" \
+    --member "$(member "$DEPLOYER_SA")" --role roles/run.developer
+  # gcloud run deploy waits for an operation, which belongs to the project, not to the service.
+  grant_project "$(member "$DEPLOYER_SA")" roles/run.viewer
+  grant_project "$(member "$DEPLOYER_SA")" roles/cloudsql.viewer
+  bind gcloud artifacts repositories add-iam-policy-binding "$REPOSITORY" "${project[@]}" \
+    --location "$REGION" --member "$(member "$DEPLOYER_SA")" --role roles/artifactregistry.writer
+  bind gcloud iam service-accounts add-iam-policy-binding "$(account "$SERVER_SA")" "${project[@]}" \
+    --member "$(member "$DEPLOYER_SA")" --role roles/iam.serviceAccountUser
+  # Only Taskman uses this pool. Each branch has its own provider, and its deployer accepts
+  # only the tokens of the GitHub environment of that branch.
+  pool=taskman-github
+  exists gcloud iam workload-identity-pools describe "$pool" "${project[@]}" --location global ||
+    gcloud iam workload-identity-pools create "$pool" "${project[@]}" --location global \
+      --display-name "Taskman on GitHub Actions"
+  provider=("$github_environment" "${project[@]}" --location global --workload-identity-pool "$pool")
+  condition="assertion.repository == '$GITHUB_REPO' && assertion.ref == 'refs/heads/$GITHUB_BRANCH'"
+  condition+=" && assertion.environment == '$github_environment'"
+  if exists gcloud iam workload-identity-pools providers describe "${provider[@]}"; then
+    current=$(gcloud iam workload-identity-pools providers describe "${provider[@]}" \
+      --format 'value(attributeCondition)')
+    if [[ $current != "$condition" ]]; then
+      # Not "delete": Google keeps the name of a deleted provider for 30 days.
+      cat >&2 <<EOF
+
+Stopped: the provider $github_environment of the pool $pool must admit only
+$GITHUB_REPO on $GITHUB_BRANCH, in the GitHub environment $github_environment.
+Its condition is:
+
+  $current
+
+If $GITHUB_REPO must deploy instead, update the provider as a project owner:
+
+  gcloud iam workload-identity-pools providers update-oidc $github_environment --project $PROJECT_ID \\
+    --location global --workload-identity-pool $pool \\
+    --attribute-condition "$condition"
+
+Then run this script again.
+EOF
+      exit 1
+    fi
+  else
+    gcloud iam workload-identity-pools providers create-oidc "${provider[@]}" \
+      --issuer-uri https://token.actions.githubusercontent.com \
+      --attribute-mapping "google.subject=assertion.sub,attribute.environment=assertion.environment" \
+      --attribute-condition "$condition"
+  fi
+  bind gcloud iam service-accounts add-iam-policy-binding "$(account "$DEPLOYER_SA")" "${project[@]}" \
+    --role roles/iam.workloadIdentityUser --member \
+    "principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/$pool/attribute.environment/$github_environment"
+fi
+
 # The deterministic URL of Cloud Run. The service also has a URL with a hash
 # (status.url), which Taskman does not use: the OAuth redirect URI and each saved login
 # name one exact address.

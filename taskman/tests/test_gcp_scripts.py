@@ -55,6 +55,8 @@ case "$*" in
   "run services list"*) names service ;;
   "run services describe"*) echo true ;;
   "run deploy"*) touch "service.$3" ;;
+  "run jobs list"*) [[ ! -e jobs-error ]] && names job ;;
+  "run jobs create"*) touch "job.$4" ;;
   "run jobs deploy"* | "run jobs execute"*) ;;
   *) echo "unexpected: $*" >&2; exit 9 ;;
 esac
@@ -97,6 +99,7 @@ def test_bootstrap_creates_every_resource_and_a_second_run_creates_nothing(boots
         "account.taskman-server@my-project.iam.gserviceaccount.com",
         "database.taskman",
         "instance.taskman-pg",
+        "job.taskman-db-upgrade",
         "repository.taskman",
         "secret.taskman-db-password",
         "secret.taskman-google-client-secret",
@@ -204,6 +207,39 @@ def test_bootstrap_sets_up_the_github_deployment_of_a_branch(bootstrap, branch):
     (bootstrap.state / "log").unlink()
     assert bootstrap(**values).returncode == 0
     assert changes(bootstrap.state) == []
+
+
+def test_bootstrap_limits_the_deployer_to_the_service_and_the_job(bootstrap):
+    result = bootstrap(GITHUB_REPO="my-org/taskman", GITHUB_BRANCH="main")
+    assert result.returncode == 0, result.stderr
+    log = (bootstrap.state / "log").read_text().splitlines()
+    member = "--member serviceAccount:taskman-deployer@my-project.iam.gserviceaccount.com"
+    grants = [line for line in log if "add-iam-policy-binding" in line and member in line]
+    assert [line for line in grants if line.endswith("--role roles/run.developer")] == [
+        f"run services add-iam-policy-binding taskman --project my-project --region us-central1 --quiet {member} --role roles/run.developer",
+        f"run jobs add-iam-policy-binding taskman-db-upgrade --project my-project --region us-central1 --quiet {member} --role roles/run.developer",
+    ]
+    assert {line.partition("--role ")[2] for line in grants if line.startswith("projects ")} == {
+        "roles/run.viewer --condition None", "roles/cloudsql.viewer --condition None"
+    }
+    created = [index for index, line in enumerate(log) if line.startswith(("run deploy ", "run jobs create "))]
+    assert len(created) == 2 and max(created) < log.index(next(line for line in grants if line.endswith("roles/run.developer")))
+
+
+def test_bootstrap_never_runs_the_upgrade_job(bootstrap):
+    assert bootstrap().returncode == 0
+    log = (bootstrap.state / "log").read_text()
+    assert "run jobs create taskman-db-upgrade " in log
+    assert "run jobs execute" not in log and "--execute-now" not in log
+
+
+def test_bootstrap_stops_when_it_cannot_list_the_jobs(bootstrap):
+    (bootstrap.state / "jobs-error").touch()
+    result = bootstrap(GITHUB_REPO="my-org/taskman", GITHUB_BRANCH="main")
+    assert result.returncode == 1
+    assert "Done." not in result.stdout
+    log = (bootstrap.state / "log").read_text()
+    assert "run jobs create" not in log and "roles/run.developer" not in log
 
 
 def test_bootstrap_adds_a_branch_with_its_own_deployer(bootstrap):

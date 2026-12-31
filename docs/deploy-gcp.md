@@ -52,6 +52,7 @@ The script creates:
 | Artifact Registry repository | The container images. |
 | Service account | The identity of the server. It can read the two secrets and connect to Cloud SQL. |
 | Cloud Run service | The public web address, with a placeholder page until the first deployment. |
+| Cloud Run job | The upgrade of the database schema. Only a deployment runs it. |
 
 With `GITHUB_REPO` set, it also creates the deployer service account and the sign-in rule for [GitHub Actions](#deploy-from-github-actions).
 
@@ -78,7 +79,15 @@ If a step fails, the previous version stays in place. If the failure comes after
 
 Check the server: open `<server address>/readyz`. The answer is `{"ok":true}`. Do not use `/healthz`: Google answers that path itself.
 
-A person without the Owner role needs these roles: Cloud Run Developer, Cloud SQL Viewer, Artifact Registry Writer, and Service Account User on the server service account.
+A person without the Owner role needs these roles:
+
+| Role | Resource |
+| --- | --- |
+| Cloud Run Developer | The Cloud Run service and the upgrade job |
+| Cloud Run Viewer | The project |
+| Cloud SQL Viewer | The project |
+| Artifact Registry Writer | The Artifact Registry repository |
+| Service Account User | The server service account |
 
 The service has 1 CPU, 512 MiB of memory, and 0 to 3 instances.
 
@@ -207,7 +216,7 @@ In one project, give each environment its own `SERVICE`, `UPGRADE_JOB`, `DB_NAME
 
 All environments and other applications in a project share [one app for Google sign-in](#turn-on-google-sign-in). Create one client for each environment, with the redirect URI of its server address.
 
-The deployer service account of each environment can change the Cloud Run services of all environments in the project. Its role, Cloud Run Developer, covers the whole project.
+In Cloud Run, the deployer service account of an environment can change only the service and the upgrade job of that environment. It can view all services and jobs in the project.
 
 If you change `GITHUB_BRANCH` of an environment, run `bootstrap.sh` again. It stops and prints the command that removes the old branch from the deployer.
 
@@ -224,7 +233,7 @@ The environment needs:
 
 ### Create the deployer service account
 
-Do these steps once, as an Owner. Use one terminal for all commands: later commands use the variables of earlier ones. First load your configuration file: `source ~/.config/taskman/gcp.env`.
+Run `bootstrap.sh` first: it creates the service and the upgrade job. Then do these steps once, as an Owner. Use one terminal for all commands: later commands use the variables of earlier ones. First load your configuration file: `source ~/.config/taskman/gcp.env`.
 
 1. Create the service account and give it its roles. Skip the first command if `bootstrap.sh` created the account: it does so when `GITHUB_REPO` is set. The last two roles in the list are for `BUILD_WITH=cloud-build`.
 
@@ -234,7 +243,11 @@ Do these steps once, as an Owner. Use one terminal for all commands: later comma
 
    ```bash
    deployer="serviceAccount:$DEPLOYER_SA@$PROJECT_ID.iam.gserviceaccount.com"
-   for role in roles/run.developer roles/cloudsql.viewer roles/artifactregistry.writer roles/cloudbuild.builds.editor roles/viewer; do
+   gcloud run services add-iam-policy-binding "$SERVICE" --project "$PROJECT_ID" --region "$REGION" \
+     --member "$deployer" --role roles/run.developer
+   gcloud run jobs add-iam-policy-binding "$UPGRADE_JOB" --project "$PROJECT_ID" --region "$REGION" \
+     --member "$deployer" --role roles/run.developer
+   for role in roles/run.viewer roles/cloudsql.viewer roles/artifactregistry.writer roles/cloudbuild.builds.editor roles/viewer; do
      gcloud projects add-iam-policy-binding "$PROJECT_ID" --member "$deployer" --role "$role" --condition None
    done
    gcloud iam service-accounts add-iam-policy-binding "$SERVER_SA@$PROJECT_ID.iam.gserviceaccount.com" \
