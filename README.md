@@ -1,6 +1,6 @@
 # Taskman
 
-Taskman keeps the tasks of your software projects on one server, for you and your coding agents. It works with Claude Code and Codex.
+Taskman is mission control for building software products. It links goals to projects, projects to plans and tasks, and lets people and coding agents fly them together. It works with Claude Code and Codex.
 
 It solves two problems of work with agents:
 
