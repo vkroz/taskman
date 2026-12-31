@@ -2,7 +2,7 @@
 
 This runbook is for people who change the code of Taskman itself. To use Taskman, read the [user guide](user-guide.md).
 
-[AGENTS.md](../AGENTS.md) holds the rules for the repository: branch names, commits, code style and tests. They apply to people and agents. The [architecture](architecture.md) explains the components.
+[AGENTS.md](../AGENTS.md) holds the repository rules for people and agents: branch names, commits, code style and tests. The [architecture](architecture.md) explains the components.
 
 You need Python 3.11 or later, [uv](https://docs.astral.sh/uv/), git, and Docker for the local server.
 
@@ -54,7 +54,7 @@ In the other recipes, "repository root" is the folder of the clone. `taskman/` i
 
 **When:** you want to use your checkout for daily work, or test `taskmanctl init`.
 
-From the repository root, with only the coding tools that you have:
+Run these commands from the repository root. In the last one, name only the coding tools that you have:
 
 ```bash
 uv tool install --force --editable ./taskman

@@ -1,19 +1,19 @@
 # Taskman user guide
 
-This guide shows how to do daily work with Taskman. First install Taskman, as the [README](../README.md#quick-start) shows. If your team has a server, [log in to it](#log-in-to-a-shared-server) instead. The [specification](specification.md) defines the terms and the rules.
+This guide shows how to do daily work with Taskman. Install Taskman as the [README](../README.md#quick-start) shows. If your team has a shared server, [log in to it](#log-in-to-a-shared-server) instead of starting a local server. The [specification](specification.md) defines the terms and the rules.
 
 You can work in two ways:
 
 - **Workspace UI** (user interface). Open the server address in a browser. `taskman auth status` prints that address.
 - **Command-line interface (CLI).** `taskman task` lists the commands with examples. `--help` after a command prints its options.
 
-Taskman has four types of work: epic, feature, task and bugfix. This guide calls each of them an item. The README and the help of the CLI call it a task. In the examples, `TM` is a project and `TM-42` is an item. Replace them with your own keys.
+Taskman has four types of work: epic, feature, task and bugfix. This guide calls each of them an item; the README and the CLI help call it a task. Examples use the project `TM` and the item `TM-42`.
 
 ## Work with an agent
 
 This is the usual path of one item. The next sections explain each step.
 
-The agent has skills for this work. This guide writes them in the form of Claude Code, for example `/tm:review`. In Codex, type `$` and select the skill with that name, for example `review` of the `tm` plugin.
+The agent has skills for this work, written here as in Claude Code, for example `/tm:review`. In Codex, type `$` and select the skill of the same name.
 
 1. In the UI, create an item and describe the outcome.
 2. Open the item and select **Copy link**.
@@ -211,7 +211,9 @@ The list shows parents before their children, and siblings in the order of their
 
 Only the UI deletes items. Open the draft, open the menu **More actions** (**⋯**) and select **Delete draft**. The draft must have no children, and no other item can depend on it. You cannot undo the deletion.
 
-## Log in to a shared server
+## Set up and maintain Taskman
+
+### Log in to a shared server
 
 A computer uses one server. A shared server needs no Docker and no `taskmanctl init` on your computer. Ask the operator of the server for its address.
 
@@ -237,7 +239,7 @@ taskman auth status
 
 Taskman keeps the server in `~/.config/taskman/config.toml` and the tokens in `~/.config/taskman/credentials.json`. If you set `XDG_CONFIG_HOME`, the folder is `$XDG_CONFIG_HOME/taskman/`. The environment variables `TASKMAN_SERVER_URL` and `TASKMAN_TOKEN` replace the saved values.
 
-## Control the local server
+### Control the local server
 
 ```bash
 taskmanctl status
@@ -247,7 +249,7 @@ taskmanctl start
 
 `stop` keeps your items. The [operations runbook](operations-runbook.md#local-server) explains the files and the logs of this server.
 
-## Manage your tokens
+### Manage your tokens
 
 A token lets a program act as you. The specification lists [the kinds of tokens and when they end](specification.md#tokens).
 
@@ -262,7 +264,7 @@ A token lets a program act as you. The specification lists [the kinds of tokens 
 
 Taskman shows a new token one time. Do not paste a token into a conversation with an agent.
 
-## Connect a cloud agent
+### Connect a cloud agent
 
 A cloud agent runs on a computer of its vendor. It cannot reach the local server on your computer: it needs a server with a public `https` address.
 
@@ -281,7 +283,7 @@ After the setup, ask the agent to run `taskman auth status`. It must print `Logg
 
 The setup does not install the `tm` plugin. Tell the agent to read `taskman guide` before it works on an item.
 
-### Claude Code on the web
+#### Claude Code on the web
 
 In the settings of the [cloud environment](https://code.claude.com/docs/en/cloud-environments):
 
@@ -298,7 +300,7 @@ In the settings of the [cloud environment](https://code.claude.com/docs/en/cloud
 
 The network proxy adds the real token to each request, so the agent does not see it. The CLI needs a value in `TASKMAN_TOKEN`, and `proxy-injected` is that placeholder.
 
-### OpenAI Codex cloud
+#### OpenAI Codex cloud
 
 In the configuration of the [cloud environment](https://learn.chatgpt.com/docs/environments/cloud-environments):
 
@@ -310,7 +312,7 @@ In the configuration of the [cloud environment](https://learn.chatgpt.com/docs/e
 
 The agent sees a placeholder, and the network proxy replaces it with the real token.
 
-### GitHub Copilot cloud agent
+#### GitHub Copilot cloud agent
 
 In the settings of the GitHub repository:
 
@@ -320,7 +322,7 @@ In the settings of the GitHub repository:
 
 The agent can read this token. Revoke it when you no longer need it.
 
-## Receive comments in a running session
+### Receive comments in a running session
 
 `taskman channel` is experimental. It sends new comments of one item into a running Claude Code session. It uses Claude Code channels, a research preview that can change.
 
@@ -341,16 +343,16 @@ The agent can read this token. Revoke it when you no longer need it.
 
 The channel reads the item every 10 seconds. It sends comments and changes of other authors, not those of the agent itself. A comment that arrives during a turn reaches the agent in the next turn. On Claude Team and Enterprise plans, an owner must first allow channels.
 
-## Update Taskman
+### Update Taskman
 
 1. Install the newest CLI with the `uv tool install` command of the [README](../README.md#quick-start).
 2. If you use the local server, run `taskmanctl init`. It updates the server and keeps your data.
 3. Run `taskman install` again with the names of your coding tools.
 4. Start new coding sessions.
 
-## Troubleshooting
+### Troubleshooting
 
-### Installation
+#### Installation
 
 **The shell does not find `taskman`.** Run `uv tool update-shell`, then open a new terminal.
 
@@ -377,7 +379,7 @@ claude plugin marketplace remove taskman
 codex plugin marketplace remove taskman
 ```
 
-### Login
+#### Login
 
 **No Taskman server is set.** For a local server, run `taskmanctl init`. For a shared server, [log in to it](#log-in-to-a-shared-server).
 
@@ -399,7 +401,7 @@ Earlier changes keep the old name.
 
 **`taskman auth status` names a server that you did not expect.** The environment variable `TASKMAN_SERVER_URL` wins over the saved server. The output then contains `(from TASKMAN_SERVER_URL)`.
 
-### Work
+#### Work
 
 **The database schema is older or newer than Taskman.** On the local server, [update Taskman](#update-taskman). On a shared server, tell its operator.
 
@@ -409,7 +411,7 @@ Earlier changes keep the old name.
 
 For problems of the local server itself, see the [operations runbook](operations-runbook.md#local-server).
 
-## Uninstall Taskman
+### Uninstall Taskman
 
 1. Remove the plugin from each coding tool:
 
@@ -450,7 +452,7 @@ For problems of the local server itself, see the [operations runbook](operations
    rm -f ~/.config/taskman/config.toml ~/.config/taskman/credentials.json
    ```
 
-### Start again with an empty local server
+#### Start again with an empty local server
 
 **These commands delete all items on the local server.** They keep the CLI, the plugin and the logins of other servers.
 

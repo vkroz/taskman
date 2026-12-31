@@ -2,7 +2,14 @@
 
 This runbook is for the person who runs a Taskman server for other people. It shows how to set up the server, deploy it, give people access, and correct failures.
 
-The recommended place for a shared server is [Google Cloud](#google-cloud). For one computer, use the [local server](#local-server). For another platform, see [Other platforms](#other-platforms).
+Choose where to run the server:
+
+- [Google Cloud](#google-cloud): recommended for a shared server.
+- [Local server](#local-server): Docker on one computer, for one person.
+- [By hand](#run-the-server-by-hand): without Docker or the scripts, for example to try SQLite.
+- [Other platforms](#other-platforms): a container platform such as Amazon Web Services (AWS).
+
+[Server settings](#server-settings) lists the settings for all of them.
 
 A Taskman server has three parts:
 
@@ -21,9 +28,9 @@ Two scripts set up and deploy the Taskman server in your Google Cloud project:
 
 People and agents then use the server with a Taskman token. They need no Google Cloud account.
 
-**What is not tested.** On Dec 30, 2026, two things had no test on a real project: the build with Cloud Build and the steps for a cloud agent.
-
 ### Before you start
+
+**Not tested on a real project:** the build with Cloud Build and the steps for a cloud agent.
 
 You need:
 
@@ -82,8 +89,6 @@ You can run the script again: it creates only what is missing, and it never repl
 | An organization policy blocked the public service | Ask an organization administrator to allow it. The message names the policy. |
 | The GitHub provider admits another repository or branch | If your repository must deploy instead, run the command that the script prints. Then run the script again. |
 | The deployer service account already accepts another GitHub environment | For a separate environment, set another `DEPLOYER_SA`. If you changed `GITHUB_BRANCH`, run the command that the script prints. Then run the script again. |
-
-The service is public because agents have no Google account. Taskman checks the token of each call.
 
 ### Deploy
 

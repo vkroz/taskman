@@ -4,7 +4,7 @@ This document defines what Taskman does and the rules that it enforces. The [arc
 
 ## Purpose
 
-Taskman keeps the work items of software projects on one server, for people and coding agents. It has two goals:
+Taskman keeps the work items of software projects on one server, for people and coding agents. It has two aims:
 
 - Each item is clear enough to execute before work starts.
 - Any agent can continue the work of another agent from the records, without the earlier conversation.
@@ -15,6 +15,7 @@ Taskman does not do these things:
 - It does not run tests. It records the checks and results that an agent or a person reports.
 - It does not deploy the applications that you develop with it.
 - It has no custom statuses, sprints, estimates, due dates or attachments.
+- It does not hold goals yet. A project is the highest level.
 
 ## People, agents and authors
 
@@ -36,7 +37,7 @@ A project holds the items of one product. One server holds many projects.
 | Key | 2 to 10 uppercase letters or digits. The first character is a letter. Example: `TM`. The key cannot change. |
 | Name | 1 to 200 characters. The default is the key. |
 
-A project exists from the moment that a person creates it, or from its first item.
+A project exists when a person creates it, or when its first item is created.
 
 ## Work items
 
@@ -160,7 +161,7 @@ Taskman records each field change with the old value, the new value, the author 
 
 ## Command-line interface
 
-`taskman` is the command-line interface (CLI). It makes each change that the workspace UI makes, except the deletion of items. The advanced filter and the views Attention, Blocked and Drafts exist only in the UI. `tm` is a second name for `taskman`.
+`taskman` is the command-line interface (CLI), and `tm` is a second name for it. It makes every change that the workspace UI makes, except deleting items. The advanced filter and the views Attention, Blocked and Drafts exist only in the UI.
 
 - **All or nothing.** One command can change more than one field. If Taskman refuses one change, it saves none.
 - **Context for agents.** `taskman task context` prints, as JSON (JavaScript Object Notation), the item with its ancestors, descendants, dependencies, comments and history. It also prints a cursor. With that cursor, the next call prints only what is new.

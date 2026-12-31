@@ -45,7 +45,7 @@ The `tm` plugin is in `plugins/tm/`. It contains only text: skills, agents and r
 4. The store writes the change and a history entry with the author.
 5. The transaction commits. If a step fails, the database does not change.
 
-A request is one whole operation, for example `close`. No request writes a field directly, so no caller can skip a rule. The workspace UI uses the same life cycle and the same store.
+Each request is one whole operation, for example `close`. The workspace UI uses the same life cycle and the same store.
 
 ## Storage
 
@@ -77,7 +77,7 @@ The change of a description stores the full old and new text. An edit or a delet
 
 `schema.py` holds the list of schema versions. `taskmanctl db upgrade` applies the missing ones in order, in one transaction. A server does not start when the schema is older, newer or incomplete.
 
-Versions only go forward. Thus a rollback works only between versions of Taskman with the same schema.
+Versions only go forward, so a rollback works only between versions with the same schema.
 
 ### Concurrency
 

@@ -2,16 +2,18 @@
 
 Taskman is the flight deck for building software products. It links goals to projects, projects to plans and tasks, and lets people and coding agents fly them together. It works with Claude Code and Codex.
 
-It solves two problems of work with agents:
+Today Taskman covers planning and execution. It solves two problems of work with agents:
 
-- **Unclear tasks.** An agent reviews each task with you before the work starts. Work can start only after the task has a description, a repository and a passing review, and you approve it.
-- **Lost context.** Requirements, decisions, progress and test results stay with the task, not in a chat. Another agent, or the same agent in a new session, continues from there.
+- **Unclear tasks.** An agent reviews each task with you before work starts. A task is ready only when it has a description, a repository and a passing review, and you approve it.
+- **Lost context.** Requirements, decisions, progress and test results stay with the task, not in a chat. Another agent, or the same agent in a new session, picks up where the last one left off.
+
+Tasks are the first step. Goals, and the links from goals to projects and plans, are coming next.
 
 ## How it works
 
-You create and follow tasks in the browser. Agents read and update the same tasks with the command-line tool `taskman`. The Taskman server keeps the tasks and checks the rules. For example, an agent cannot close a task without a summary and a passing verification.
+You create and follow tasks in the browser. Coding agents read and update the same tasks with the `taskman` command-line tool, guided by the `tm` plugin. The Taskman server stores the tasks and enforces the rules.
 
-The server runs on your computer in Docker, or in the cloud for a team.
+Run the server on your computer with Docker, or in the cloud for a team.
 
 ## Quick start
 
@@ -57,9 +59,9 @@ You need a git repository with a remote address, for example on GitHub.
 1. In the browser, select **+** at **Projects**. Enter a name and a short key, for example `TM`.
 2. Select **New**. Enter a title and describe the result that you want. Then select **Create task**.
 3. The new task is a draft until you approve it. Open it in the view **Drafts** and select the link icon, **Copy link**.
-4. In the folder of your repository, start a new session of your coding tool. In Claude Code, type `/tm:review`. In Codex, type `$` and select the skill `review` of the `tm` plugin. Then paste the link and press Enter. The agent asks about unclear points and improves the description.
+4. In your repository, start a new session of your coding tool. In Claude Code, type `/tm:review`. In Codex, type `$` and select `review` from the `tm` plugin. Paste the link and press Enter. The agent asks about unclear points and improves the description.
 5. When the agent asks to finalize the task, answer yes to approve it.
-6. In Claude Code, type `/tm:implement`. In Codex, type `$` and select the skill `implement` of the `tm` plugin. Then type the key of your task, for example `TM-1`, and press Enter. The agent does the work, records the test results and closes the task.
+6. In Claude Code, type `/tm:implement`. In Codex, type `$` and select `implement` from the `tm` plugin. Then type the key of your task, for example `TM-1`, and press Enter. The agent does the work, records the test results and closes the task.
 
 The browser shows each step while the agent works.
 
