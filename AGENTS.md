@@ -24,7 +24,7 @@ This repository ships the `taskman` marketplace for Codex and Claude Code, and i
 | `taskman/tests/` | pytest tests. `test_storage_contract.py` holds the cases that every SQL backend must pass. |
 | `docs/` | The user guide, the developer and operations runbooks, the specification and the architecture. |
 | `.github/workflows/` | Continuous integration (CI) and the deployment workflow. |
-| `deploy/gcp/` | `bootstrap.sh` sets up a Google Cloud project. `deploy.sh` deploys to it, by hand or from GitHub Actions (`docs/adrs/0003-deploy-from-github-actions-and-by-hand.md`). |
+| `deploy/gcp/` | `bootstrap.sh` sets up a Google Cloud project. `deploy.sh` deploys to it, by hand or from GitHub Actions. |
 
 **Work items.** This repository's work items are project `TASKMAN` on the maintainers' Taskman server. The repository does not name its address. Before work, run `taskman auth status`. If it does not print `Logged in to` a server, stop and ask the person for the server address.
 
