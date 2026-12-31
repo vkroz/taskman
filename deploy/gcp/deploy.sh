@@ -6,7 +6,8 @@
 #
 # CONFIG is your copy of deploy/gcp/example.env, or "-": the values are then
 # environment variables with the names of example.env, as in a development
-# environment that deploys. Run the script with your own gcloud sign-in. Without
+# environment that deploys. Run the script with your own gcloud sign-in;
+# deploy-gcp.yml uses the deployer service account. Without
 # IMAGE, the script needs a clean checkout: it builds taskman/Dockerfile for
 # linux/amd64, pushes it to Artifact Registry with the commit as its tag, and deploys
 # it by digest. BUILD_WITH selects the build: docker (the default) needs Docker with
@@ -17,7 +18,7 @@
 #    schema. When it fails, the deployment stops: the job has the new image, and the
 #    service keeps its current image.
 # 2. Deploy the service. It is public: Cloud Run does not check IAM for callers, and
-#    every request needs a Taskman token or a browser login. bootstrap.sh created the
+#    every request needs a Taskman token or a Google sign-in. bootstrap.sh created the
 #    service and made it public.
 #
 # A failure in step 2 leaves the job on the new image and the service on its current
@@ -78,23 +79,25 @@ runtime=(
   --labels app=taskman
 )
 
-# Browser login is on when GOOGLE_CLIENT_ID is set. Check it before any change.
+# Google sign-in is on when GOOGLE_CLIENT_ID is set. Check it before any change.
 service_env=("${database_env[@]}")
 service_secrets=$database_secret
 if [[ -n ${GOOGLE_CLIENT_ID:-} ]]; then
   if [[ -z ${ALLOWED_DOMAINS:-} && -z ${ALLOWED_EMAILS:-} ]]; then
-    echo "Browser login needs ALLOWED_DOMAINS or ALLOWED_EMAILS in $config." >&2
+    echo "Google sign-in needs ALLOWED_DOMAINS or ALLOWED_EMAILS in $config." >&2
     exit 2
   fi
   if [[ -z ${SECRET_GOOGLE_CLIENT:-} ]]; then
-    echo "Browser login needs SECRET_GOOGLE_CLIENT in $config." >&2
+    echo "Google sign-in needs SECRET_GOOGLE_CLIENT in $config." >&2
     exit 2
   fi
-  if [[ -z ${PUBLIC_URL:-} ]]; then
-    echo "Browser login needs PUBLIC_URL in $config: the service address that bootstrap.sh prints." >&2
+  if [[ -z ${PUBLIC_URL:-} && -z ${PROJECT_NUMBER:-} ]]; then
+    echo "Google sign-in needs PROJECT_NUMBER or PUBLIC_URL in $config." >&2
     exit 2
   fi
-  service_env+=("TASKMAN_GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID" "TASKMAN_PUBLIC_URL=$PUBLIC_URL")
+  # The same address as in bootstrap.sh.
+  url=${PUBLIC_URL:-https://$SERVICE-${PROJECT_NUMBER:-}.$REGION.run.app}
+  service_env+=("TASKMAN_GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID" "TASKMAN_PUBLIC_URL=$url")
   if [[ -n ${ALLOWED_DOMAINS:-} ]]; then
     service_env+=("TASKMAN_ALLOWED_DOMAINS=$ALLOWED_DOMAINS")
   fi
@@ -106,6 +109,15 @@ fi
 # The administrators manage the tokens of all people. Without ADMINS, the server has none.
 if [[ -n ${ADMINS:-} ]]; then
   service_env+=("TASKMAN_ADMINS=$ADMINS")
+fi
+
+# No command may wait for input. gcloud asks for a password only when standard input is a
+# terminal, and with this variable it answers "no" when it offers to enable an API.
+exec </dev/null
+export CLOUDSDK_CORE_DISABLE_PROMPTS=1
+if ! gcloud auth print-access-token >/dev/null 2>&1; then
+  echo 'The Google Cloud sign-in is missing or expired. Run "gcloud auth login", then run this script again.' >&2
+  exit 1
 fi
 
 if [[ -z $image ]]; then
