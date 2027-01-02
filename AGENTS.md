@@ -12,7 +12,7 @@ You may refine open tasks to reach their agreed outcome. Closed tasks, with thei
 
 ## Project Structure & Module Organization
 
-This repository ships the `taskman` marketplace for Codex and Claude Code, and its `tm` software-development lifecycle plugin.
+This repository ships the `taskman` marketplace for Codex, Claude Code and GitHub Copilot, and its `tm` software-development lifecycle plugin.
 
 | Path | Content |
 | --- | --- |
@@ -46,7 +46,7 @@ uv run pytest tests/test_command_tree.py -q   # run one file
 uv run taskman --help           # exercise the local CLI entry point
 ```
 
-`taskman project check` checks the dependency graph of the work items on the configured server. To test plugin changes, install the checkout with `taskman install TOOL --source PATH`, then start new sessions in both hosts, as `docs/developer-runbook.md` describes.
+`taskman project check` checks the dependency graph of the work items on the configured server. To test plugin changes, install the checkout with `taskman install TOOL --source PATH`, then start a new session in each tool, as `docs/developer-runbook.md` describes.
 
 ## Coding Style & Naming Conventions
 
