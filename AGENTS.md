@@ -12,7 +12,7 @@ You may refine open tasks to reach their agreed outcome. Closed tasks, with thei
 
 ## Project Structure & Module Organization
 
-This repository ships the `taskman` marketplace for Codex, Claude Code and GitHub Copilot, and its `tm` software-development lifecycle plugin.
+This repository ships the `taskman` marketplace for Codex, Claude Code, GitHub Copilot and Grok Build, and its `tm` software-development lifecycle plugin.
 
 | Path | Content |
 | --- | --- |

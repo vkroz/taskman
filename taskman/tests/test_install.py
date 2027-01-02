@@ -1,11 +1,17 @@
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 from taskman.cli import app
 from taskman.commands import install as module
+
+
+@pytest.fixture(autouse=True)
+def no_grok_build_app(monkeypatch):
+    monkeypatch.setattr(module, "GROK_BUILD_APPS", ())
 
 
 def output(result):
@@ -109,10 +115,11 @@ def test_without_a_tool_install_changes_nothing_and_prints_the_tools(monkeypatch
     assert result.output == ("Choose where to install the tm plugin:\n"
                              "  claude-code   found on this computer\n"
                              "  codex         not found\n"
-                             "  copilot       not found\n\n"
+                             "  copilot       not found\n"
+                             "  grok-build    not found\n\n"
                              "Example: taskman install claude-code\n")
     result = CliRunner().invoke(app, ["install", "emacs"])
-    assert result.exit_code == 2 and "supported: claude-code, codex, copilot" in output(result)
+    assert result.exit_code == 2 and "supported: claude-code, codex, copilot, grok-build" in output(result)
 
 
 def test_codex_is_updated_when_it_has_the_same_git_source(monkeypatch):
@@ -224,3 +231,153 @@ def test_copilot_failure_is_not_reported_as_success(monkeypatch, tmp_path):
     result = CliRunner().invoke(app, ["install", "copilot"])
     assert result.exit_code == 2 and "host failure" in output(result)
     assert "Installed Taskman" not in result.output
+
+
+def make_checkout(root, text="first"):
+    plugin = root / "plugins/tm"
+    for path, content in {root / ".claude-plugin/marketplace.json": json.dumps({"name": "taskman", "plugins": [{"name": "tm"}]}),
+                          plugin / ".cursor-plugin/plugin.json": "{}", plugin / "skills/review/SKILL.md": text}.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+    return root
+
+
+def give_claude_code_the_plugin(enabled=True, scope="user"):
+    claude = Path.home() / ".claude"
+    (claude / "plugins").mkdir(parents=True, exist_ok=True)
+    (claude / "plugins/installed_plugins.json").write_text(json.dumps({"plugins": {"tm@taskman": [{"scope": scope}]}}))
+    (claude / "settings.json").write_text(json.dumps({"enabledPlugins": {"tm@taskman": enabled}}))
+
+
+def grok_build_folder():
+    return Path.home() / ".cursor/plugins/local/tm"
+
+
+def test_grok_build_gets_a_copy_and_a_second_run_replaces_it(monkeypatch, tmp_path):
+    calls = fake_host(monkeypatch, [])
+    root = make_checkout(tmp_path / "checkout")
+    result = CliRunner().invoke(app, ["install", "grok-build", "--source", str(root)])
+    assert result.exit_code == 0, result.output
+    assert "Installed Taskman plugin for grok-build." in result.output
+    assert (grok_build_folder() / "skills/review/SKILL.md").read_text() == "first"
+
+    (root / "plugins/tm/skills/review/SKILL.md").unlink()
+    make_checkout(root).joinpath("plugins/tm/skills/review/SKILL.md").rename(root / "plugins/tm/skills/review/NEW.md")
+    result = CliRunner().invoke(app, ["install", "grok-build", "--source", str(root)])
+    assert result.exit_code == 0, result.output
+    assert [path.name for path in (grok_build_folder() / "skills/review").iterdir()] == ["NEW.md"]
+    assert [path.name for path in grok_build_folder().parent.iterdir()] == ["tm"]
+    assert calls == []
+
+
+def test_grok_build_copy_comes_from_the_branch_on_github(monkeypatch):
+    monkeypatch.setattr(module.shutil, "which", lambda cmd: cmd)
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        make_checkout(Path(args[-1]), "from GitHub")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    result = CliRunner().invoke(app, ["install", "grok-build"])
+    assert result.exit_code == 0, result.output
+    assert [call[:-1] for call in calls] == [["git", "clone", "--quiet", "--depth", "1", "--branch", "main", "https://github.com/vkroz/taskman.git"]]
+    assert (grok_build_folder() / "skills/review/SKILL.md").read_text() == "from GitHub"
+
+
+def test_grok_build_failure_keeps_the_earlier_copy(monkeypatch, tmp_path):
+    fake_host(monkeypatch, [])
+    root = make_checkout(tmp_path / "checkout")
+    assert CliRunner().invoke(app, ["install", "grok-build", "--source", str(root)]).exit_code == 0
+
+    (root / "plugins/tm/.cursor-plugin/plugin.json").unlink()
+    result = CliRunner().invoke(app, ["install", "grok-build", "--source", str(root)])
+    assert result.exit_code == 2 and "choose a newer source" in output(result)
+
+    monkeypatch.setattr(module.subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 128, "", "no network"))
+    result = CliRunner().invoke(app, ["install", "grok-build"])
+    assert result.exit_code == 2 and "no network" in output(result)
+    assert "Installed Taskman" not in result.output
+    assert (grok_build_folder() / "skills/review/SKILL.md").read_text() == "first"
+
+
+@pytest.mark.parametrize("link", [False, True])
+def test_grok_build_folder_from_another_origin_is_not_replaced(monkeypatch, tmp_path, link):
+    calls = fake_host(monkeypatch, [])
+    root = make_checkout(tmp_path / "checkout")
+    grok_build_folder().parent.mkdir(parents=True)
+    if link:
+        (tmp_path / "other").mkdir()
+        (tmp_path / "other" / module.GrokBuild.MARKER).write_text("")
+        grok_build_folder().symlink_to(tmp_path / "other")
+    else:
+        grok_build_folder().mkdir()
+    (grok_build_folder() / "mine.md").write_text("mine")
+    result = CliRunner().invoke(app, ["install", "claude-code", "grok-build", "--source", str(root)])
+    assert result.exit_code == 2
+    assert ".cursor/plugins/local/tm" in "".join(output(result).split())
+    assert (grok_build_folder() / "mine.md").read_text() == "mine"
+    assert all("list" in call for call in calls), "no other tool may change"
+
+
+def test_grok_build_needs_no_copy_when_claude_code_has_the_plugin(monkeypatch, tmp_path):
+    """Grok Build loads the plugins of Claude Code too, and would show each skill two times."""
+    fake_host(monkeypatch, [])
+    root = make_checkout(tmp_path / "checkout")
+    assert CliRunner().invoke(app, ["install", "grok-build", "--source", str(root)]).exit_code == 0
+    give_claude_code_the_plugin()
+
+    result = CliRunner().invoke(app, ["install", "claude-code", "--source", str(root)])
+    assert "Grok Build now has the plugin two times." in result.output
+    assert grok_build_folder().exists()
+
+    result = CliRunner().invoke(app, ["install", "grok-build", "--source", str(root)])
+    assert result.exit_code == 0, result.output
+    assert "Grok Build uses the plugin of Claude Code" in result.output
+    assert "Installed Taskman" not in result.output
+    assert not grok_build_folder().exists()
+
+
+def test_grok_build_comes_after_claude_code(monkeypatch, tmp_path):
+    monkeypatch.setattr(module.shutil, "which", lambda cmd: cmd)
+
+    def run(args, **kwargs):
+        if args[:3] == ["claude", "plugin", "install"]:
+            give_claude_code_the_plugin()
+        return subprocess.CompletedProcess(args, 0, "[]", "")
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    root = make_checkout(tmp_path / "checkout")
+    result = CliRunner().invoke(app, ["install", "grok-build", "claude-code", "--source", str(root)])
+    assert result.exit_code == 0, result.output
+    assert "Grok Build uses the plugin of Claude Code" in result.output
+    assert not grok_build_folder().exists()
+
+
+@pytest.mark.parametrize("state", [{"enabled": False}, {"scope": "project"}])
+def test_grok_build_gets_a_copy_when_claude_code_does_not_share_the_plugin(monkeypatch, tmp_path, state):
+    fake_host(monkeypatch, [])
+    give_claude_code_the_plugin(**state)
+    result = CliRunner().invoke(app, ["install", "grok-build", "--source", str(make_checkout(tmp_path / "checkout"))])
+    assert result.exit_code == 0, result.output
+    assert grok_build_folder().exists()
+
+
+def test_grok_build_is_found_by_its_app_or_its_command(monkeypatch, tmp_path):
+    monkeypatch.setattr(module.shutil, "which", lambda cmd: None)
+    result = CliRunner().invoke(app, ["install", "grok-build"])
+    assert result.exit_code == 2 and "install Grok Build before" in output(result)
+    monkeypatch.setattr(module, "GROK_BUILD_APPS", (tmp_path,))
+    assert "grok-build    found on this computer" in CliRunner().invoke(app, ["install"]).output
+    monkeypatch.setattr(module, "GROK_BUILD_APPS", ())
+    monkeypatch.setattr(module.shutil, "which", lambda cmd: cmd if cmd == "cursor" else None)
+    assert "grok-build    found on this computer" in CliRunner().invoke(app, ["install"]).output
+
+
+def test_the_plugin_gives_grok_build_no_rules():
+    """Grok Build would put the rules with `alwaysApply` in every session of every project."""
+    plugin = Path(__file__).parents[2] / "plugins/tm"
+    manifest = json.loads((plugin / ".cursor-plugin/plugin.json").read_text())
+    shared = json.loads((plugin / ".claude-plugin/plugin.json").read_text())
+    assert manifest == {**{key: value for key, value in shared.items() if key != "version"}, "rules": []}

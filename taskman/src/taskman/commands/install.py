@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,6 +19,9 @@ from taskman.storage.store import SETUP_HINT
 class Platform:
     executable: str
     install_args: tuple[str, ...]
+
+    def found(self) -> bool:
+        return shutil.which(self.executable) is not None
 
     def marketplace_source(self, source: str) -> str:
         """The source in the form that the `marketplace add` of this tool accepts."""
@@ -80,10 +84,75 @@ class Copilot(Platform):
             raise typer.BadParameter(f"cannot read the branch of the taskman marketplace in {settings}: {exc!r}") from exc
 
 
+class GrokBuild(Platform):
+    """Grok Build, formerly Cursor. It has no install command, but it loads each folder in ~/.cursor/plugins/local."""
+
+    MARKER = ".taskman-install"
+
+    @property
+    def folder(self) -> Path:
+        return Path.home() / ".cursor/plugins/local/tm"
+
+    def found(self) -> bool:
+        return any(shutil.which(command) for command in ("grok-build", "cursor")) or any(app.exists() for app in GROK_BUILD_APPS)
+
+    def source_registered(self, source: str) -> bool:
+        if not self.folder.exists() and not self.folder.is_symlink():
+            return False
+        if self.folder.is_symlink() or not (self.folder / self.MARKER).is_file():
+            raise typer.BadParameter(f"{self.folder} is not from `taskman install`; move it away, then run the command again")
+        return True
+
+    def install(self, source: str) -> str:
+        """Copy the plugin, unless Grok Build gets it from Claude Code. Return the line for the person."""
+        if claude_code_has_plugin():
+            if self.source_registered(source):
+                shutil.rmtree(self.folder)
+            return ("Grok Build uses the plugin of Claude Code, so it needs no copy. Keep its setting "
+                    "\"Include Third-Party Plugins, Skills, and Other Configs\" on.")
+        with tempfile.TemporaryDirectory() as temporary:
+            checkout = Path(source)
+            if not checkout.is_absolute():
+                checkout = Path(temporary) / "taskman"
+                repository, _, ref = source.partition("@")
+                run(["git", "clone", "--quiet", "--depth", "1", *(["--branch", ref] if ref else []), f"https://github.com/{repository}.git", str(checkout)])
+            plugin = checkout / "plugins/tm"
+            if not (plugin / ".cursor-plugin/plugin.json").is_file():
+                raise typer.BadParameter(f"{source} has no tm plugin for Grok Build; choose a newer source")
+            # Grok Build skips names that start with a dot, so it never loads half a copy.
+            new = self.folder.with_name(".tm-new")
+            try:
+                shutil.rmtree(new, ignore_errors=True)
+                shutil.copytree(plugin, new)
+                (new / self.MARKER).write_text(f"`taskman install grok-build` made this folder from {source} and replaces it on the next run.\n", encoding="utf-8")
+                if self.folder.exists():
+                    shutil.rmtree(self.folder)
+                new.rename(self.folder)
+            except OSError as exc:
+                raise typer.BadParameter(f"cannot copy the plugin to {self.folder}: {exc}") from exc
+        return "Installed Taskman plugin for grok-build."
+
+
+# The app has no command in the terminal until the person adds one.
+GROK_BUILD_APPS = tuple(folder / f"{name}.app" for folder in (Path("/Applications"), Path.home() / "Applications") for name in ("Grok Build", "Cursor"))
+
+
+def claude_code_has_plugin() -> bool:
+    """Grok Build loads the plugins that Claude Code has installed and enabled for the person."""
+    claude = Path.home() / ".claude"
+    try:
+        installed = json.loads((claude / "plugins/installed_plugins.json").read_text(encoding="utf-8"))["plugins"]["tm@taskman"]
+        enabled = json.loads((claude / "settings.json").read_text(encoding="utf-8"))["enabledPlugins"]["tm@taskman"]
+        return enabled is True and any(entry.get("scope") == "user" for entry in installed)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return False
+
+
 PLATFORMS = {
     "claude-code": Platform("claude", ("plugin", "install", "tm@taskman", "--scope", "user")),
     "codex": Platform("codex", ("plugin", "add", "tm@taskman")),
     "copilot": Copilot("copilot", ("plugin", "install", "tm@taskman")),
+    "grok-build": GrokBuild("Grok Build", ()),
 }
 
 
@@ -100,7 +169,7 @@ def run(args: list[str]) -> str:
 def _choices() -> str:
     """The supported tools, and which of them are on this computer."""
     width = max(len(name) for name in PLATFORMS)
-    rows = [f"  {name.ljust(width)}   {'found on this computer' if shutil.which(tool.executable) else 'not found'}"
+    rows = [f"  {name.ljust(width)}   {'found on this computer' if tool.found() else 'not found'}"
             for name, tool in PLATFORMS.items()]
     return "\n".join(["Choose where to install the tm plugin:", *rows, "",
                       f"Example: taskman install {next(iter(PLATFORMS))}"])
@@ -108,11 +177,11 @@ def _choices() -> str:
 
 def install(
     tools: list[str] | None = typer.Argument(
-        None, metavar="[TOOL]...", help="claude-code, codex or copilot. Without a tool, print the supported tools."
+        None, metavar="[TOOL]...", help="claude-code, codex, copilot or grok-build. Without a tool, print the supported tools."
     ),
     source: str = typer.Option("vkroz/taskman@main", "--source", help="GitHub repository as OWNER/REPO@REF, or a local Taskman checkout."),
 ) -> None:
-    """Install the tm plugin in Claude Code, Codex or GitHub Copilot. Run it again to get the newest plugin.
+    """Install the tm plugin in Claude Code, Codex, GitHub Copilot or Grok Build. Run it again to get the newest plugin.
 
     The plugin gives the agent the skills that use Taskman. Without a tool, the command installs nothing.
     """
@@ -123,7 +192,7 @@ def install(
     for name in targets:
         if name not in PLATFORMS:
             raise typer.BadParameter(f"unsupported tool: {name}; supported: {', '.join(PLATFORMS)}")
-        if not shutil.which(PLATFORMS[name].executable):
+        if not PLATFORMS[name].found():
             raise typer.BadParameter(f"install {PLATFORMS[name].executable} before installing its Taskman plugin")
     local = Path(source).expanduser()
     if local.exists():
@@ -143,8 +212,12 @@ def install(
 
     # Resolve all target registrations before changing any host.
     registered = {name: PLATFORMS[name].source_registered(source) for name in targets}
-    for name in targets:
+    # Grok Build comes last, because its copy depends on the plugin in Claude Code.
+    for name in sorted(targets, key=lambda name: name == "grok-build"):
         adapter = PLATFORMS[name]
+        if isinstance(adapter, GrokBuild):
+            typer.echo(adapter.install(source))
+            continue
         if not registered[name]:
             run([adapter.executable, "plugin", "marketplace", "add", adapter.marketplace_source(source)])
         elif name in ("claude-code", "copilot"):
@@ -157,4 +230,6 @@ def install(
             # install is a no-op for an existing plugin; update is required.
             run([adapter.executable, "plugin", "update", "tm@taskman", "--scope", "user"])
         typer.echo(f"Installed Taskman plugin for {name}.")
+    if "grok-build" not in targets and (PLATFORMS["grok-build"].folder / GrokBuild.MARKER).is_file() and claude_code_has_plugin():
+        typer.echo("Grok Build now has the plugin two times. Run `taskman install grok-build` to remove its own copy.")
     typer.echo(f"Use a fresh session to load the plugin. {SETUP_HINT}")
