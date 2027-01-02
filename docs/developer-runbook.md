@@ -50,6 +50,30 @@ In the other recipes, "repository root" is the folder of the clone. `taskman/` i
 
 **Result:** the output starts with `Logged in to http://127.0.0.1:8090 as dev`. Restart the server after each change of the server code. Delete `/tmp/taskman-dev.db` when you are done.
 
+## Change the UI with your local tasks
+
+**When:** you make a batch of small changes to the workspace UI, and want to see each one immediately with the tasks of your local server.
+
+**Warning:** the preview and your local server use the same database. Each edit, comment or deletion in the preview changes your real tasks. For a schema change, or a change of how the server writes data, [run your code without Docker](#run-your-code-without-docker) instead.
+
+You need the local server that `taskmanctl init` starts. It continues to run on its own port with its own code.
+
+1. Create one branch for the batch, for example `feat/task-page-layout`.
+2. From the repository root, start a preview server on port 8090 with the code of your checkout:
+
+   ```bash
+   docker compose -f ~/.local/share/taskman/server/compose.yaml run --rm --no-deps \
+     --publish 127.0.0.1:8090:8080 --volume "$PWD/taskman/src:/src:ro" --env PYTHONPATH=/src server
+   ```
+
+3. Open `http://127.0.0.1:8090`. If the preview asks for a token, paste a token of your local server.
+4. Change `taskman/src/taskman/commands/workspace.html`, save it and reload the browser page. This file holds all HTML, CSS and JavaScript of the UI. After a change of a Python file, stop the preview with Ctrl+C and start it again.
+5. When a change is right, commit it. Then edit, reload and commit for the next change.
+6. When the batch is complete, stop the preview with Ctrl+C. Then [run the tests](#run-the-tests): first `uv run pytest -m ui`, then all tests.
+7. [Open one pull request](#open-a-pull-request) for the batch.
+
+**Result:** the preview shows each saved change after a reload, without a new image and without a deployment. If the preview does not start and tells you to run `taskmanctl db upgrade`, do not run it: your checkout and your local database have different schema versions. Update the checkout or the local server first.
+
 ## Run your code as the installed Taskman
 
 **When:** you want to use your checkout for daily work, or test `taskmanctl init`.
