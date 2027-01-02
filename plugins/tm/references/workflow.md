@@ -69,15 +69,21 @@ Closed tasks and their comments are immutable. New changes require a new task re
 
 When the pull request is merged into the project's shared branch, such as `staging` or `main`, delete its worktree and its local branch. This is a standard step and needs no separate approval. Delete only what you made for this work, or what the person names. First check that:
 
-1. The pull request is merged, and it contains your last commit. `state` must be `MERGED`, and `git merge-base` must exit with 0.
-2. The worktree holds nothing to keep. Git refuses to remove uncommitted changes, but it deletes ignored files such as `.env` without a warning. Only caches and build output may remain in the list.
-3. No open session, editor, terminal, running server or local setting uses the folder. Git's own file watcher does not count: stop it with `git -C WORKTREE fsmonitor--daemon stop`.
+1. The worktree is on the branch. The first line of `git status` must name BRANCH. In a worktree without a branch, a later commit can be lost.
+2. The pull request is merged, and it contains your last commit. `state` must be `MERGED`, and `git merge-base` must exit with 0.
+3. The worktree holds nothing to keep. Git refuses to remove uncommitted changes, but it deletes ignored files such as `.env` without a warning. `git ls-files` lists them one by one, without the folders that tools can build again. Only caches and build output may remain in the list.
+4. No open session, editor, terminal, running server or local setting uses the folder. Git's own file watcher does not count: stop it with `git -C WORKTREE fsmonitor--daemon stop`.
+
+REMOTE is the remote of the repository that has the pull request. It is `origin`, except in a clone of a fork.
 
 ```sh
+git -C WORKTREE status --short --branch
 gh pr view BRANCH --json number,state,baseRefName
-git fetch origin pull/NUMBER/head && git merge-base --is-ancestor BRANCH FETCH_HEAD
-git -C WORKTREE status --short --ignored
+git fetch REMOTE pull/NUMBER/head && git merge-base --is-ancestor BRANCH FETCH_HEAD
+git -C WORKTREE ls-files --others --ignored --exclude-standard | grep -vE '(^|/)(\.venv|node_modules|__pycache__|\.pytest_cache)/'
 ```
+
+`gh` and `pull/NUMBER/head` are for GitHub. On another host, use its own tools to check that the request is merged and contains your last commit.
 
 Then run these commands from another checkout of the repository:
 
