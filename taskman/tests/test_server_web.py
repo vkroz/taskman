@@ -532,6 +532,6 @@ def test_a_failure_logs_the_traceback_without_secrets(sqlite_db, google, monkeyp
         running.stop()
     log = capsys.readouterr().err
     assert status == 500
-    assert f"{method} {path} failed with 500: Traceback (most recent call last):\n" in log
+    assert f"{method} {path} failed with 500: RuntimeError (message not logged)\nTraceback (most recent call last):\n" in log
     assert "in fail" in log and "RuntimeError (message not logged)" in log
     assert not [text for text in hidden if text in log]

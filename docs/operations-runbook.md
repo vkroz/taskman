@@ -413,10 +413,10 @@ The log of the server is in the Google Cloud console: open Cloud Run, select the
 
 Before the line of a request with status 500 or 503, the log gives the cause:
 
-- **500:** a traceback, which shows where the server failed. It shows the error message only when the database cannot be used. Other messages can hold private data.
+- **500:** one line with the type of the error, then a traceback, which shows where the server failed. The line has the error message only when the database cannot be used. Other messages can hold private data.
 - **503 from `/readyz`:** one line with the database error.
 
-Search for `failed with` to find these entries.
+Search for `failed with` to find these lines.
 
 This command prints the log of the schema upgrade:
 

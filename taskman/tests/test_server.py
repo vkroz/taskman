@@ -630,8 +630,9 @@ def test_a_failure_logs_the_request_and_the_traceback(logging_server, monkeypatc
     status, answer = call(logging_server, "GET", "/api/v1/items?code=query-text")
     assert status == 500 and answer == {"error": {"kind": "server", "message": "The Taskman server failed."}}
     log = capsys.readouterr().err
-    entry = log[:log.index("ZeroDivisionError")]
-    assert entry.startswith("GET /api/v1/items failed with 500: Traceback (most recent call last):\n")
+    entry = log[:log.index('"GET ')]
+    assert entry.startswith("GET /api/v1/items failed with 500: ZeroDivisionError (message not logged)\n"
+                            "Traceback (most recent call last):\n")
     assert "in _read" in entry and "1 / 0" in entry and "query-text" not in entry
 
 
@@ -696,7 +697,8 @@ def test_a_lost_postgres_database_logs_no_password(logging_server, monkeypatch, 
         assert call(logging_server, "GET", "/readyz", token=None)[0] == 503
         assert call(logging_server, "GET", "/api/v1/items")[0] == 500
         log = capsys.readouterr().err
-        assert log.count("StorageConfigError: Cannot open the Taskman database: ") == 2
+        for request in ("GET /readyz failed with 503", "GET /api/v1/items failed with 500"):
+            assert f"{request}: StorageConfigError: Cannot open the Taskman database: " in log
         assert "hunter2" not in log
 
 

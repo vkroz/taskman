@@ -201,16 +201,20 @@ def _with_message(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {_SECRET.sub('***', line)}"
 
 
-def _trace(exc: BaseException) -> str:
-    """The traceback of an error and of the errors that caused it.
+def _name(exc: BaseException) -> str:
+    """The type of an error, and its message when the database cannot be used.
 
-    A message can quote the request, for example a token or the text of a task. So only a database
-    error shows its message.
+    Another message can quote the request, for example a token or the text of a task.
     """
+    return _with_message(exc) if _database_error(exc) else f"{type(exc).__name__} (message not logged)"
+
+
+def _trace(exc: BaseException) -> str:
+    """The traceback of an error and of the errors that caused it."""
     cause = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
     before = _trace(cause) + "\nThen this error occurred:\n\n" if cause else ""
-    name = _with_message(exc) if _database_error(exc) else f"{type(exc).__name__} (message not logged)"
-    return before + "Traceback (most recent call last):\n" + "".join(traceback.format_tb(exc.__traceback__)) + name + "\n"
+    frames = "".join(traceback.format_tb(exc.__traceback__))
+    return f"{before}Traceback (most recent call last):\n{frames}{_name(exc)}\n"
 
 
 def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None) -> type[BaseHTTPRequestHandler]:
@@ -240,12 +244,12 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
                 self.requestline = f"{self.command} {url.path} {self.request_version}"
             super().log_request(code, size)
 
-        def _log_failure(self, status: int, cause: str) -> None:
+        def _log_failure(self, status: int, cause: str, trace: str = "") -> None:
             """Write why the server failed. The query is left out: it can hold a login code."""
             if log:
                 path = quote(urlsplit(self.path).path, safe="/%")
                 # One write, so that entries of other threads do not mix with this one.
-                sys.stderr.write(f"{self.command} {path} failed with {status}: {cause.rstrip()}\n")
+                sys.stderr.write(f"{self.command} {path} failed with {status}: {cause}\n{trace}")
                 sys.stderr.flush()
 
         def _send(self, status: int, data: dict[str, Any]) -> None:
@@ -270,7 +274,7 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
                     error["usage"] = True
                 status, data = exc.status, {"error": error}
             except Exception as exc:  # noqa: BLE001 - the caller always gets JSON, never a traceback
-                self._log_failure(500, _trace(exc))
+                self._log_failure(500, _name(exc), _trace(exc))
                 status, data = 500, {"error": {"kind": "server", "message": "The Taskman server failed."}}
             self._send(status, data)
 
@@ -350,7 +354,7 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             except LoginError as exc:
                 self._send_page(exc.status, error_page(exc.message))
             except Exception as exc:  # noqa: BLE001 - the browser gets a page, never a traceback
-                self._log_failure(500, _trace(exc))
+                self._log_failure(500, _name(exc), _trace(exc))
                 self._send_page(500, error_page("The Taskman server failed."))
 
         def _exchange(self) -> tuple[int, dict[str, Any]]:
@@ -419,7 +423,7 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             except UI_ERRORS as exc:
                 status, data = 400, {"error": str(exc)}
             except Exception as exc:  # noqa: BLE001 - the page always gets JSON, never a traceback
-                self._log_failure(500, _trace(exc))
+                self._log_failure(500, _name(exc), _trace(exc))
                 status, data = 500, {"error": "The Taskman server failed."}
             self._send(status, data)
 
@@ -546,7 +550,7 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             except LoginError as exc:
                 self._send_page(exc.status, error_page(exc.message))
             except Exception as exc:  # noqa: BLE001 - the browser gets a page, never a traceback
-                self._log_failure(500, _trace(exc))
+                self._log_failure(500, _name(exc), _trace(exc))
                 self._send_page(500, error_page("The Taskman server failed."))
 
         def _token_sign_in(self) -> None:
@@ -572,7 +576,7 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             except LoginError as exc:
                 self._send_page(exc.status, error_page(exc.message))
             except Exception as exc:  # noqa: BLE001 - the browser gets a page, never a traceback
-                self._log_failure(500, _trace(exc))
+                self._log_failure(500, _name(exc), _trace(exc))
                 self._send_page(500, error_page("The Taskman server failed."))
 
         def _sign_out(self) -> None:
