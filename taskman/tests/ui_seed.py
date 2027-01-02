@@ -1,8 +1,8 @@
 """A seeded workspace for UI and API tests: three projects with drafts, dependencies and evidence.
 
 Keys on a new database: TM-1..TM-13, RES-1..RES-13 and DIV-1..DIV-2. On this seed the
-views hold: Attention RES-4; Active 7; Ready RES-5, RES-7, RES-9, RES-11, RES-13;
-Blocked TM-8..TM-11; Drafts TM-12, TM-13, RES-6, RES-8, RES-10, RES-12; Backlog 15; Done 6.
+views hold: All 28; Attention RES-4; Draft TM-12, TM-13, RES-6, RES-8, RES-10, RES-12;
+Ready RES-5, RES-7, RES-9, RES-11, RES-13; Active 7; Done 6; Blocked TM-8..TM-11.
 """
 from __future__ import annotations
 

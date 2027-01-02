@@ -755,10 +755,6 @@
         background: var(--surface-2);
         color: var(--text-2);
       }
-      .chip-draft {
-        background: transparent;
-        border: 1px dashed var(--border-input);
-      }
       .chip-reason {
         background: transparent;
         border: 1px solid currentColor;
@@ -819,7 +815,6 @@
         overflow: hidden;
         text-overflow: ellipsis;
       }
-      .st-backlog .icon,
       .st-draft .icon {
         color: var(--text-3);
       }
@@ -1014,6 +1009,7 @@
         gap: var(--s4);
         min-width: 0;
       }
+      .d-lead > section,
       .d-rest > section {
         display: grid;
         grid-template-columns: minmax(0, 1fr);
@@ -1022,7 +1018,8 @@
       /* Wide screens: the properties stand beside the content column, which stays centered. */
       @media (min-width: 1150px) {
         .d-body {
-          grid-template-columns: minmax(192px, 1fr) minmax(0, 800px) minmax(192px, 1fr);
+          --side: minmax(clamp(192px, 16vw, 240px), 1fr);
+          grid-template-columns: var(--side) minmax(0, 800px) var(--side);
           grid-template-rows: auto 1fr;
           grid-template-areas: ". lead side" ". rest side";
           column-gap: var(--s5);
@@ -1111,6 +1108,7 @@
       }
       .fields select {
         justify-self: start;
+        max-width: 100%;
       }
       #description-field {
         width: 100%;
@@ -1165,85 +1163,79 @@
         text-transform: none;
         letter-spacing: 0;
       }
-      .verdict {
-        font-weight: 500;
-        text-transform: none;
-        letter-spacing: 0;
-        color: var(--text);
+      .checklist {
+        grid-template-columns: minmax(0, 1fr);
       }
-      .verdict[data-closable="true"] {
-        color: var(--pass);
+      /* Beside the content the checklist is narrow: a long button breaks into two lines. */
+      .checklist .btn {
+        height: auto;
+        min-height: 28px;
+        white-space: normal;
+        text-align: left;
       }
-      .gates {
+      .checklist .actions {
+        flex-wrap: wrap;
+      }
+      .step-list {
         list-style: none;
         margin: 0;
         padding: 0;
         display: grid;
-        gap: var(--s1);
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--s3);
       }
-      .gate {
+      .step {
         display: flex;
         align-items: flex-start;
         gap: var(--s2);
       }
-      /* A long repository address wraps instead of pushing the card past a narrow screen. */
-      .gate > span,
-      .readiness .hint {
+      .step > .icon {
+        margin-top: 2px;
+        color: var(--text-3);
+      }
+      .step[data-status="fail"] > .icon {
+        color: var(--fail);
+      }
+      .step[data-status="stale"] > .icon,
+      .step[data-status="blocked"] > .icon {
+        color: var(--blocked);
+      }
+      .step[data-ok="true"] > .icon {
+        color: var(--pass);
+      }
+      /* A long repository address or title wraps inside the checklist. */
+      .step-body,
+      .checklist > p {
         min-width: 0;
         overflow-wrap: anywhere;
       }
-      .gate a {
-        white-space: nowrap;
+      .step-body {
+        display: grid;
+        justify-items: start;
+        gap: var(--s1);
       }
-      .gate .icon {
-        margin-top: 2px;
-      }
-      .gate[data-ok="true"] > .icon {
-        color: var(--pass);
-      }
-      .gate[data-ok="false"] > .icon {
-        color: var(--fail);
-      }
-      .gate-status[data-status="fail"],
-      .gate-status[data-status="missing"] {
-        color: var(--fail);
-        font-weight: 500;
-      }
-      .gate-status[data-status="blocked"],
-      .gate-status[data-status="stale"] {
-        color: var(--text);
-        font-weight: 500;
-      }
-      .gate-status[data-status="pass"],
-      .gate-status[data-status="present"] {
-        color: var(--pass);
-        font-weight: 500;
-      }
-      /* Summary and verification wait while an earlier close check fails: neutral, not red. */
-      .gate[data-pending="true"] > .icon {
-        color: var(--text-3);
-      }
-      .gate[data-pending="true"] .gate-status {
+      .step-note,
+      .checklist .hint {
         color: var(--text-2);
       }
-      .gate-how {
-        display: block;
+      .step-note[data-status="fail"] {
+        color: var(--fail);
+      }
+      .steps-done > summary {
+        cursor: pointer;
         color: var(--text-2);
       }
-      .gate-how .btn {
-        vertical-align: middle;
-        margin-left: 2px;
+      .steps-done > .step-list {
+        margin-top: var(--s2);
+        gap: var(--s1);
       }
-      /* The entry that a "Show the entry" link of a readiness card moved to: marked also after a mouse click. */
+      /* The entry that a "Show the entry" link of the checklist moved to: marked also after a mouse click. */
       .timeline .entry.linked:focus {
         outline: 2px solid var(--accent);
         outline-offset: 2px;
       }
       .timeline .entry.linked {
         animation: flash 2s ease-out;
-      }
-      .close-cmd {
-        color: var(--text-2);
       }
       .desc {
         font-size: 14px;
@@ -2421,6 +2413,7 @@
         feat: [["path", { d: "M4.5 2.5h7v11L8 11l-3.5 2.5z" }]],
         task: [["rect", { x: 2.5, y: 2.5, width: 11, height: 11, rx: 2 }], ["path", { d: "M5.5 8l2 2 3-4" }]],
         bugfix: [["rect", { x: 5, y: 4.5, width: 6, height: 9, rx: 3 }], ["path", { d: "M8 8v5.5M5 9H2.5M13.5 9H11M6 4.5 4.5 2.5M10 4.5l1.5-2" }]],
+        "view-all": [["path", { d: "M2.5 4h11M2.5 8h11M2.5 12h11" }]],
         "st-backlog": [C()],
         "st-ready": [C()],
         "st-draft": [C(5.5, { "stroke-dasharray": "2.2 2" })],
@@ -2459,17 +2452,22 @@
       // =====================================================================
       // State
       // =====================================================================
+      // After All and Attention, the views follow the life cycle of an item.
       const VIEWS = [
+        { key: "all", name: "All", icon: "view-all" },
         { key: "attention", name: "Attention", icon: "alert" },
-        { key: "active", name: "Active", icon: "st-active", tone: "st-active" },
+        { key: "drafts", name: "Draft", icon: "st-draft", tone: "st-draft" },
         { key: "ready", name: "Ready", icon: "st-ready", tone: "st-ready" },
-        { key: "blocked", name: "Blocked", icon: "st-blocked", tone: "st-blocked" },
-        { key: "drafts", name: "Drafts", icon: "st-draft", tone: "st-draft" },
-        { key: "backlog", name: "Backlog", icon: "st-backlog", tone: "st-backlog" },
+        { key: "active", name: "Active", icon: "st-active", tone: "st-active" },
         { key: "done", name: "Done", icon: "st-done", tone: "st-done" },
+        { key: "blocked", name: "Blocked", icon: "st-blocked", tone: "st-blocked" },
       ];
-      // The view of an address without `view`, and of an unknown `view`.
-      const DEFAULT_VIEW = "active";
+      const isView = (key) => VIEWS.some((v) => v.key === key);
+      // The view of an address with an unknown `view`, such as the former "backlog", and of the first visit.
+      const DEFAULT_VIEW = "all";
+      // The browser keeps the last view that the person picked, for an address without `view`.
+      const VIEW_KEY = "taskman.view";
+      const rememberView = (view) => local.set(VIEW_KEY, view);
       const FLAT_VIEWS = new Set(["attention", "ready", "blocked", "done"]);
       const SORTS = [["manual", "Manual"], ["key", "Key"], ["title", "Title"], ["state", "State"], ["type", "Type"],
         ["assignee", "Assignee"], ["created", "Created"], ["updated", "Updated"]];
@@ -2523,6 +2521,8 @@
         timeline: "comments", expanded: new Set(), listScroll: 0,
         // The open comment, reply and edit fields of the item, and the threads that are collapsed.
         forms: new Map(), folded: new Set(),
+        // The checklist: whether its completed steps show, and the last refusal { id, text, steps } of its last step.
+        stepsDone: false, refused: null,
       };
       const isFlat = () => FLAT_VIEWS.has(S.view);
       const viewName = () => (VIEWS.find((v) => v.key === S.view) || VIEWS[0]).name;
@@ -2601,7 +2601,8 @@
       function readURL() {
         const url = new URL(location.href);
         const p = url.searchParams;
-        S.view = VIEWS.some((v) => v.key === p.get("view")) ? p.get("view") : DEFAULT_VIEW;
+        const view = p.has("view") ? p.get("view") : local.get(VIEW_KEY);
+        S.view = isView(view) ? view : DEFAULT_VIEW;
         S.project = p.get("project") || "";
         S.q = p.get("q") || "";
         S.sort = SORTS.some(([key]) => key === p.get("sort")) ? p.get("sort") : "manual";
@@ -2627,7 +2628,7 @@
       function buildURL() {
         const p = new URLSearchParams();
         if (S.project) p.set("project", S.project);
-        if (S.view !== DEFAULT_VIEW) p.set("view", S.view);
+        p.set("view", S.view); // always, so that a link shows the same view to each person
         if (S.q) p.set("q", S.q);
         for (const facet of FACETS) if (S.facets[facet.key].length) p.set(facet.key, S.facets[facet.key].join(","));
         if (S.adv.length) p.set("adv", JSON.stringify(S.adv));
@@ -2635,8 +2636,7 @@
         if (S.sort !== "manual") p.set("sort", S.sort);
         if (S.desc) p.set("desc", "1");
         if (S.item) p.set("item", S.item);
-        const query = p.toString();
-        return "/" + (query ? "?" + query : "");
+        return "/?" + p;
       }
       /** Filters replace the history entry; opening an item pushes one, so Back closes it. */
       function writeURL(mode = "replace") {
@@ -2804,15 +2804,13 @@
         return h("span", { class: `type-icon type-${type}`, title: TYPE_NAME[type] || type }, icon(type in TYPE_NAME ? type : "task", TYPE_NAME[type] || type));
       }
       function stateLook(row) {
-        if (row.draft && row.state !== "done") return ["st-draft", "Backlog"];
-        if (row.state === "blocked") return ["st-blocked", "Blocked"];
         return [`st-${row.state}`, STATE_NAME[row.state] || cap(row.state)];
       }
       /** State icon plus text; blocked items name their blockers as clickable keys. */
       function StateChip(row) {
         const [tone, name] = stateLook(row);
         const refs = row.state === "blocked" ? row.blockers || [] : [];
-        const label = refs.length ? `${name} · ${refs.join(", ")}` : row.draft ? `${name}, draft` : name;
+        const label = refs.length ? `${name} · ${refs.join(", ")}` : name;
         const chip = h("span", { class: `state ${tone}`, "data-state": row.state, title: label }, icon(tone));
         const text = h("span", { class: "s-text" }, name);
         if (refs.length) {
@@ -2841,7 +2839,6 @@
         if (labels.length > max) chips.push(h("span", { class: "chip chip-label", title: labels.slice(max).join(", ") }, `+${labels.length - max}`));
         return chips;
       }
-      const DraftChip = () => h("span", { class: "chip chip-draft" }, "Draft");
       function Button(label, { kind = "", icon: name, onclick, size = "", title, attrs = {} } = {}) {
         const classes = ["btn", kind, size, label ? "" : "icon-only"].filter(Boolean).join(" ");
         return h("button", { class: classes, type: "button", title, "aria-label": label ? null : title, onclick, ...attrs },
@@ -3326,10 +3323,13 @@
         for (const facet of FACETS) S.facets[facet.key] = [];
         filtersChanged();
       }
-      /** A list change while an item is open shows the changed list; keepItem keeps the item view open. */
-      function filtersChanged({ keepItem = false } = {}) {
+      /**
+       * A list change while an item is open shows the changed list; keepItem keeps the item view open.
+       * apply runs unless the person keeps the item.
+       */
+      function filtersChanged({ keepItem = false, apply = applyFilters } = {}) {
         if (S.item && !keepItem) {
-          leaveItem(applyFilters, () => { // the person keeps the item: undo the change, which the URL does not hold yet
+          leaveItem(apply, () => { // the person keeps the item: undo the change, which the URL does not hold yet
             readURL();
             $("#search").value = S.q;
             syncControls();
@@ -3337,7 +3337,7 @@
           });
           return;
         }
-        applyFilters();
+        apply();
       }
       function applyFilters() {
         writeURL("replace");
@@ -3348,9 +3348,12 @@
       }
       function setView(view) {
         if (ACCOUNT_PAGE) return leaveTokens({ view });
-        if (view === S.view) return;
+        if (view === S.view) return rememberView(view);
         S.view = view;
-        filtersChanged();
+        filtersChanged({ apply: () => {
+          rememberView(view);
+          applyFilters();
+        } });
       }
       function setProject(project) {
         if (ACCOUNT_PAGE) return leaveTokens({ project });
@@ -3533,9 +3536,8 @@
         setText(c.crumb, entry.crumb ? `› ${entry.crumb}` : "");
         setAttr(c.crumb, "title", entry.crumb || null);
         const reason = S.view === "attention" ? row.attention : null;
-        swap(c.chips, JSON.stringify([row.labels, row.draft, reason, row.context]), () => [
+        swap(c.chips, JSON.stringify([row.labels, reason, row.context]), () => [
           ...LabelChips(row.labels || []),
-          row.draft ? DraftChip() : null,
           reason ? h("span", { class: "chip chip-reason", "data-reason": reason, text: REASON[reason] }) : null,
           row.context ? h("span", { class: "ctx", title: "Context: shown because a sub-item matches" },
             icon("context", "Context item")) : null,
@@ -3544,7 +3546,7 @@
         const progress = row.progress && row.progress.total ? row.progress : null;
         setText(c.prog, progress ? `${progress.done}/${progress.total}` : "");
         setAttr(c.prog, "title", progress ? `${progress.done} of ${progress.total} tasks done` : null);
-        swap(c.state, JSON.stringify([row.state, row.draft, row.blockers]), () => [StateChip(row)]);
+        swap(c.state, JSON.stringify([row.state, row.blockers]), () => [StateChip(row)]);
         swap(c.owner, row.assignee || "", () => (row.assignee ? Owner(row.assignee) : []));
         setAttr(c.owner, "title", row.assignee || null);
         setAttr(c.time, "datetime", row.updated_at);
@@ -3600,9 +3602,8 @@
             h("button", { class: "btn", type: "button", "data-clear": "", onclick: clearFilters }, "Clear filters"))];
         }
         const scope = S.project ? S.data.projects.find((p) => p.key === S.project) : null;
-        const total = Object.values(S.data.counts).reduce((sum, n) => sum + n, 0);
-        if (S.project && !total) {
-          return [EmptyState("No work yet", `${S.project} has no work items.`,
+        if (!S.data.counts.all) {
+          return [EmptyState("No work yet", S.project ? `${S.project} has no work items.` : "Taskman has no work items.",
             h("button", { class: "btn primary", type: "button", onclick: () => openCreate({ type: "epic" }) }, icon("plus"), "Create first epic"))];
         }
         if (S.view === "attention") {
@@ -3886,6 +3887,7 @@
         if (typeof force === "function") force = force();
         if (!force && panelBusy()) {
           refreshStatusChoices(result);
+          refreshChecklist(result);
           // The focus, such as on the title, or typed text holds the redraw of a closed item back. Its comment actions
           // and its empty comment fields go, unless that disturbs the person.
           if (result.frontmatter.status === "done" && !timelineInUse()
@@ -3933,7 +3935,8 @@
         const fm = d.frontmatter;
         const row = d.row;
         const open = fm.status !== "done";
-        // Three groups: the lead (breadcrumb and title), the properties, and the rest of the content.
+        // Three groups, in reading order: the lead (what the item is about), the side (the state, the checklist and the
+        // properties), and the rest of the content.
         const lead = h("div", { class: "d-lead" });
         const side = h("div", { class: "d-side", role: "group", "aria-label": "Properties" });
         const out = [];
@@ -3948,7 +3951,6 @@
         else lead.append(h("h2", { class: "d-title", id: "detail-title", tabindex: "-1", text: fm.title }));
         // Property strip: only values that exist.
         const props = h("div", { class: "props" }, StateChip(row));
-        if (row.draft && open) props.append(DraftChip());
         if (!open && fm.assignee) props.append(h("span", { class: "prop" }, Owner(fm.assignee)));
         if (!open && (fm.labels || []).length) props.append(h("span", { class: "prop" }, LabelChips(fm.labels, 10)));
         if (!open && (fm.repositories || []).length) {
@@ -3959,6 +3961,8 @@
             text: `Repositories: ${inherited.addresses.join(", ")} (from ${inherited.from})` }));
         }
         side.append(props);
+        const steps = checklist(d);
+        if (steps) side.append(steps);
         if (open) side.append(propertyEditors(d));
         const meta = h("p", { class: "meta" }, "Created ", timeEl(fm.created_at));
         if (fm.created_by) meta.append(` by ${fm.created_by}`);
@@ -3966,7 +3970,7 @@
         side.append(meta);
         const groups = () => [lead, side, h("div", { class: "d-rest" }, out)];
         const actions = detailActions(d);
-        if (actions) out.push(actions);
+        if (actions) lead.append(actions);
         if (S.missing) {
           // The item is gone, but the person can still copy the typed text.
           const kept = [...S.forms].filter(([, form]) => form.field.hasAttribute("data-unsaved")
@@ -3982,12 +3986,10 @@
           if (kept.length) out.push(section);
           return groups();
         }
-        if (d.ready_gates) out.push(readyCard(d));
-        if (d.close_gates) out.push(readinessCard(d));
-        if (open) out.push(descriptionEditor(d, live));
+        if (open) lead.append(descriptionEditor(d, live));
         else {
           const description = markdown(d.body, fm.title);
-          if (description.length) out.push(h("section", { "aria-label": "Description" }, h("div", { class: "desc description" }, description)));
+          if (description.length) lead.append(h("section", { "aria-label": "Description" }, h("div", { class: "desc description" }, description)));
         }
         if (d.children.length || (open && !LEAF_TYPES.includes(fm.type) && !S.missing)) out.push(subItems(d));
         const prs = d.pull_requests || { own: [], descendants: [] };
@@ -4182,6 +4184,7 @@
         });
         return [heading, extras];
       }
+      let editDescription = null; // opens the description field of the open item
       /** The description: Markdown until a click or Enter turns it into a text field. */
       function descriptionEditor(d, live) {
         const fm = d.frontmatter;
@@ -4234,6 +4237,7 @@
           editor.rows = Math.min(24, Math.max(6, editor.value.split("\n").length + 1));
           editor.focus();
         };
+        editDescription = edit;
         view.addEventListener("click", (event) => {
           if (event.target.closest("a,button")) return;
           const selection = getSelection();
@@ -4266,7 +4270,7 @@
           backlog: null,
           active: row.draft ? "finalize first" : drafts.length ? `finalize ${drafts.join(", ")} first`
             : row.state === "blocked" ? (blockers.length ? `blocked by ${blockers.join(", ")}` : "blocked") : null,
-          done: failing ? `${plural(failing, "check")} open` : null,
+          done: row.draft ? "finalize first" : failing ? `${plural(failing, "step")} left` : null,
         };
         return Object.entries(STATUS_NAME).map(([value, name]) => {
           const refused = value !== fm.status && why[value];
@@ -4395,13 +4399,18 @@
         add("Repositories", repositories, repositoriesError);
         return grid;
       }
-      /** The words of the review, summary and verification checks. The page says no revision numbers. */
+      /**
+       * The steps that an agent completes: the words while the step is open and after, who completes it, and the
+       * agent command. The page says no revision numbers.
+       */
       const EVIDENCE = {
-        review: { label: "Readiness review", missing: "not done yet", pass: "passed" },
-        summary: { label: "Completion summary", missing: "not written yet", present: "written" },
-        verification: { label: "Verification", missing: "not recorded yet", pass: "passed" },
+        review: { todo: "Get a readiness review", done: "Readiness review passed",
+          who: "An agent reviews the draft with you.", command: "review" },
+        summary: { todo: "Write the summary", done: "Summary written",
+          who: "The agent that does the work writes it.", command: "implement" },
+        verification: { todo: "Verify the result", done: "Verification passed",
+          who: "An agent checks the acceptance criteria and records the result.", command: "validate" },
       };
-      const EVIDENCE_STATE = { fail: "failed", blocked: "blocked", stale: "out of date" };
       /** What an activity row or a comment after an entry changed; each one raises the revision. */
       const STALE_CAUSE = { title: "the title changed", description: "the description changed", type: "the type changed",
         dependencies: "the dependencies changed", repositories: "the repositories changed" };
@@ -4442,159 +4451,165 @@
           target.focus({ preventScroll: true });
         } }, "Show the entry");
       }
-      /** A command in a guidance line, with a button that copies it. */
-      function CopyCommand(command) {
-        return h("span", { class: "cmd" }, h("code", { text: command }),
-          Button("", { kind: "ghost", size: "sm", icon: "copy", title: `Copy ${command}`,
-            onclick: () => copyText(command, command), attrs: { "data-copy": command } }));
+      // ---- the checklist: the steps before the item moves from its state to the next one ----
+      const CopyCommand = (name, key, attrs) => {
+        const command = `/tm:${name} ${key}`;
+        return Button(`Copy ${name} command`, { size: "sm", title: command, attrs: { "data-copy": command, ...attrs },
+          onclick: () => copyText(command, `${command}. Paste it in Claude Code or Codex.`) });
+      };
+      /** Why evidence does not count: its result or what changed after it, with a link to it. */
+      function evidenceNote(gate, d) {
+        const entry = latestEntry(d, gate.check);
+        if (!entry || gate.status === "missing") return null;
+        const causes = gate.status === "stale" ? staleCauses(d, entry) : [];
+        const text = { fail: "Failed", blocked: "Blocked", stale: "Out of date" }[gate.status] || gate.status;
+        return h("span", { class: "step-note", "data-status": gate.status },
+          causes.length ? `${text}: ${causes.join(", ")}. ` : `${text}. `, EntryLink(entry));
       }
-      /** The check in plain words, for the Finalize cause line. */
-      function gatePlain(gate) {
-        const words = EVIDENCE[gate.check];
-        if (!words || !gate.status) return gate.detail;
-        return `${words.label}: ${words[gate.status] || EVIDENCE_STATE[gate.status] || gate.status}`;
-      }
-      /** The text of a check: evidence checks in plain words with a link to a failed or out-of-date entry. */
-      function gateText(gate, d) {
-        const text = h("span", { class: "gate-text" });
-        const words = EVIDENCE[gate.check];
-        if (words && gate.status) {
-          const entry = latestEntry(d, gate.check);
-          if (gate.status === "stale") {
-            const causes = entry ? staleCauses(d, entry) : [];
-            text.append(`${words.label}: `, h("span", { class: "gate-status", "data-status": "stale", text: "Out of date" }),
-              ": the item changed after it was recorded", causes.length ? ` (${causes.join(", ")})` : "", ". ");
-          } else {
-            text.append(`${words.label}: `, h("span", { class: "gate-status", "data-status": gate.status,
-              text: words[gate.status] || EVIDENCE_STATE[gate.status] || gate.status }));
-            if (entry && (gate.status === "fail" || gate.status === "blocked")) text.append(" · ");
-            else return text;
-          }
-          if (entry) text.append(EntryLink(entry));
-          return text;
-        }
-        const refs = (gate.refs || []).filter((ref) => ref !== d.frontmatter.id);
-        const base = refs.length ? gate.detail.replace(/:?\s*[A-Z][A-Z0-9]*-\d+(,\s*[A-Z][A-Z0-9]*-\d+)*$/, "") : gate.detail;
-        text.append(base);
-        if (refs.length) {
-          text.append(base === gate.detail ? " · open: " : " ");
-          refs.slice(0, 6).forEach((ref, index) => {
-            if (index) text.append(", ");
-            text.append(RefLink(ref));
-          });
-          if (refs.length > 6) text.append(` +${refs.length - 6}`);
-        }
-        return text;
-      }
-      /** Who acts on a failed check and how: one line each, with copy buttons for commands. */
-      function gateGuidance(gate, d) {
+      /** One check of the server as a step: its words, notes, and the control that leads to the place to complete it. */
+      function gateStep(gate, d, waits) {
         const key = d.frontmatter.id;
-        const refs = gate.refs || [];
-        const line = (...parts) => h("span", { class: "gate-how" }, ...parts);
-        const links = (ids) => ids.map((id, index) => [index ? ", " : null, RefLink(id)]);
+        const edit = (text, open) => Button(text, { size: "sm", onclick: open, attrs: { id: `step-${gate.check}` } });
+        const focus = (selector) => () => $(selector, preview)?.focus();
+        const words = EVIDENCE[gate.check];
+        const step = { check: gate.check, ok: gate.ok, status: gate.status };
+        if (words) {
+          if (gate.ok) return { ...step, label: words.done };
+          return { ...step, label: words.todo, notes: [evidenceNote(gate, d), waits ? "Do this after the sub-items." : words.who],
+            action: CopyCommand(words.command, key, { id: `step-${gate.check}` }) };
+        }
+        if (gate.ok) return { ...step, label: gate.detail };
         switch (gate.check) {
           case "title":
-            return [line("Fill in the title above.")];
+            return { ...step, label: "Write a title", action: edit("Edit title", focus("#title-field")) };
           case "description":
-            return [line("Fill in the description below.")];
+            return { ...step, label: "Write the description", notes: ["Outcome, scope and acceptance criteria."],
+              action: edit("Edit description", () => editDescription?.()) };
           case "repositories":
-            return [line("Add one in Repositories, or run ", h("code", { text: `taskman task edit ${key} --add-repo ADDRESS` }), ".")];
-          case "review":
-            return [line("An agent checks the draft against the definition of ready. Run ",
-              CopyCommand(`/tm:review ${key}`), " in Claude Code or Codex.")];
-          case "finalized": {
-            const ancestors = refs.filter((ref) => ref !== key);
-            return [refs.includes(key) ? line("A person finalizes the draft when it is ready.") : null,
-              ancestors.length ? line("Finalize ", links(ancestors), " first.") : null];
-          }
-          case "dependencies": {
-            // A ref that is an ancestor is a closed ancestor; the others are unfinished dependencies.
-            const chain = new Set((d.ancestors || []).map((a) => a.id));
-            const closed = refs.filter((ref) => chain.has(ref));
-            const waiting = refs.filter((ref) => !chain.has(ref));
-            return [waiting.length ? line("Close ", links(waiting), " first.") : null,
-              closed.length ? line(links(closed), closed.length > 1 ? " are closed. Their sub-items cannot close."
-                : " is closed. Its sub-items cannot close.") : null];
-          }
+            return { ...step, label: "Name the repository that the work changes", action: edit("Add repository", focus("#repositories-field")) };
           case "children":
-            return [line("Close the open sub-items first.")];
-          case "summary":
-            return [line("The agent that finishes the work writes it. Run ", CopyCommand(`/tm:implement ${key}`), ".")];
-          case "verification":
-            return [line("The agent that finishes the work records it. Run ", CopyCommand(`/tm:implement ${key}`),
-              " or ", CopyCommand(`/tm:validate ${key}`), ".")];
+            return { ...step, label: "Finish the sub-items", notes: [refLinks(gate.refs)] };
           default:
-            return [];
+            return { ...step, label: gate.detail };
         }
+      }
+      function refLinks(ids, most = 6) {
+        const links = ids.slice(0, most).flatMap((id, index) => [index ? ", " : null, RefLink(id)]);
+        return [links, ids.length > most ? ` +${ids.length - most}` : null];
+      }
+      /** What a blocked item waits for: drafts and closed items above it, then unfinished dependencies. */
+      function blockerSteps(d) {
+        const refs = (check) => (d.close_gates.find((gate) => gate.check === check) || { refs: [] }).refs;
+        const titles = new Map([...d.ancestors, ...d.depends_on].map((other) => [other.id, other.title]));
+        const above = new Set(d.ancestors.map((a) => a.id));
+        const link = (id) => RefLink(id, titles.get(id));
+        const waiting = refs("dependencies");
+        return [
+          ...refs("finalized").map((id) => ({ check: "finalized", label: ["Finalize ", link(id)] })),
+          ...waiting.filter((id) => above.has(id)).map((id) => ({ check: "closed", label: [link(id), " is closed"],
+            notes: ["Its sub-items cannot start or close. Create a new item for this work."] })),
+          ...waiting.filter((id) => !above.has(id)).map((id) => ({ check: "dependency", label: ["Finish ", link(id)] })),
+          ...d.depends_on.filter((other) => other.state === "done")
+            .map((other) => ({ check: "dependency", ok: true, label: [link(other.id), " is done"] })),
+        ];
+      }
+      /** The checklist of each state: its name, steps and last step. */
+      function checklistOf(d) {
+        const fm = d.frontmatter;
+        const move = (status) => () => api("/api/move", { id: fm.id, status });
+        if (fm.draft) {
+          return { name: "Steps to finalize", steps: d.ready_gates.map((gate) => gateStep(gate, d)),
+            last: { text: "Finalize", run: () => api("/api/finalize", { id: fm.id }), said: "finalized" } };
+        }
+        if (d.row.state === "blocked") return { name: "Steps to unblock", steps: blockerSteps(d) };
+        if (d.row.state === "ready" && d.close_gates.some((gate) => !gate.ok)) {
+          return { name: "Next step", steps: [], hint: "Start the work, or copy the command for an agent.",
+            last: { text: "Start", run: move("active"), said: "started" }, more: CopyCommand("implement", fm.id) };
+        }
+        const openChildren = d.close_gates.some((gate) => gate.check === "children" && !gate.ok);
+        return { name: "Steps to finish",
+          steps: d.close_gates.filter((gate) => gate.check in EVIDENCE || (gate.check === "children" && d.children.length))
+            .map((gate) => gateStep(gate, d, openChildren)),
+          hint: "A done item cannot change.", last: { text: "Mark done", run: move("done"), said: "done" } };
       }
       /**
-       * The checks of a gate, with pass or fail, and under each failed check who acts and how.
-       * ``pending`` checks wait for earlier checks: neutral, without guidance, and still open.
+       * The steps of the open item before it moves to the next state: open steps first, then one line for the
+       * completed ones. The last step is a button only when no step is open.
        */
-      function gateList(gates, d, pending = new Set()) {
-        const list = h("ul", { class: "gates" });
-        for (const gate of gates) {
-          const waiting = !gate.ok && pending.has(gate.check);
-          const item = h("li", { class: "gate", "data-ok": String(gate.ok), "data-check": gate.check,
-            "data-pending": waiting ? "true" : null,
-            title: EVIDENCE[gate.check] && gate.revision != null ? `Current revision: ${gate.revision}` : null },
-            icon(gate.ok ? "check" : waiting ? "st-backlog" : "x"));
-          const body = h("span", { class: "gate-body" }, gateText(gate, d));
-          if (waiting) body.append(h("span", { class: "gate-how", text: "Pending: the checks above come first." }));
-          else if (!gate.ok) body.append(...gateGuidance(gate, d).filter(Boolean));
-          item.append(body);
-          list.append(item);
+      function checklist(d) {
+        const id = d.frontmatter.id;
+        if (d.frontmatter.status === "done" || S.missing) return null;
+        const { name, steps, hint, last, more } = checklistOf(d);
+        const item = (step) => h("li", { class: "step", "data-check": step.check, "data-ok": String(!!step.ok), "data-status": step.status },
+          icon(step.ok ? "check" : { fail: "x", blocked: "bang", stale: "stale" }[step.status] || "st-backlog"),
+          h("div", { class: "step-body" }, h("span", { class: "step-label" }, step.label),
+            (step.notes || []).filter(Boolean).map((note) => (note instanceof Node ? note : h("span", { class: "step-note" }, note))),
+            step.action));
+        const left = steps.filter((step) => !step.ok);
+        const done = steps.filter((step) => step.ok);
+        const section = h("section", { class: "card checklist", "aria-label": name }, h("div", { class: "section-title" }, name));
+        section._steps = stepsKey(d);
+        if (left.length) section.append(h("ul", { class: "step-list" }, left.map(item)));
+        if (done.length) {
+          const details = h("details", { class: "steps-done", open: S.stepsDone },
+            h("summary", { id: "steps-done" }, `${done.length} of ${steps.length} done`), h("ul", { class: "step-list" }, done.map(item)));
+          details.addEventListener("toggle", () => { S.stepsDone = details.open; });
+          section.append(details);
         }
-        return list;
+        // A refusal stays until the steps change: then its reason no longer applies.
+        if (S.refused && S.refused.id === id && S.refused.steps === stepsKey(d)) {
+          section.append(h("p", { class: "field-error", role: "alert", text: S.refused.text }));
+        }
+        if (!last) {
+          section.append(h("p", { class: "hint", text: d.frontmatter.status === "active" ? "The work can go on after this." : "The work can start after this." }));
+        } else if (left.length) {
+          section.append(h("p", { class: "hint", "data-last": "" }, `${last.text}: ${plural(left.length, "step")} left`));
+        } else {
+          if (hint) section.append(h("p", { class: "hint", text: hint }));
+          section.append(h("div", { class: "actions" }, lastStep(id, last), more));
+        }
+        return section;
       }
-      /** Definition of ready of a draft, with Finalize. Finalize stays disabled while a check fails. */
-      function readyCard(d) {
-        const gates = d.ready_gates;
-        const failed = gates.filter((g) => !g.ok);
-        const ready = failed.length === 0;
-        const verdict = ready ? "Ready to finalize" : `Not ready · ${plural(failed.length, "check")} open`;
-        // aria-disabled, not disabled: the button stays in the Tab order, so keyboard and
-        // screen-reader users reach it and hear its cause.
-        const blocked = !ready || S.missing;
+      const stepsKey = (d) => JSON.stringify([d.row.state, d.frontmatter.status, d.ready_gates, d.close_gates]);
+      /** The button that moves the item to the next state. A refusal shows in the checklist, with the steps as they are now. */
+      function lastStep(id, { text, run, said }) {
         let running = false;
-        const finalize = Button(ready ? "Finalize" : `Finalize (${plural(failed.length, "check")} open)`, {
-          kind: "primary", size: "sm", attrs: { id: "finalize", "aria-disabled": blocked ? "true" : null,
-            "aria-describedby": ready ? null : "finalize-cause" },
-          onclick: async () => {
-            if (blocked || running) return;
-            running = true;
-            finalize.setAttribute("aria-disabled", "true");
-            const id = d.frontmatter.id;
-            try {
-              const result = await api("/api/finalize", { id });
-              toast(result.message || `${id} finalized`);
-            } catch (failure) {
-              // The first line names the refusal; the panel reloads with the failed checks.
-              toast(`Not finalized: ${String(failure.message).split("\n")[0]}`);
-            }
-            await afterChange();
-            leaveField();
-          } });
-        const cause = ready ? null : h("p", { class: "hint", id: "finalize-cause",
-          text: `Finalize needs every check: ${failed.map(gatePlain).join("; ")}.` });
-        return h("section", { class: "card readiness", "data-card": "ready", "aria-label": "Definition of ready" },
-          h("div", { class: "section-title" }, "Definition of ready",
-            h("span", { class: "right verdict", "data-closable": String(ready), text: verdict })),
-          gateList(gates, d), cause, h("div", { class: "actions" }, finalize));
+        const button = Button(text, { kind: "primary", size: "sm", attrs: { id: "last-step" }, onclick: async () => {
+          if (running) return;
+          running = true;
+          button.setAttribute("aria-disabled", "true");
+          S.refused = null;
+          let refusal = null;
+          try {
+            const result = await run();
+            toast(result.message || `${id} ${said}`);
+          } catch (failure) {
+            // The lines after the first one name the open conditions, which the steps show.
+            const reason = String(failure.message).split("\n")[0].replace(/:$/, "");
+            refusal = `Taskman refused “${text}”: ${reason}.`.replace(/\.\.$/, ".");
+          }
+          await afterChange();
+          if (S.item !== id) return;
+          if (refusal && S.detail) {
+            S.refused = { id, text: refusal, steps: stepsKey(S.detail) };
+            refreshChecklist(S.detail, { force: true });
+          } else leaveField();
+        } });
+        return button;
       }
-      function readinessCard(d) {
-        const gates = d.close_gates;
-        const failing = gates.filter((g) => !g.ok).length;
-        const closable = failing === 0;
-        const verdict = closable ? "Ready to close" : `Not closable · ${plural(failing, "check")} open`;
-        // Summary and verification count only once the work may close: before that they are pending.
-        const earlier = gates.some((g) => !g.ok && ["finalized", "dependencies", "children"].includes(g.check));
-        const list = gateList(gates, d, new Set(earlier ? ["summary", "verification"] : []));
-        return h("section", { class: "card readiness", "aria-label": "Close readiness" },
-          h("div", { class: "section-title" }, "Close readiness",
-            h("span", { class: "right verdict", "data-closable": String(closable), text: verdict })),
-          list,
-          closable ? h("p", { class: "close-cmd" }, "Ready to close: an agent can run ", h("code", { text: `taskman task done ${d.frontmatter.id}` })) : null);
+      /**
+       * Show new steps in a panel that is not rendered again, such as while the title has the focus. The focus stays
+       * on its control of the checklist, or goes to the title.
+       */
+      function refreshChecklist(d, { force = false } = {}) {
+        const shown = $(".checklist", preview);
+        if (!shown || (!force && shown._steps === stepsKey(d))) return;
+        const focused = shown.contains(document.activeElement) ? document.activeElement : null;
+        const next = checklist(d);
+        if (next) shown.replaceWith(next);
+        else shown.remove();
+        $(".props > .state", preview)?.replaceWith(StateChip(d.row));
+        if (focused) ((next && focused.id && $(`[id="${CSS.escape(focused.id)}"]`, next)) || $("#detail-title", preview))?.focus({ preventScroll: true });
       }
       function subItems(d) {
         const fm = d.frontmatter;
@@ -4685,7 +4700,7 @@
         return section;
       }
       function relItem(item) {
-        const state = { state: item.state, blockers: [], draft: item.state === "draft" };
+        const state = { state: item.state, blockers: [] };
         return h("button", { class: "rel-item", type: "button", "data-ref": item.id, onclick: () => openItem(item.id) },
           item.type ? TypeIcon(item.type) : h("span"),
           h("span", { class: "key", text: item.id }),
@@ -5853,6 +5868,7 @@
       }
       /** A view or project of the sidebar opens the list. */
       function leaveTokens(change) {
+        if (change.view) rememberView(change.view);
         Object.assign(S, change);
         location.assign(buildURL());
       }
@@ -6053,7 +6069,7 @@
         buildToolbar();
         loadCollapsed();
         readURL();
-        if (location.pathname !== "/") history.replaceState({ panel: false }, "", buildURL());
+        writeURL("replace"); // names the view also in an address without one, and drops a /items/KEY path
         syncControls();
         renderTop();
         renderNav();

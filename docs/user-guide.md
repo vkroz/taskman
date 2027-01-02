@@ -82,7 +82,7 @@ Name the git repository that the work changes. Use its remote address, not a loc
   taskman task finalize TM-42
   ```
 
-In the UI, the card **Definition of ready** shows the checks of a draft. **Finalize** works when all checks pass.
+In the UI, the checklist above **Status** shows the open steps of a draft. Each step has a button that takes you to the field or copies the command for an agent. The button **Finalize** shows when no step is open.
 
 If you change the title or the description after the review, the review is out of date. Review the item again. The specification lists [each change that has this effect](specification.md#revision).
 
@@ -94,7 +94,7 @@ If you change the title or the description after the review, the review is out o
 taskman task edit TM-43 --add-dependency TM-42
 ```
 
-**Position.** In the UI, open the view **Active**, **Backlog** or **Drafts** and sort by **Manual**. Then drag the item among the items with the same parent. In the CLI, run `taskman task edit TM-43 --position 1`.
+**Position.** In the UI, open the view **All**, **Draft** or **Active** and sort by **Manual**. Then drag the item among the items with the same parent. In the CLI, run `taskman task edit TM-43 --position 1`.
 
 ## Work on an item
 
@@ -188,11 +188,11 @@ To close an item by hand:
    taskman task done TM-42
    ```
 
-If Taskman refuses, it names each open condition. In the UI, the card **Close readiness** shows the same conditions. Close the children and the dependencies first.
+If Taskman refuses, it names each open condition. Close the children and the dependencies first. In the UI, the checklist above **Status** shows the open steps, and the button **Mark done** when no step is open.
 
 ## Find items
 
-**UI.** The sidebar selects a view and a project. The view **Attention** shows the items that wait for you or for the next agent. Search finds text, and a key such as `TM-42` with Enter opens that item. The address of the page keeps the view and the filters, so you can save it or send it. Press `?` to see the keyboard shortcuts.
+**UI.** The sidebar selects a view and a project. The view **All** opens first. After that, Taskman opens the view that you selected last. The view **Attention** shows the items that wait for you or for the next agent. Search finds text, and a key such as `TM-42` with Enter opens that item. The address of the page keeps the view and the filters, so you can save it or send it. Press `?` to see the keyboard shortcuts.
 
 **CLI.** The filters combine:
 
