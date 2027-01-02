@@ -32,7 +32,7 @@ All Python code is in `taskman/src/taskman/`.
 | SQL store | `storage/sql_store.py`, `sql.py`, `schema.py`, `accounts.py` | Keeps items, people and tokens in SQLite or Postgres. |
 | Remote store | `storage/remote.py` | The store of the CLI. It sends whole operations to the server. |
 | Workspace UI (user interface) | `commands/ui.py`, `commands/workspace.html` | One web page and its queries. |
-| Installer | `commands/install.py` | Installs the `tm` plugin in Claude Code and Codex. |
+| Installer | `commands/install.py` | Installs the `tm` plugin in Claude Code, Codex and GitHub Copilot. |
 | Channel | `commands/channel.py` | Sends new comments into a Claude Code session, through the Model Context Protocol (MCP). |
 
 The `tm` plugin is in `plugins/tm/`. It contains only text: skills, agents and rules. All changes of items go through the CLI.
@@ -206,7 +206,7 @@ The [operations runbook](operations-runbook.md) gives the steps. These decisions
 
 `taskman install` uses the plugin commands of each coding tool. A new tool needs an entry in `PLATFORMS` in `commands/install.py`, and a branch in `install()` if it updates plugins in another way. The storage and the life cycle do not change.
 
-Claude Code and Codex read the same skills. The skills call only the `taskman` CLI, so both tools follow the same rules.
+Claude Code, Codex and GitHub Copilot read the same skills. The skills call only the `taskman` CLI, so all tools follow the same rules.
 
 ## Limits
 

@@ -218,7 +218,7 @@ Taskman shows the value of a token one time. A revoked token stops at the next r
 
 ## Coding tools
 
-The `tm` plugin gives Claude Code and Codex the same skills: define, design, review, plan, implement and validate work. Both tools use the same items. The plugin also has skills for code review, code comments, commits and documentation.
+The `tm` plugin gives Claude Code, Codex and GitHub Copilot the same skills: define, design, review, plan, implement and validate work. All tools use the same items. The plugin also has skills for code review, code comments, commits and documentation.
 
 `taskman channel` is experimental. It sends the new comments of one item into a running Claude Code session.
 

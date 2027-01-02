@@ -59,7 +59,7 @@ Run these commands from the repository root. In the last one, name only the codi
 ```bash
 uv tool install --force --editable ./taskman
 taskmanctl init
-taskman install claude-code codex --source "$PWD"
+taskman install claude-code codex copilot --source "$PWD"
 ```
 
 **Result:** `taskman` runs the code of the checkout. The local server in Docker has an image of that code. It keeps the data of your local server. After a change of the server code, run `taskmanctl init` again. If this computer uses another server, `init` stops: `taskmanctl init --switch` changes to the local server.
@@ -103,7 +103,7 @@ The tests delete all data in that database, so its name must end with `_test`. U
    claude plugin validate plugins/tm
    ```
 
-2. Install the plugin from the checkout: `taskman install claude-code codex --source "$PWD"`.
+2. Install the plugin from the checkout: `taskman install claude-code codex copilot --source "$PWD"`.
 3. Start a new session in each tool and use the skill that you changed.
 4. In `taskman/`, run `uv run pytest tests/test_command_tree.py tests/test_install.py`. The first file checks that each `taskman` command in the texts exists.
 
@@ -140,7 +140,7 @@ The tests delete all data in that database, so its name must end with `_test`. U
 **When:** another coding tool must get the `tm` plugin.
 
 1. Add an entry to `PLATFORMS` in `commands/install.py`, with the program name and the arguments of its install command.
-2. Check how the tool lists and updates a marketplace. The class `Platform` reads the JSON (JavaScript Object Notation) output of that command.
+2. Check how the tool lists and updates a marketplace. The class `Platform` reads the JSON (JavaScript Object Notation) output of that command. If the output has another form, add a subclass, as for Copilot.
 3. If the tool updates a plugin in another way than Codex, add a branch to `install()`.
 4. Add cases to `tests/test_install.py`.
 5. Test the installation in the tool itself.

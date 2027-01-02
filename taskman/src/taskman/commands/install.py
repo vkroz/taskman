@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -16,6 +18,10 @@ from taskman.storage.store import SETUP_HINT
 class Platform:
     executable: str
     install_args: tuple[str, ...]
+
+    def marketplace_source(self, source: str) -> str:
+        """The source in the form that the `marketplace add` of this tool accepts."""
+        return source
 
     def source_registered(self, source: str) -> bool:
         args = [self.executable, "plugin", "marketplace", "list", "--json"]
@@ -43,9 +49,41 @@ class Platform:
             raise typer.BadParameter(f"cannot read {self.executable} marketplace list: {exc}") from exc
 
 
+class Copilot(Platform):
+    def marketplace_source(self, source: str) -> str:
+        # Copilot writes the branch after "#", not after "@".
+        return re.sub(r"^([\w.-]+/[\w.-]+)@", r"\1#", source)
+
+    def source_registered(self, source: str) -> bool:
+        try:
+            entries = json.loads(run([self.executable, "plugin", "marketplace", "list", "--json"]))
+            existing = next((entry for entry in entries if entry.get("name") == "taskman"), None)
+            if existing is None:
+                return False
+            # For example "GitHub: vkroz/taskman", "URL: https://..." or "Local: /path".
+            kind, _, current = existing["source"].partition(": ")
+        except (ValueError, TypeError, AttributeError, KeyError) as exc:
+            raise typer.BadParameter(f"cannot read {self.executable} marketplace list: {exc}") from exc
+        if kind != "Local" and (ref := self._registered_ref()):
+            current = f"{current}#{ref}"
+        if current != self.marketplace_source(source):
+            raise typer.BadParameter(f"{self.executable} already has a taskman marketplace from {current!r}; choose that source or remove that registration explicitly")
+        return True
+
+    def _registered_ref(self) -> str | None:
+        """The branch of the registered marketplace. Only the settings file of Copilot names it."""
+        settings = Path(os.environ.get("COPILOT_HOME") or "~/.copilot").expanduser() / "settings.json"
+        try:
+            data = json.loads(settings.read_text(encoding="utf-8"))
+            return data["extraKnownMarketplaces"]["taskman"]["source"].get("ref")
+        except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
+            raise typer.BadParameter(f"cannot read the branch of the taskman marketplace in {settings}: {exc!r}") from exc
+
+
 PLATFORMS = {
     "claude-code": Platform("claude", ("plugin", "install", "tm@taskman", "--scope", "user")),
     "codex": Platform("codex", ("plugin", "add", "tm@taskman")),
+    "copilot": Copilot("copilot", ("plugin", "install", "tm@taskman")),
 }
 
 
@@ -70,11 +108,11 @@ def _choices() -> str:
 
 def install(
     tools: list[str] | None = typer.Argument(
-        None, metavar="[TOOL]...", help="claude-code or codex. Without a tool, print the supported tools."
+        None, metavar="[TOOL]...", help="claude-code, codex or copilot. Without a tool, print the supported tools."
     ),
     source: str = typer.Option("vkroz/taskman@main", "--source", help="GitHub repository as OWNER/REPO@REF, or a local Taskman checkout."),
 ) -> None:
-    """Install the tm plugin in Claude Code or Codex. Run it again to get the newest plugin.
+    """Install the tm plugin in Claude Code, Codex or GitHub Copilot. Run it again to get the newest plugin.
 
     The plugin gives the agent the skills that use Taskman. Without a tool, the command installs nothing.
     """
@@ -108,8 +146,8 @@ def install(
     for name in targets:
         adapter = PLATFORMS[name]
         if not registered[name]:
-            run([adapter.executable, "plugin", "marketplace", "add", source])
-        elif name == "claude-code":
+            run([adapter.executable, "plugin", "marketplace", "add", adapter.marketplace_source(source)])
+        elif name in ("claude-code", "copilot"):
             run([adapter.executable, "plugin", "marketplace", "update", "taskman"])
         elif not local.exists():
             # Codex keeps a snapshot of a Git source and reads a local source on install.

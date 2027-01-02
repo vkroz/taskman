@@ -16,7 +16,7 @@ Work
 Setup
   configure  Set the server that this computer uses.
   auth       Log in, log out and manage access tokens.
-  install    Install the tm plugin in Claude Code and Codex.
+  install    Install the tm plugin in Claude Code, Codex and GitHub Copilot.
 
 Background
   channel    (Experimental) Deliver new comments to Claude Code, which runs this itself.

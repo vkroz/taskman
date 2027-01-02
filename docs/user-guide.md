@@ -13,7 +13,7 @@ Taskman has four types of work: epic, feature, task and bugfix. This guide calls
 
 This is the usual path of one item. The next sections explain each step.
 
-The agent has skills for this work, written here as in Claude Code, for example `/tm:review`. In Codex, type `$` and select the skill of the same name.
+The agent has skills for this work, written here as in Claude Code and Copilot, for example `/tm:review`. In Codex, type `$` and select the skill of the same name.
 
 1. In the UI, create an item and describe the outcome.
 2. Open the item and select **Copy link**.
@@ -225,7 +225,7 @@ taskman auth login
 taskman auth status
 ```
 
-`taskman auth login` opens the browser, and you sign in with your Google account. `taskman auth status` must print `Logged in to https://taskman.example.com as` and your name. Then install the plugin with `taskman install claude-code` or `taskman install codex`.
+`taskman auth login` opens the browser, and you sign in with your Google account. `taskman auth status` must print `Logged in to https://taskman.example.com as` and your name. Then install the plugin with `taskman install claude-code`, `taskman install codex` or `taskman install copilot`.
 
 **On a machine without a browser**, or on a server without Google sign-in, use a personal access token:
 
@@ -377,6 +377,7 @@ To delete the data instead, run `docker volume rm taskman_db-data`, then `taskma
 ```bash
 claude plugin marketplace remove taskman
 codex plugin marketplace remove taskman
+copilot plugin marketplace remove taskman --force
 ```
 
 #### Login
@@ -420,6 +421,8 @@ For problems of the local server itself, see the [operations runbook](operations
    claude plugin marketplace remove taskman
    codex plugin remove tm@taskman
    codex plugin marketplace remove taskman
+   copilot plugin uninstall tm@taskman
+   copilot plugin marketplace remove taskman
    ```
 
 2. Log out while the server still runs:
