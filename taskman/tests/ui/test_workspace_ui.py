@@ -52,7 +52,7 @@ expect = sync_api.expect
 pytestmark = pytest.mark.ui
 
 DESKTOP = {"viewport": {"width": 1440, "height": 900}}
-NARROW = {"viewport": {"width": 800, "height": 900}}  # the properties show above the description
+NARROW = {"viewport": {"width": 800, "height": 900}}  # the properties show below the description
 MOBILE = {"viewport": {"width": 390, "height": 844}, "has_touch": True}
 KEY = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 
@@ -586,24 +586,17 @@ def test_detail_panel(ro, desktop):
         assert not any(line.lstrip().startswith("#") for line in lines)
 
     visit(desktop, ro, "/?item=RES-4")
-    expect(desktop.locator("#preview .verdict")).to_contain_text("Not closable")
-    status = desktop.locator('#preview .gate[data-check="verification"] .gate-status')
-    expect(status).to_have_text("failed")
+    status = _step(desktop, "verification").locator('.step-note[data-status="fail"]')
+    expect(status).to_have_text("Failed. Show the entry")
     fail = desktop.evaluate("""() => { const p = document.createElement('span'); p.style.color = 'var(--fail)';
         document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; }""")
     assert status.evaluate("s => getComputedStyle(s).color") == fail
-    expect(desktop.locator('#preview .gate[data-check="summary"] .gate-status')).to_have_text("not written yet")
+    expect(_step(desktop, "summary").locator(".step-label")).to_have_text("Write the summary")
     first = desktop.locator("#preview .timeline article.entry").first
     expect(first).to_have_attribute("data-result", "fail")
     entries = desktop.locator("#preview .timeline .entry")
     assert entries.count() > 2
     assert desktop.locator("#preview .timeline .entry time[datetime]").count() == entries.count()
-
-    visit(desktop, ro, "/?item=TM-12")
-    finalized = desktop.locator('#preview .gate[data-check="finalized"]')
-    expect(finalized.locator(".gate-text")).to_have_text("Not finalized (draft)")
-    expect(finalized.locator(".gate-how")).to_have_text("A person finalizes the draft when it is ready.")
-    assert finalized.locator("[data-ref]").count() == 0
 
     visit(desktop, ro, "/?item=TM-3")
     expect(desktop.locator("#preview .locked")).to_have_text("Closed with evidence")
@@ -630,14 +623,14 @@ def test_an_item_opens_centered_in_place_of_the_list(ro, chromium, width):
         main, lead, content = box(page, "#main"), box(page, "#preview .d-lead"), box(page, "#preview .d-rest")
         assert content["width"] <= 800 and lead["width"] == content["width"]
         assert abs(content["x"] + content["width"] / 2 - (main["x"] + main["width"] / 2)) <= 1
-        # The properties: beside the content column on wide screens, above the description on narrow ones.
+        # The properties: beside the content column on wide screens, below the description on narrow ones.
         side = box(page, '#preview [role=group][aria-label="Properties"]')
         description = box(page, '#preview section[aria-label="Description"]')
         expect(page.locator("#preview .d-side #status-field")).to_be_visible()
         if width >= 1150:
-            assert side["x"] >= content["x"] + content["width"] and side["y"] < description["y"]
+            assert side["x"] >= content["x"] + content["width"] and side["y"] <= lead["y"]
         else:
-            assert side["y"] + side["height"] <= description["y"]
+            assert description["y"] + description["height"] <= side["y"] and side["y"] + side["height"] <= content["y"]
         # Previous and next move between items and stay in the centered view.
         ids = row_ids(page)
         after = ids[ids.index("TM-6") + 1]
@@ -1115,7 +1108,7 @@ def test_status_assignee_and_labels_save_in_place(rw, request, viewport):
     expect(detail_key(page)).to_have_text("TM-13")
     options = page.eval_on_selector_all("#status-field option", "os => os.map(o => [o.value, o.disabled, o.textContent])")
     assert options == [["backlog", False, "Backlog"], ["active", True, "Active (finalize first)"],
-                       ["done", True, "Done (3 checks open)"]]
+                       ["done", True, "Done (finalize first)"]]
 
     visit(page, rw, "/?item=RES-5")
     expect(detail_key(page)).to_have_text("RES-5")
@@ -1246,79 +1239,24 @@ def _copied(page) -> list[str]:
     return page
 
 
-@pytest.mark.parametrize("viewport", ["desktop", "narrow", "mobile"])
-def test_a_draft_shows_its_readiness_checks_and_finalizes_when_they_pass(chromium, rw, request, tmp_path, viewport):
-    page = request.getfixturevalue(viewport)
-    visit(page, rw, "/?view=drafts&item=TM-13")
-    expect(detail_key(page)).to_have_text("TM-13")
-    card = page.locator('#preview [data-card="ready"]')
-    expect(card.locator(".section-title")).to_contain_text("Definition of ready")
-    checks = card.locator(".gate")
-    expect(checks).to_have_count(4)
-    assert checks.evaluate_all("gs => gs.map(g => [g.dataset.check, g.dataset.ok])") == [
-        ["title", "true"], ["description", "false"], ["repositories", "false"], ["review", "false"]]
-    finalize = page.locator("#finalize")
-    expect(finalize).to_be_disabled()
-    expect(finalize).to_have_text("Finalize (3 checks open)")
-    # The button stays in the Tab order, so its cause reaches keyboard and screen-reader users.
-    finalize.focus()
-    expect(finalize).to_be_focused()
-    expect(finalize).to_have_accessible_description(re.compile("Description is empty"))
-    # A click on the blocked button sends nothing: waiting for the request times out.
-    with pytest.raises(Exception, match="Timeout"):
-        with page.expect_request(lambda r: r.url.endswith("/api/finalize"), timeout=500):
-            finalize.click(force=True)
-    expect(page.locator("#finalize-cause")).to_contain_text("Description is empty")
-    expect(page.locator("#finalize-cause")).to_contain_text("No repository on the item or an ancestor")
+# ---- the checklist leads to the next state (TM-34) ----
 
-    agent = agent_store(tmp_path)
-    lifecycle.update_body(agent, "TM-13", "# Rename the --kind option\n\nThe outcome.\n")
-    lifecycle.set_repositories(agent, "TM-13", ["github.com/vkroz/taskman"])
-    lifecycle.record(agent, "TM-13", "review", "Codex", "The checklist passes.", "pass")
-    agent.close()
-    visit(page, rw, "/?view=drafts&item=TM-13")
-    expect(page.locator('#preview [data-card="ready"] .verdict')).to_have_text("Ready to finalize")
-    expect(page.locator("#finalize")).to_be_enabled()
-    expect(row(page, "TM-13")).to_have_count(1)
-    expect(page.locator("#preview .props [data-state]")).to_have_text("Draft")
-    drafts = page.locator('button[data-view="drafts"] .n-count')
-    before = int(drafts.inner_text())
-    page.locator("#finalize").click()
-    expect(page.locator("#toasts")).to_contain_text("TM-13 finalized")
-    eventually(lambda: rw.api("/api/show/TM-13")["frontmatter"]["draft"] is False)
-    expect(page.locator('#preview [data-card="ready"]')).to_have_count(0)
-    expect(page.locator("#preview .props [data-state]")).not_to_have_text("Draft")
-    expect(row(page, "TM-13")).to_have_count(0)  # the Draft view no longer holds it
-    expect(drafts).to_have_text(str(before - 1))
-    expect(page.locator("#detail-title")).to_be_focused()
-
-
-def test_a_refused_finalize_reloads_the_failed_checks(chromium, rw, desktop, tmp_path):
-    agent = agent_store(tmp_path)
-    lifecycle.update_body(agent, "TM-13", "# Rename the --kind option\n\nThe outcome.\n")
-    lifecycle.set_repositories(agent, "TM-13", ["github.com/vkroz/taskman"])
-    lifecycle.record(agent, "TM-13", "review", "Codex", "The checklist passes.", "pass")
-    visit(desktop, rw, "/?view=drafts&item=TM-13")
-    expect(desktop.locator("#finalize")).to_be_enabled()
-    # Another writer changes the description after the page showed it: the review is stale.
-    lifecycle.update_body(agent, "TM-13", "# Rename the --kind option\n\nThe outcome, changed.\n")
-    agent.close()
-    desktop.locator("#finalize").click()
-    expect(desktop.locator("#toasts")).to_contain_text("Not finalized: cannot finalize TM-13")
-    expect(desktop.locator('#preview [data-card="ready"] .verdict')).to_have_text("Not ready · 1 check open")
-    expect(desktop.locator("#finalize")).to_be_disabled()
-    expect(desktop.locator("#finalize-cause")).to_have_text("Finalize needs every check: Readiness review: out of date.")
-    assert rw.api("/api/show/TM-13")["frontmatter"]["draft"] is True
-
-
-# ---- readiness cards tell the person how to act (TM-6) ----
-
+CHECKLIST = "#preview .checklist"
 REV_NUMBER = re.compile(r"rev\s*\d", re.I)
-CLOSE_CARD = '#preview section[aria-label="Close readiness"]'
 
 
-def _gate(page, check, card=CLOSE_CARD):
-    return page.locator(f'{card} .gate[data-check="{check}"]')
+def _step(page, check):
+    return page.locator(f'{CHECKLIST} .step[data-check="{check}"]')
+
+
+def _steps(page, done=False):
+    """The checks of the open steps, or of the completed ones."""
+    group = ".steps-done .step" if done else ":scope > .step-list > .step"
+    return page.locator(CHECKLIST).locator(group).evaluate_all("steps => steps.map(s => s.dataset.check)")
+
+
+def _last(page):
+    return page.locator("#last-step")
 
 
 def _color(page, var):
@@ -1326,13 +1264,8 @@ def _color(page, var):
         document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; }}""")
 
 
-def _no_revision_numbers(page):
-    for card in page.locator("#preview .readiness").all():
-        assert not REV_NUMBER.search(card.inner_text()), card.inner_text()
-
-
 def _feature_with_task(agent):
-    """An open feature with one open, finalized task: both pass every check before summary and verification."""
+    """An open feature with one open, finalized task."""
     feature = lifecycle.create(agent, "Guide the person", "feat", None, project="TM").id
     ready.finalize(agent, feature)
     task = lifecycle.create(agent, "Write the guidance lines", "task", feature).id
@@ -1340,102 +1273,234 @@ def _feature_with_task(agent):
     return feature, task
 
 
-def test_a_draft_tells_how_to_meet_the_definition_of_ready(chromium, rw, desktop):
-    visit(desktop, rw, "/?view=drafts&item=TM-13")
-    card = '#preview [data-card="ready"]'
-    review = _gate(desktop, "review", card)
-    expect(review.locator(".gate-text")).to_have_text("Readiness review: not done yet")
-    expect(review.locator(".gate-how")).to_have_text(
-        "An agent checks the draft against the definition of ready. Run /tm:review TM-13 in Claude Code or Codex.")
-    revision = rw.api("/api/show/TM-13")["frontmatter"]["revision"]
-    expect(review).to_have_attribute("title", f"Current revision: {revision}")
+def _complete_draft(folder, key="TM-13"):
+    agent = agent_store(folder)
+    lifecycle.update_body(agent, key, "# Rename the --kind option\n\nThe outcome.\n")
+    lifecycle.set_repositories(agent, key, ["github.com/vkroz/taskman"])
+    lifecycle.record(agent, key, "review", "Codex", "The checklist passes.", "pass")
+    agent.close()
+
+
+@pytest.mark.parametrize("viewport", ["desktop", "narrow", "mobile"])
+def test_the_title_and_the_description_come_before_the_checklist_and_the_status(ro, request, viewport):
+    page = request.getfixturevalue(viewport)
+    for key in ("TM-12", "TM-10", "RES-5", "RES-4", "TM-1"):
+        visit(page, ro, f"/?item={key}")
+        expect(detail_key(page)).to_have_text(key)
+        expect(page.locator(CHECKLIST)).to_have_count(1)
+        order = page.evaluate("""() => [...document.querySelectorAll(
+            '#detail-title, #preview .description, #preview .checklist, #status-field')].map(n => n.id || n.classList[1])""")
+        assert order == ["detail-title", "description", "checklist", "status-field"], key
+        assert box(page, CHECKLIST)["bottom"] <= box(page, "#status-field")["top"]
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if viewport != "desktop":
+            assert box(page, "#preview .description")["bottom"] <= box(page, CHECKLIST)["top"]
+    visit(page, ro, "/?item=TM-3")
+    expect(page.locator("#preview .locked")).to_be_visible()
+    expect(page.locator(CHECKLIST)).to_have_count(0)
+
+
+def test_the_checklist_follows_the_state(rw, desktop, tmp_path):
+    region = desktop.locator(CHECKLIST)
+    # Draft.
+    visit(desktop, rw, "/?item=TM-13")
+    expect(region).to_have_accessible_name("Steps to finalize")
+    assert _steps(desktop) == ["description", "repositories", "review"]
+    assert _steps(desktop, done=True) == ["title"]
+    expect(region.locator("summary")).to_have_text("1 of 4 done")
+    expect(region.locator("[data-last]")).to_have_text("Finalize: 3 steps left")
+    expect(_last(desktop)).to_have_count(0)
+    # Blocked: one link for each item to finish, and no last step.
+    visit(desktop, rw, "/?item=TM-10")
+    expect(region).to_have_accessible_name("Steps to unblock")
+    assert region.locator("[data-ref]").evaluate_all("as => as.map(a => a.dataset.ref)") == ["TM-8", "TM-9"]
+    expect(region.locator("button")).to_have_count(0)
+    # Ready.
+    visit(desktop, rw, "/?item=RES-5")
+    expect(region).to_have_accessible_name("Next step")
+    assert _steps(desktop) == []
+    _last(desktop).click()
+    eventually(lambda: rw.api("/api/show/RES-5")["frontmatter"]["status"] == "active")
+    expect(desktop.locator("#toasts")).to_contain_text("RES-5 started")
+    expect(desktop.locator("#detail-title")).to_be_focused()
+    # Active.
+    expect(region).to_have_accessible_name("Steps to finish")
+    assert _steps(desktop) == ["summary", "verification"]
+    expect(region.locator("[data-last]")).to_have_text("Mark done: 2 steps left")
+    agent = agent_store(tmp_path)
+    lifecycle.record(agent, "RES-5", "summary", "Codex", "Shows the errors.")
+    lifecycle.record(agent, "RES-5", "verification", "Codex", "All pass.", "pass")
+    agent.close()
+    # The page shows the steps of the agent without a reload, while the title has the focus.
+    expect(_last(desktop)).to_have_text("Mark done", timeout=12000)
+    expect(region.locator("summary")).to_have_text("2 of 2 done")
+    _last(desktop).click()
+    eventually(lambda: rw.api("/api/show/RES-5")["frontmatter"]["status"] == "done")
+    expect(region).to_have_count(0)
+
+
+def test_a_parent_in_the_backlog_with_complete_steps_can_be_marked_done(rw, desktop, tmp_path):
+    agent = agent_store(tmp_path)
+    feature, task = _feature_with_task(agent)
+    visit(desktop, rw, f"/?item={feature}")
+    expect(_last(desktop)).to_have_text("Start")
+    for key in (task, feature):
+        lifecycle.record(agent, key, "summary", "Codex", "Done.")
+        lifecycle.record(agent, key, "verification", "Codex", "All pass.", "pass")
+        if key == task:
+            lifecycle.close(agent, task)
+    agent.close()
+    visit(desktop, rw, f"/?item={feature}")
+    expect(desktop.locator("#preview .props [data-state]")).to_have_text("Ready")
+    expect(_last(desktop)).to_have_text("Mark done")
+
+
+@pytest.mark.parametrize("viewport", ["desktop", "mobile"])
+def test_each_open_step_of_a_draft_leads_to_its_place(rw, request, viewport):
+    page = request.getfixturevalue(viewport)
+    # The server refuses an empty title, so the answer of this item shows one.
+    def no_title(route):
+        answer = route.fetch()
+        data = answer.json()
+        if data.get("ready_gates"):
+            data["ready_gates"][0] = {"check": "title", "ok": False, "detail": "Title is empty"}
+        route.fulfill(response=answer, json=data)
+
+    page.route("**/api/show/TM-13*", no_title)
+    visit(page, rw, "/?item=TM-13")
+    expect(detail_key(page)).to_have_text("TM-13")
+    region = page.locator(CHECKLIST)
+    region.get_by_role("button", name="Edit title").click()
+    expect(page.locator("#title-field")).to_be_focused()
+    region.get_by_role("button", name="Edit description").click()
+    expect(page.locator("#description-field")).to_be_focused()
+    region.get_by_role("button", name="Add repository").click()
+    expect(page.locator("#repositories-field")).to_be_focused()
+    _copied(page)
+    region.get_by_role("button", name="Copy review command").click()
+    assert page.evaluate("window.copied") == ["/tm:review TM-13"]
+    expect(page.locator("#toasts")).to_contain_text("Copied /tm:review TM-13. Paste it in Claude Code or Codex.")
+
+
+def test_each_open_step_of_active_work_leads_to_its_place(rw, desktop, tmp_path):
+    agent = agent_store(tmp_path)
+    feature, task = _feature_with_task(agent)
+    for key in (feature, task):
+        lifecycle.move(agent, key, "active")
+    agent.close()
+    visit(desktop, rw, f"/?item={feature}")
+    assert _steps(desktop) == ["children", "summary", "verification"]
+    for check in ("summary", "verification"):
+        expect(_step(desktop, check).locator(".step-note")).to_have_text("Do this after the sub-items.")
+    _step(desktop, "children").locator(f'[data-ref="{task}"]').click()
+    expect(detail_key(desktop)).to_have_text(task)
     _copied(desktop)
-    review.get_by_title("Copy /tm:review TM-13").click()
-    assert desktop.evaluate("window.copied") == ["/tm:review TM-13"]
-    expect(_gate(desktop, "repositories", card).locator(".gate-how")).to_have_text(
-        "Add one in Repositories, or run taskman task edit TM-13 --add-repo ADDRESS.")
-    expect(_gate(desktop, "description", card).locator(".gate-how")).to_have_text("Fill in the description below.")
-    expect(_gate(desktop, "title", card).locator(".gate-how")).to_have_count(0)
-    # The guidance lines replace the old hint about the checklist of taskman help.
-    expect(desktop.locator(card)).not_to_contain_text("checklist of taskman help")
-    expect(desktop.locator("#finalize-cause")).to_have_text("Finalize needs every check: Description is empty; "
-                                                            "No repository on the item or an ancestor; Readiness review: not done yet.")
-    expect(desktop.locator(f"{card} .verdict")).to_have_text("Not ready · 3 checks open")
-    _no_revision_numbers(desktop)
+    for name in ("implement", "validate"):
+        desktop.locator(CHECKLIST).get_by_role("button", name=f"Copy {name} command").click()
+    assert desktop.evaluate("window.copied") == [f"/tm:implement {task}", f"/tm:validate {task}"]
+    assert not REV_NUMBER.search(desktop.inner_text(CHECKLIST))
 
 
-def test_a_blocked_item_names_the_item_to_act_on(chromium, rw, desktop, tmp_path):
+@pytest.mark.parametrize("viewport", ["desktop", "narrow", "mobile"])
+def test_finalize_shows_when_each_step_is_complete(rw, request, tmp_path, viewport):
+    page = request.getfixturevalue(viewport)
+    visit(page, rw, "/?view=drafts&item=TM-13")
+    expect(page.locator(CHECKLIST)).to_be_visible()
+    expect(page.locator("#preview button:disabled, #preview button[aria-disabled=true]")).to_have_count(0)
+    _complete_draft(tmp_path)
+    visit(page, rw, "/?view=drafts&item=TM-13")
+    expect(_last(page)).to_have_text("Finalize")
+    expect(row(page, "TM-13")).to_have_count(1)
+    expect(page.locator("#preview .props [data-state]")).to_have_text("Draft")
+    drafts = page.locator('button[data-view="drafts"] .n-count')
+    before = int(drafts.inner_text())
+    _last(page).click()
+    expect(page.locator("#toasts")).to_contain_text("TM-13 finalized")
+    eventually(lambda: rw.api("/api/show/TM-13")["frontmatter"]["draft"] is False)
+    expect(page.locator("#preview .props [data-state]")).to_have_text("Ready")
+    expect(_last(page)).to_have_text("Start")
+    expect(row(page, "TM-13")).to_have_count(0)  # the Draft view no longer holds it
+    expect(drafts).to_have_text(str(before - 1))
+    expect(page.locator("#detail-title")).to_be_focused()
+
+
+def test_a_refused_last_step_shows_the_reason_and_the_open_steps(rw, desktop, tmp_path):
+    _complete_draft(tmp_path)
+    visit(desktop, rw, "/?view=drafts&item=TM-13")
+    expect(_last(desktop)).to_be_visible()
+    # Another writer changes the description after the page showed it: the review is out of date.
+    agent = agent_store(tmp_path)
+    lifecycle.update_body(agent, "TM-13", "# Rename the --kind option\n\nThe outcome, changed.\n")
+    _last(desktop).click()
+    alert = desktop.locator(CHECKLIST).get_by_role("alert")
+    expect(alert).to_contain_text("Taskman refused “Finalize”: cannot finalize TM-13")
+    assert _steps(desktop) == ["review"]
+    expect(_step(desktop, "review").locator(".step-note").first).to_have_text(
+        "Out of date: the description changed. Show the entry")
+    expect(desktop.locator(f"{CHECKLIST} [data-last]")).to_have_text("Finalize: 1 step left")
+    expect(_last(desktop)).to_have_count(0)
+    assert rw.api("/api/show/TM-13")["frontmatter"]["draft"] is True
+    # A new review completes the step, and the old reason goes.
+    lifecycle.record(agent, "TM-13", "review", "Codex", "The checklist passes.", "pass")
+    agent.close()
+    expect(_last(desktop)).to_be_visible(timeout=12000)
+    expect(alert).to_have_count(0)
+    # A reason that no step shows, such as a server error, stays beside the button.
+    desktop.route("**/api/finalize", lambda route: route.fulfill(
+        status=400, content_type="application/json", body=json.dumps({"error": "The database is not reachable"})))
+    _last(desktop).click()
+    expect(alert).to_have_text("Taskman refused “Finalize”: The database is not reachable.")
+    expect(_last(desktop)).to_be_visible()
+
+
+def test_a_blocked_item_names_the_item_to_act_on(rw, desktop, tmp_path):
     agent = agent_store(tmp_path)
     draft_parent = lifecycle.create(agent, "Unfinished plan", "feat", None, project="TM").id
     under_draft = lifecycle.create(agent, "Task under a draft", "task", draft_parent).id
-    ready.make_ready(agent, under_draft)
+    ready.finalize(agent, under_draft)
     closed_parent, under_closed = _feature_with_task(agent)
-    first = lifecycle.create(agent, "First step", "task", None, project="TM").id
-    ready.finalize(agent, first)
-    second = lifecycle.create(agent, "Second step", "task", None, project="TM").id
-    ready.finalize(agent, second)
-    lifecycle.set_dependencies(agent, second, [first])
-    # The lifecycle refuses to close a parent with an open sub-item; the test writes the state directly.
+    first, second, third = (lifecycle.create(agent, f"Step {n}", "task", None, project="TM").id for n in range(3))
+    for key in (first, second, third):
+        ready.finalize(agent, key)
+    lifecycle.set_dependencies(agent, third, [first, second])
+    # The lifecycle refuses these closes; the test writes the state directly.
     agent.set_status(closed_parent, "done")
+    agent.set_status(first, "done")
     agent.close()
 
     visit(desktop, rw, f"/?item={under_draft}")
-    how = _gate(desktop, "finalized").locator(".gate-how")
-    expect(how).to_have_text(["A person finalizes the draft when it is ready.", f"Finalize {draft_parent} first."])
-    expect(how.nth(1).locator("a[data-ref]")).to_have_attribute("data-ref", draft_parent)
-
-    visit(desktop, rw, f"/?item={second}")
-    how = _gate(desktop, "dependencies").locator(".gate-how")
-    expect(how).to_have_text(f"Close {first} first.")
-    expect(how.locator("a[data-ref]")).to_have_attribute("data-ref", first)
-
+    expect(_step(desktop, "finalized")).to_have_text(f"Finalize {draft_parent} · Unfinished plan")
+    expect(_step(desktop, "finalized").locator("a")).to_have_attribute("data-ref", draft_parent)
+    visit(desktop, rw, f"/?item={third}")
+    expect(_step(desktop, "dependency").first).to_have_text(f"Finish {second} · Step 1")
+    expect(desktop.locator(f"{CHECKLIST} summary")).to_have_text("1 of 2 done")
     visit(desktop, rw, f"/?item={under_closed}")
-    how = _gate(desktop, "dependencies").locator(".gate-how")
-    expect(how).to_have_text(f"{closed_parent} is closed. Its sub-items cannot close.")
-    expect(how.locator("a[data-ref]")).to_have_attribute("data-ref", closed_parent)
-    _no_revision_numbers(desktop)
+    expect(_step(desktop, "closed")).to_contain_text("is closed")
+    expect(_step(desktop, "closed").locator("a")).to_have_attribute("data-ref", closed_parent)
 
 
-def test_summary_and_verification_wait_for_the_earlier_close_checks(chromium, rw, desktop, tmp_path):
-    agent = agent_store(tmp_path)
-    feature, task = _feature_with_task(agent)
-    agent.close()
-
-    visit(desktop, rw, f"/?item={feature}")
-    fail = _color(desktop, "--fail")
-    expect(desktop.locator(f"{CLOSE_CARD} .verdict")).to_have_text("Not closable · 3 checks open")
-    expect(_gate(desktop, "children").locator(".gate-how")).to_have_text("Close the open sub-items first.")
-    for check in ("summary", "verification"):
-        gate = _gate(desktop, check)
-        expect(gate).to_have_attribute("data-pending", "true")
-        expect(gate).to_have_attribute("data-ok", "false")
-        assert gate.locator(".gate-status").evaluate("s => getComputedStyle(s).color") != fail
-        assert gate.locator(":scope > .icon").evaluate("s => getComputedStyle(s).color") != fail
-        expect(gate.locator("[data-copy]")).to_have_count(0)
-
-    visit(desktop, rw, f"/?item={task}")
-    expect(desktop.locator(f"{CLOSE_CARD} .verdict")).to_have_text("Not closable · 2 checks open")
-    summary, verification = _gate(desktop, "summary"), _gate(desktop, "verification")
-    expect(summary.locator(".gate-text")).to_have_text("Completion summary: not written yet")
-    expect(verification.locator(".gate-text")).to_have_text("Verification: not recorded yet")
-    for gate in (summary, verification):
-        expect(gate).not_to_have_attribute("data-pending", "true")
-        assert gate.locator(".gate-status").evaluate("s => getComputedStyle(s).color") == fail
-    expect(summary.locator(".gate-how")).to_have_text(f"The agent that finishes the work writes it. Run /tm:implement {task}.")
-    expect(verification.locator(".gate-how")).to_have_text(
-        f"The agent that finishes the work records it. Run /tm:implement {task} or /tm:validate {task}.")
-    revision = rw.api(f"/api/show/{task}")["frontmatter"]["revision"]
-    expect(verification).to_have_attribute("title", f"Current revision: {revision}")
-    _copied(desktop)
-    for button in desktop.locator(f"{CLOSE_CARD} [data-copy]").all():
-        button.click()
-    assert desktop.evaluate("window.copied") == [f"/tm:implement {task}", f"/tm:implement {task}", f"/tm:validate {task}"]
-    _no_revision_numbers(desktop)
+def test_the_checklist_works_with_the_keyboard(rw, desktop):
+    visit(desktop, rw, "/?item=TM-13")
+    region = desktop.get_by_role("region", name="Steps to finalize")
+    expect(region).to_be_visible()
+    # The completed steps open with the keyboard, and stay open when the page shows new data.
+    summary = region.locator("summary")
+    summary.focus()
+    desktop.keyboard.press("Enter")
+    expect(region.get_by_text("Title present")).to_be_visible()
+    rw.api("/api/repositories", {"id": "TM-13", "repositories": ["github.com/vkroz/taskman"]})
+    expect(summary).to_have_text("2 of 4 done", timeout=12000)
+    expect(summary).to_be_focused()
+    expect(region.get_by_text("Title present")).to_be_visible()
+    region.get_by_role("button", name="Edit description").focus()
+    desktop.keyboard.press("Enter")
+    expect(desktop.locator("#description-field")).to_be_focused()
 
 
-def test_failed_and_out_of_date_evidence_link_to_their_entry(chromium, rw, desktop, tmp_path):
+def test_failed_and_out_of_date_evidence_link_to_their_entry(rw, desktop, tmp_path):
     agent = agent_store(tmp_path)
     _, task = _feature_with_task(agent)
+    lifecycle.move(agent, task, "active")
     lifecycle.record(agent, task, "summary", "Codex", "Wrote the lines.")
     lifecycle.record(agent, task, "verification", "Codex", "pytest: 2 failed.", "fail")
     lifecycle.update_body(agent, task, "# Write the guidance lines\n\nThe changed outcome.\n")
@@ -1443,8 +1508,8 @@ def test_failed_and_out_of_date_evidence_link_to_their_entry(chromium, rw, deskt
     agent.close()
 
     visit(desktop, rw, f"/?item={task}")
-    verification = _gate(desktop, "verification")
-    expect(verification.locator(".gate-text")).to_have_text("Verification: failed · Show the entry")
+    verification = _step(desktop, "verification")
+    expect(verification.locator(".step-note").first).to_have_text("Failed. Show the entry")
     verification.get_by_role("link", name="Show the entry").click()
     focused = desktop.locator(".timeline .entry:focus")
     expect(focused).to_have_attribute("data-kind", "verification")
@@ -1453,28 +1518,36 @@ def test_failed_and_out_of_date_evidence_link_to_their_entry(chromium, rw, deskt
     assert focused.evaluate("e => getComputedStyle(e).outlineColor") == _color(desktop, "--accent")
     expect(focused).to_contain_text("pytest: 3 failed.")
 
-    summary = _gate(desktop, "summary")
-    expect(summary.locator(".gate-text")).to_have_text(
-        "Completion summary: Out of date: the item changed after it was recorded (the description changed). Show the entry")
-    expect(summary.locator(".gate-how")).to_contain_text("/tm:implement")
+    summary = _step(desktop, "summary")
+    expect(summary.locator(".step-note").first).to_have_text("Out of date: the description changed. Show the entry")
     desktop.locator(".tl-filters button").last.click()  # field changes only: a filter that hides the entry
     summary.get_by_role("link", name="Show the entry").click()
     focused = desktop.locator(".timeline .entry:focus")
     expect(focused).to_have_attribute("data-kind", "summary")
     assert focused.evaluate("e => getComputedStyle(e).outlineStyle") == "solid"
     expect(focused).to_contain_text("Wrote the lines.")
-    expect(desktop.locator(f"{CLOSE_CARD} .verdict")).to_have_text("Not closable · 2 checks open")
-    _no_revision_numbers(desktop)
 
 
-def test_a_long_repository_address_stays_inside_the_card_on_a_phone(chromium, rw, mobile, tmp_path):
+@pytest.mark.parametrize("width", [1160, 1440, 390])
+def test_long_names_stay_inside_the_checklist(rw, chromium, tmp_path, width):
     agent = agent_store(tmp_path)
     lifecycle.set_repositories(agent, "TM-13", ["github.com/" + "organization" * 6 + "/repository"])
+    lifecycle.update_body(agent, "TM-13", "# Rename the --kind option\n\nThe outcome.\n")
+    _, task = _feature_with_task(agent)
+    lifecycle.move(agent, task, "active")
     agent.close()
-    visit(mobile, rw, "/?view=drafts&item=TM-13")
-    card = mobile.locator('#preview [data-card="ready"]')
-    expect(card).to_be_visible()
-    assert card.evaluate("c => c.scrollWidth <= c.clientWidth && c.getBoundingClientRect().right <= innerWidth")
+    context, page = _page(chromium, {"viewport": {"width": width, "height": 900}})
+    try:
+        for key in ("TM-13", task):
+            visit(page, rw, f"/?item={key}")
+            card = page.locator(CHECKLIST)
+            expect(card).to_be_visible()
+            for summary in card.locator("summary").all():
+                summary.click()
+            assert card.evaluate("""c => c.scrollWidth <= c.clientWidth && c.getBoundingClientRect().right <= innerWidth
+                && [...c.querySelectorAll('.btn')].every(b => b.getBoundingClientRect().right <= c.getBoundingClientRect().right)""")
+    finally:
+        context.close()
 
 
 @pytest.mark.parametrize("viewport", ["desktop", "mobile"])
@@ -1689,7 +1762,7 @@ def test_status_choices_follow_a_title_save_while_the_status_field_has_focus(rw,
     eventually(lambda: rw.api(f"/api/show/{key}")["frontmatter"]["title"] == "Renamed after the evidence")
     assert any(not gate["ok"] for gate in rw.api(f"/api/show/{key}")["close_gates"])
     expect(done).to_be_disabled()
-    expect(done).to_contain_text("open")
+    expect(done).to_contain_text("left")
     expect(desktop.locator("#status-field")).to_be_focused()
     expect(desktop.locator("#status-field")).to_have_value("backlog")
 
@@ -1978,7 +2051,7 @@ def test_errors_and_recovery(rw, desktop):
     expect(desktop.locator("#status-field")).to_be_disabled()
     # Only the title and the disabled actions stay; gates and timeline no longer describe anything.
     expect(desktop.locator("#detail-title")).to_be_visible()
-    for stale in (".readiness", 'section[aria-label="Timeline"]', 'section[aria-label="Description"]'):
+    for stale in (".checklist", 'section[aria-label="Timeline"]', 'section[aria-label="Description"]'):
         assert desktop.locator(f"#preview {stale}").count() == 0, stale
 
     # Deleting a draft from its menu moves focus to the next row.
@@ -3885,6 +3958,7 @@ def test_the_comment_box_adds_a_comment_in_one_click(rw, desktop):
 
 def test_the_kind_selector_adds_agent_kinds_with_a_result(rw, desktop):
     key = _open_task(rw)
+    rw.api("/api/move", {"id": key, "status": "active"})
     visit(desktop, rw, f"/?item={key}")
     box = comment_box(desktop)
     kind = box.locator("select[name=kind]")
@@ -3897,15 +3971,16 @@ def test_the_kind_selector_adds_agent_kinds_with_a_result(rw, desktop):
     box.locator("textarea").fill("No sample file.")
     desktop.keyboard.press("Control+Enter")
     expect(comment_entry(desktop, "No sample file.").locator(".result")).to_have_text("Blocked")
-    # The next comment starts as a Comment, and the readiness card follows the verification.
+    # The next comment starts as a Comment, and the checklist follows the verification.
     expect(kind).to_have_value("comment")
     expect(box.locator("fieldset.pills")).to_be_hidden()
-    expect(_gate(desktop, "verification").locator(".gate-text")).to_contain_text("Verification: blocked")
+    expect(_step(desktop, "verification").locator(".step-note").first).to_have_text("Blocked. Show the entry")
     assert (_journal(rw, key)[-1]["kind"], _journal(rw, key)[-1]["result"]) == ("verification", "blocked")
 
 
 def test_replies_form_a_thread_under_a_comment_of_any_kind(rw, desktop, tmp_path):
     key = _open_task(rw)
+    rw.api("/api/move", {"id": key, "status": "active"})
     agent = agent_store(tmp_path)
     lifecycle.record(agent, key, "decision", "Codex", "Split the parser.")
     lifecycle.record(agent, key, "verification", "Codex", "2 checks failed.", "fail")
@@ -3967,20 +4042,20 @@ def test_replies_form_a_thread_under_a_comment_of_any_kind(rw, desktop, tmp_path
         expect(detail_key(desktop)).to_have_text(key)
     assert len(_journal(rw, key)) == 6
 
-    # The link of a readiness card reaches an entry that has replies.
+    # The link of the checklist reaches an entry that has replies.
     failed = comment_entry(desktop, "2 checks failed.")
     _reply_button(failed).click()
     desktop.keyboard.type("Which ones?")
     desktop.keyboard.press("Control+Enter")
     expect(comment_entry(desktop, "Which ones?")).to_be_visible()
     timeline_filter(desktop, "History").click()
-    _gate(desktop, "verification").get_by_role("link", name="Show the entry").click()
+    _step(desktop, "verification").get_by_role("link", name="Show the entry").click()
     focused = desktop.locator(".timeline .entry:focus")
     expect(focused).to_have_attribute("data-kind", "verification")
     expect(focused).to_contain_text("2 checks failed.")
 
 
-def test_a_readiness_link_reaches_a_review_that_has_replies(rw, desktop):
+def test_a_checklist_link_reaches_a_review_that_has_replies(rw, desktop):
     key = _open_task(rw, final=False)
     review = _say(rw, key, "The scope is open.", "review", result="fail")
     _say(rw, key, "Which part?", reply_to=review)

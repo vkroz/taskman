@@ -82,7 +82,7 @@ Name the git repository that the work changes. Use its remote address, not a loc
   taskman task finalize TM-42
   ```
 
-In the UI, the card **Definition of ready** shows the checks of a draft. **Finalize** works when all checks pass.
+In the UI, the checklist above **Status** shows the open steps of a draft. Each step has a button that takes you to the field or copies the command for an agent. The button **Finalize** shows when no step is open.
 
 If you change the title or the description after the review, the review is out of date. Review the item again. The specification lists [each change that has this effect](specification.md#revision).
 
@@ -188,7 +188,7 @@ To close an item by hand:
    taskman task done TM-42
    ```
 
-If Taskman refuses, it names each open condition. In the UI, the card **Close readiness** shows the same conditions. Close the children and the dependencies first.
+If Taskman refuses, it names each open condition. Close the children and the dependencies first. In the UI, the checklist above **Status** shows the open steps, and the button **Mark done** when no step is open.
 
 ## Find items
 

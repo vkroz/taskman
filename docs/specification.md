@@ -191,10 +191,18 @@ A project, a search and filters limit each view. The filters are state, type, as
 
 ### Item page
 
-The item page shows the fields, the description, the children, the pull requests, the dependencies and the timeline of comments. It also shows these checks:
+The item page shows the title, the description, the fields, the children, the pull requests, the dependencies and the timeline of comments.
 
-- **Definition of ready**, for a draft. Each condition shows pass or fail. **Finalize** works only when all pass.
-- **Close readiness**, for an open item. Each condition shows pass or fail, and who can correct it.
+An open item has one checklist, above the field **Status**. It shows the steps before the item moves to its next state:
+
+| State | Steps | Last step |
+| --- | --- | --- |
+| Draft | Title, description, repository, passing review | **Finalize** |
+| Blocked | The items to finish or finalize first | None |
+| Ready | None | **Start** |
+| Active | Children done, summary, passing verification | **Mark done** |
+
+Each open step has a button or a link to the place where a person completes it. For a step of an agent, the button copies the command. The completed steps are one line that expands. The button of the last step shows only when no step is open. If all steps of a ready item are already complete, such as for a parent with closed children, the last step is **Mark done**.
 
 A person edits an open item in place: the title, description, status, assignee, labels, repositories and pull requests. Only the CLI changes the type and the dependencies. The status field offers only the moves that the life cycle allows, and gives the reason for each other move.
 
