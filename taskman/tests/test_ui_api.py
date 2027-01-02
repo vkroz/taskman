@@ -292,6 +292,8 @@ def test_comment_edit_and_delete_routes_change_an_own_comment(api, store):
     assert answer["ok"] is True and answer["row"]["id"] == "TM-1"
     entry = store.get("TM-1").metadata["journal"][0]
     assert (entry["text"], entry["edited"]) == ("Better question", True)
+    again = api("/api/comment/edit", {"id": "TM-1", "comment": root, "text": "Better question"})
+    assert again["ok"] is True and again["message"] == f"No change: comment {root} of TM-1 already has this text."
     answer = api("/api/comment/delete", {"id": "TM-1", "comment": root})
     assert answer["ok"] is True and answer["row"]["id"] == "TM-1"
     journal = store.get("TM-1").metadata["journal"]

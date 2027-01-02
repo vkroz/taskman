@@ -319,7 +319,7 @@ An administrator sees, issues and revokes the tokens of all people. `ADMINS` in 
   taskman auth token revoke 7 --any-person
   ```
 
-A token that an administrator issues ends after 90 days. A new person name adds the person.
+A token that an administrator issues ends after 90 days. A new person name adds the person. The name cannot contain ` for ` or start with `for `. If an older token has such a name, the server refuses it: issue a token with another name.
 
 ### Remove a person
 

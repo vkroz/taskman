@@ -82,7 +82,7 @@ ITEMS AND KEYS
   agent. Other kinds do not change. A deleted comment keeps its ID and its
   replies, with an empty text. An edit or a delete writes an activity entry
   with field comment, old value #ID and new value edited or deleted, and
-  changes no revision.
+  changes no revision. An edit with the same text changes nothing.
 
   Each change to a field writes an activity entry with its author and time.
   The author is the --actor value. Without it, the author is the person of

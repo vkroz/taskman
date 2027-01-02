@@ -15,6 +15,7 @@ import pytest
 from taskman import lifecycle
 from taskman.lifecycle import LifecycleError, NoChange
 from taskman.model.ordering import ordered_siblings, reorder_item
+from taskman.storage.accounts import create_token, list_people
 from taskman.storage.schema import upgrade
 from taskman.storage.settings import StorageSettings
 from taskman.storage.sql import connect, transaction
@@ -1279,3 +1280,12 @@ def test_a_closed_item_accepts_no_change(store):
     _closed(store, item)
     with pytest.raises(lifecycle.LifecycleError, match="immutable"):
         lifecycle.change(store, item, add_labels=["ui"])
+
+
+@pytest.mark.parametrize("name", ["Mallory for Vlad", "for Vlad"])
+def test_a_person_name_that_reads_as_another_person_gets_no_token(sql_only, store, name):
+    create_token(store, "Mallory")
+    people = list_people(store)
+    with pytest.raises(StorageError, match="a person name cannot contain"):
+        create_token(store, name)
+    assert list_people(store) == people

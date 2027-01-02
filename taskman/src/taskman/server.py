@@ -37,8 +37,8 @@ from taskman.login import (
     signed_out_page,
 )
 from taskman.storage.accounts import (
-    BROWSER_SESSION, create_token, list_people, list_tokens, person_for_token, revoke_own_token, revoke_token,
-    token_info,
+    BROWSER_SESSION, create_token, list_people, list_tokens, person_for_token, person_name_fault, revoke_own_token,
+    revoke_token, token_info,
 )
 from taskman.storage.sql_store import SqlStore
 from taskman.storage.store import Item, StorageError, item_data
@@ -144,8 +144,9 @@ def new_token(store: SqlStore, person: str, name: Any) -> dict[str, Any]:
 def issue_token(store: SqlStore, person: Any, label: Any) -> dict[str, Any]:
     """A new personal access token of ``person``, from an administrator: valid for 90 days, its fields, its person
     and, one time, its value. A new name adds the person."""
-    if not isinstance(person, str) or not 1 <= len(person.strip()) <= 60:
-        raise _Refused(400, "request", "a person name has 1 to 60 characters")
+    fault = person_name_fault(person.strip() if isinstance(person, str) else "")
+    if fault:
+        raise _Refused(400, "request", fault)
     if label is None:
         label = ""
     if not isinstance(label, str) or len(label.strip()) > 60:
@@ -154,6 +155,12 @@ def issue_token(store: SqlStore, person: Any, label: Any) -> dict[str, Any]:
     token_id, token = create_token(store, person, label, TOKEN_DAYS)
     row = next(row for row in own_tokens(store, person) if row["id"] == token_id)
     return row | {"person": person, "token": token}
+
+
+def _name_refused(person: str) -> str:
+    """The refusal of a token whose person got a name before Taskman checked names."""
+    return (f"Taskman no longer accepts the person name {person!r}: {person_name_fault(person)}. "
+            "Ask an administrator for a token with another name.")
 
 
 def _token_id(value: Any) -> int:
@@ -243,6 +250,8 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             person = person_for_token(store, token) if token else None
             if person is None:
                 raise _Refused(401, "token", "a valid token is required")
+            if person_name_fault(person):
+                raise _Refused(403, "authorization", _name_refused(person))
             return person
 
         def _admin(self) -> str:
@@ -346,7 +355,7 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             """The person and the token of the browser session, or ``None``."""
             token = self._cookies().get(SESSION_COOKIE, "")
             person = person_for_token(store, token) if token else None
-            return (person, token) if person else None
+            return (person, token) if person and not person_name_fault(person) else None
 
         def _session_person(self) -> str:
             session = self._session()
@@ -523,6 +532,8 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
                     self._send_page(401, sign_in_page(next_page, "This token is unknown, expired or revoked."),
                                     referrer="same-origin")
                     return
+                if person_name_fault(person):
+                    raise LoginError(403, _name_refused(person))
                 # The session has a token of its own: Sign out revokes it and leaves the pasted token working.
                 _, session = create_token(store, person, "browser", SESSION_DAYS, BROWSER_SESSION)
                 self._send_page(302, "", next_page, self._cookie(session))

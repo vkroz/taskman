@@ -300,10 +300,10 @@ def ui_post(store: Store, path: str, data: dict) -> tuple[int, dict[str, Any]]:
                     text = data.get('text')
                     if not isinstance(text, str) or not text.strip():
                         raise ValueError('Enter the comment text')
-                    lifecycle.edit_comment(store, item_id, comment_id, text)
+                    result = _unchanged_ok(lambda: lifecycle.edit_comment(store, item_id, comment_id, text))
                 else:
                     lifecycle.delete_comment(store, item_id, comment_id)
-                result = {'ok': True}
+                    result = {'ok': True}
             elif path == '/api/assign':
                 assignee = data.get('assignee') or None
                 if assignee is not None and not isinstance(assignee, str):

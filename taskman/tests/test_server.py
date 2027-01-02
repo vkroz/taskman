@@ -9,8 +9,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from taskman.server import MAX_REQUEST_BYTES
-from taskman.storage.accounts import create_token, list_tokens, revoke_token
+from taskman.lifecycle import author_person
+from taskman.server import MAX_REQUEST_BYTES, author_name
+from taskman.storage.accounts import create_token, list_tokens, person_name_fault, revoke_token
+from taskman.storage.store import StorageError
 
 
 def call(server, method: str, path: str, payload=None, token: str | None = "", raw: bytes | None = None):
@@ -448,6 +450,74 @@ def test_the_owner_edits_a_comment_and_another_person_is_refused(server):
     assert server.store.get(key).metadata["journal"] == journal
 
 
+@pytest.mark.parametrize("name", ["Mallory for Vlad", "for Vlad", " for Vlad", "a for b for c"])
+def test_a_person_name_that_reads_as_another_person_is_refused(admin_server, name):
+    before = _tokens_and_people(admin_server.store)
+    status, answer = call(admin_server, "POST", "/api/v1/admin/tokens", {"person": name}, admin_server.ada)
+    assert status in (400, 403)
+    status, answer = call(admin_server, "POST", "/api/v1/admin/tokens", {"person": name})
+    assert (status, answer["error"]["message"]) == (
+        400, 'a person name cannot contain " for " or start with "for "')
+    with pytest.raises(StorageError, match="a person name cannot contain"):
+        create_token(admin_server.store, name)
+    assert _tokens_and_people(admin_server.store) == before
+
+
+@pytest.mark.parametrize("person", ["Vlad", "Ford", "forVlad", "Mallory forVlad", "Vlad for", "a@for.example"])
+@pytest.mark.parametrize("agent", ["claude", "x for Ada", "for", "a for", "for Ada", "Ada for"])
+def test_the_stored_author_names_exactly_the_person_of_the_token(person, agent):
+    assert person_name_fault(person) is None
+    assert author_person(author_name(person, agent)) == person
+    assert author_person(author_name(person, None)) == person
+
+
+def _rename(server, old: str, new: str) -> None:
+    """Give a person a name that an earlier Taskman accepted."""
+    server.store.conn.execute("UPDATE persons SET name = ? WHERE name = ?", (new, old))
+
+
+@pytest.mark.parametrize("name", ["Mallory for Vlad", "for Vlad"])
+def test_an_earlier_token_of_such_a_person_is_refused_and_changes_no_comment(server, name):
+    key = create(server)
+    own = _discussion(server, key)
+    _, token = create_token(server.store, "Mallory")
+    _rename(server, "Mallory", name)
+    journal = server.store.get(key).metadata["journal"]
+    for operation, arguments in (("edit_comment", {"text": "hijacked"}), ("delete_comment", {})):
+        for actor in (None, "x"):
+            status, answer = run(server, operation, {"item_id": key, "comment_id": own, **arguments}, actor=actor,
+                                 token=token)
+            assert status == 403
+            assert f"no longer accepts the person name '{name}'" in answer["error"]["message"]
+            assert "Ask an administrator for a token with another name." in answer["error"]["message"]
+    assert call(server, "GET", "/api/v1/whoami", token=token)[0] == 403
+    assert server.store.get(key).metadata["journal"] == journal
+
+
+def test_the_cli_names_the_cause_for_an_earlier_token_of_such_a_person(remote_env, monkeypatch):
+    from tests.sql_helpers import run as cli
+
+    key = create(remote_env)
+    own = _discussion(remote_env, key)
+    _, token = create_token(remote_env.store, "Mallory")
+    _rename(remote_env, "Mallory", "Mallory for Vlad")
+    monkeypatch.setenv("TASKMAN_TOKEN", token)
+    error = cli("task", "comment", key, "--edit", own, "--body", "hijacked", code=1)
+    assert "no longer accepts the person name 'Mallory for Vlad'" in error
+    assert remote_env.store.get(key).metadata["journal"][0]["text"] == "A question"
+
+
+def test_an_edit_with_the_same_text_changes_nothing(remote_env):
+    from tests.sql_helpers import run as cli
+
+    key = create(remote_env)
+    own = _discussion(remote_env, key)
+    before = remote_env.store.get(key).metadata["journal"], remote_env.store.activity(key)
+    output = cli("task", "comment", key, "--edit", own, "--body", " A question \n")
+    assert output.strip() == f"No change: comment {own} of {key} already has this text."
+    assert (remote_env.store.get(key).metadata["journal"], remote_env.store.activity(key)) == before
+
+
 def test_the_server_refuses_a_comment_change_by_kind_status_and_deletion(server):
     key = create(server)
     run(server, "record", {"item_id": key, "kind": "decision", "actor": "Vlad", "text": "Chose X."})
@@ -496,7 +566,9 @@ def test_the_cli_edits_and_deletes_an_own_comment(remote_env):
     entry = remote_env.store.get(key).metadata["journal"][0]
     assert (entry["text"], entry["deleted"]) == ("", True)
     assert remote_env.store.get(key).metadata["revision"] == revision
-    assert "comment" in cli("task", "show", key, "--history")
+    history = [line for line in cli("task", "show", key, "--history").splitlines() if f"#{comment}" in line]
+    assert ["edited" in line for line in history] == [True, True, False]
+    assert ["deleted" in line for line in history] == [False, False, True]
 
 
 @pytest.mark.parametrize("args, message", [
