@@ -390,6 +390,19 @@ def test_the_admin_page_lists_people_issues_and_revokes(admin):
     assert browser.api("/api/admin/tokens/revoke", {"id": current}) == (200, {"revoked": current, "signed_out": True})
 
 
+def test_a_browser_sign_in_with_a_person_name_of_the_old_form_is_refused(admin):
+    server, browser = admin
+    signed_in = Browser(server)
+    signed_in.sign_in(server.ada)
+    server.store.conn.execute("UPDATE persons SET name = ? WHERE name = ?", ("Ada for Vlad", "Ada"))
+    # A running session ends, and the sign-in page says why the token does not work.
+    assert signed_in.get("/")[0] == 302
+    status, _, body = Browser(server).sign_in(server.ada)
+    assert status == 403 and "no longer accepts the person name" in body
+    status, error = browser.api("/api/admin/tokens/create", {"person": "Ada for Vlad"})
+    assert (status, error["error"]) == (400, 'a person name cannot contain " for " or start with "for "')
+
+
 def test_the_admin_requests_of_a_person_who_is_no_administrator_get_403(admin):
     server, _ = admin
     other = Browser(server)

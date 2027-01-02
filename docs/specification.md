@@ -151,7 +151,7 @@ Only the workspace UI (user interface) deletes items. The CLI has no command for
 
 **Replies.** A reply has the kind `comment` and can answer a comment of any kind. Threads have one level: a reply to a reply joins the same thread.
 
-**Edits and deletion.** Only a comment of the kind `comment` can change, and only while the item is open. Its owner is the person whose token added it. The owner can edit it or delete it, also when an agent wrote it. A deleted comment with replies stays as a placeholder.
+**Edits and deletion.** Only a comment of the kind `comment` can change, and only while the item is open. Its owner is the person whose token added it. The owner can edit it or delete it, also when an agent wrote it. An edit with the same text changes nothing. A deleted comment with replies stays as a placeholder.
 
 **Evidence.** Comments of all other kinds are evidence and never change.
 
@@ -213,6 +213,8 @@ The page also works on a phone. It has a light and a dark theme, and keyboard sh
 | Browser session | A sign-in to the workspace UI | After 30 days, when the person signs out, or when someone revokes it |
 
 Taskman shows the value of a token one time. A revoked token stops at the next request.
+
+**Person names.** Each token stands for one person. The name has 1 to 60 characters. It cannot contain ` for ` or start with `for `, because Taskman writes the author of an agent's change as `AGENT for PERSON`. The server refuses an older token of a person with such a name.
 
 ## Coding tools
 

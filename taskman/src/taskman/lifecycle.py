@@ -355,6 +355,8 @@ def edit_comment(store: Store, item_id: str, comment_id: int, text: str) -> Item
     if not isinstance(text, str) or not text.strip():
         raise LifecycleError("entry must not be empty", usage=True)
     item, metadata, entry = _own_comment(store, item_id, comment_id)
+    if entry["text"] == text.strip():
+        raise NoChange(f"No change: comment {comment_id} of {item_id} already has this text.")
     entry["text"] = text.strip()
     entry["edited"] = True
     return store.save(item_id, metadata, item.body)

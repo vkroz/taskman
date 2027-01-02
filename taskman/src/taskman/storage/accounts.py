@@ -28,6 +28,19 @@ KIND_NAMES = {MACHINE_LOGIN: "machine login", PERSONAL_ACCESS_TOKEN: "personal a
 _TOUCH_AFTER = timedelta(minutes=1)
 
 
+def person_name_fault(name: str) -> str | None:
+    """Why ``name`` cannot name a person, or ``None``.
+
+    Taskman stores the author of an agent's change as ``AGENT for PERSON``. The text after the last ``" for "`` is
+    the person, so a name that holds ``" for "``, or starts with ``"for "``, would read as another person.
+    """
+    if not 1 <= len(name) <= 60:
+        return "a person name has 1 to 60 characters"
+    if " for " in f" {name}":
+        return 'a person name cannot contain " for " or start with "for "'
+    return None
+
+
 def _fingerprint(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -43,8 +56,9 @@ def create_token(store: SqlStore, person: str, label: str = "", days: int | None
     Without ``days`` the token does not expire. The token is returned here only; it cannot be read back later.
     """
     person = person.strip()
-    if not 1 <= len(person) <= 60:
-        raise StorageError("a person name has 1 to 60 characters")
+    fault = person_name_fault(person)
+    if fault:
+        raise StorageError(fault)
     if kind not in KINDS:
         raise StorageError(f"unknown token kind: {kind}")
     if days is not None and days < 1:
