@@ -81,6 +81,8 @@ The slug uses lowercase letters, digits, `-`, `_` and `.`. If a tool or platform
 
 **Worktrees.** Put a worktree outside the repository and outside any tool folder such as `.claude/`, `.codex/` or `.github/`. Use one folder for the worktrees of Claude Code, Codex, Copilot and people, such as a `worktrees` folder beside your checkouts.
 
+When the pull request of a branch is merged into `staging` or `main`, delete its worktree and its local branch. First do the checks in `plugins/tm/references/workflow.md`, "Clean up after the merge". Never delete the branches `staging` and `main`.
+
 **Commits.** Use short, imperative subjects such as `Ship ...`, `Enable ...`, `Remove ...` and `Update ...`. You can append the closed task or feature. Keep each commit to one outcome.
 
 **Pull requests.** State the affected plugin or CLI behavior, link the work item when there is one, and list the verification that you did. Update user-facing documentation when commands or workflows change.

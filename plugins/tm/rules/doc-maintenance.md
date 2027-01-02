@@ -4,15 +4,17 @@ Whenever a work unit (task, feature, epic) closes, the agent reviews upstream do
 
 ## What to check
 
-Check these documents in this dependency order:
+Use the documents that the project has. Find them through its agent instructions, its README and its documentation folder. Projects use different names, and one document can cover more than one subject. Do not create a document only because a subject has none.
 
-1. `docs/vision.md` — does the closed work change product direction or scope? (rare)
-2. `docs/spec.md` — does it add, remove, or change a user-facing capability described here?
-3. `docs/requirements.md` — does it change a formal requirement (R-numbered)?
-4. `docs/architecture.md` — does it add, remove, or change a system component, integration, or technology choice?
-5. Linked spec under `docs/<area>/.../-spec.md` — if the work was scoped to one of these.
+Check the subjects in this order:
 
-A change downstream often requires a matching update upstream — a new architecture component should be reflected in the spec; a removed user flow should be reflected in vision.
+1. Product direction: does the closed work change the direction or the scope? (rare)
+2. User-facing behavior: does it add, remove or change a capability that a document describes?
+3. Requirements: does it change a formal requirement?
+4. Architecture: does it add, remove or change a system component, an integration or a technology choice?
+5. A specification that the work item links: does it still match the result?
+
+A change in one subject often requires an update in an earlier one. A new architecture component can change the described behavior. A removed user flow can change the product direction.
 
 ## When to propose an update
 
@@ -33,4 +35,4 @@ Show the diff: file, before, after. Explain why in one sentence. Wait for user a
 
 ## When no doc update is needed
 
-State that explicitly: *"No doc updates needed — closure does not affect vision, spec, requirements, or architecture."* This is a valid and common outcome. Silence is worse than a deliberate no-op note.
+State that explicitly: *"No doc updates needed — closure does not affect product direction, user-facing behavior, requirements, or architecture."* This is a valid and common outcome. Silence is worse than a deliberate no-op note.

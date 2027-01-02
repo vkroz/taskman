@@ -4,6 +4,9 @@ _taskman.lock
 
 .cache/
 
+# Local settings of taskmanctl. They can hold a password.
+.env
+
 # The configuration of a deployment: keep it out of version control.
 deploy/*/*.env
 !deploy/*/example.env
