@@ -71,7 +71,7 @@ When the pull request is merged into the project's shared branch, such as `stagi
 
 1. The pull request is merged, and it contains your last commit. `state` must be `MERGED`, and `git merge-base` must exit with 0.
 2. The worktree holds nothing to keep. Git refuses to remove uncommitted changes, but it deletes ignored files such as `.env` without a warning. Only caches and build output may remain in the list.
-3. No open session, editor, terminal, running server or local setting uses the folder.
+3. No open session, editor, terminal, running server or local setting uses the folder. Git's own file watcher does not count: stop it with `git -C WORKTREE fsmonitor--daemon stop`.
 
 ```sh
 gh pr view BRANCH --json number,state,baseRefName
