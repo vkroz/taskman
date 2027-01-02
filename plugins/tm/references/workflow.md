@@ -64,3 +64,26 @@ Use `--result fail` or `blocked` when appropriate and leave the item open. A pas
 `task done` requires a current summary, a current passing verification, completed dependencies (including inherited ones), and completed descendants. Title, description, type, dependency, repository and child changes, and new decision or progress comments, invalidate earlier completion evidence. Existing authorization to implement and verify includes closing work that meets the criteria; respect any explicit human sign-off requirement.
 
 Closed tasks and their comments are immutable. New changes require a new task referencing the original key. Do not reopen or rewrite completed work. Deployment, commits and pushes require the user's applicable authorization; local completion does not imply them.
+
+## Clean up after the merge
+
+When the pull request is merged into the project's shared branch, such as `staging` or `main`, delete its worktree and its local branch. This is a standard step and needs no separate approval. Delete only what you made for this work, or what the person names. First check that:
+
+1. The pull request is merged, and it contains your last commit. `state` must be `MERGED`, and `git merge-base` must exit with 0.
+2. The worktree holds nothing to keep. Git refuses to remove uncommitted changes, but it deletes ignored files such as `.env` without a warning. Only caches and build output may remain in the list.
+3. No open session, editor, terminal, running server or local setting uses the folder.
+
+```sh
+gh pr view BRANCH --json number,state,baseRefName
+git fetch origin pull/NUMBER/head && git merge-base --is-ancestor BRANCH FETCH_HEAD
+git -C WORKTREE status --short --ignored
+```
+
+Then run these commands from another checkout of the repository:
+
+```sh
+git worktree remove WORKTREE
+git branch -D BRANCH
+```
+
+`git branch -d` refuses a branch that was merged with a squash, so use `-D`, but only after these checks. Never use `git worktree remove --force`. If a check fails, keep both and tell the person why. If you finish before the merge, name the worktree and the branch in your report.
