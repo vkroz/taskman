@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -603,6 +604,100 @@ def test_not_ready_when_the_database_fails(server, monkeypatch):
     monkeypatch.setattr(server.store, "projects", lambda: 1 / 0)
     assert call(server, "GET", "/readyz", token=None)[0] == 503
     assert call(server, "GET", "/healthz", token=None)[0] == 200
+
+
+# ---- the log of a failure -------------------------------------------------
+
+
+@pytest.fixture
+def logging_server(sqlite_db):
+    from tests.conftest import RunningServer
+
+    running = RunningServer(sqlite_db, log=True)
+    yield running
+    running.stop()
+
+
+def raiser(error: Exception):
+    """A function that raises ``error`` for any arguments."""
+    def fail(*args, **kwargs):
+        raise error
+    return fail
+
+
+def test_a_failure_logs_the_request_and_the_traceback(logging_server, monkeypatch, capsys):
+    monkeypatch.setattr(logging_server.store, "items", lambda: 1 / 0)
+    status, answer = call(logging_server, "GET", "/api/v1/items?code=query-text")
+    assert status == 500 and answer == {"error": {"kind": "server", "message": "The Taskman server failed."}}
+    log = capsys.readouterr().err
+    entry = log[:log.index("ZeroDivisionError")]
+    assert entry.startswith("GET /api/v1/items failed with 500: Traceback (most recent call last):\n")
+    assert "in _read" in entry and "1 / 0" in entry and "query-text" not in entry
+
+
+def test_a_failure_logs_no_token_and_no_request_body(logging_server, monkeypatch, capsys):
+    """Also when the messages of the error and of its cause quote them."""
+    quoted = f"Bearer {logging_server.token} Private title"
+
+    def fail(*args, **kwargs):
+        try:
+            raise KeyError(quoted)
+        except KeyError as exc:
+            raise RuntimeError(quoted) from exc
+
+    monkeypatch.setattr(logging_server.store, "create", fail)
+    status, _ = run(logging_server, "create", {"title": "Private title", "item_type": "task", "parent_id": None,
+                                               "project": "TM"})
+    log = capsys.readouterr().err
+    assert status == 500 and "KeyError (message not logged)" in log and "RuntimeError (message not logged)" in log
+    assert logging_server.token not in log and "Private title" not in log and "Bearer" not in log
+
+
+def test_a_database_failure_logs_its_message_without_secrets(logging_server, monkeypatch, capsys):
+    error = sqlite3.OperationalError(
+        f"no answer from postgresql://taskman:p@ss/word@db/taskman for {logging_server.token}\nDETAIL: row data")
+    monkeypatch.setattr(logging_server.store, "items", raiser(error))
+    assert call(logging_server, "GET", "/api/v1/items")[0] == 500
+    log = capsys.readouterr().err
+    assert "\nOperationalError: no answer from postgresql://***db/taskman for ***\n" in log
+    assert logging_server.token not in log and "ss/word" not in log and "row data" not in log
+
+
+def test_an_expected_refusal_logs_only_the_request_line(logging_server, capsys):
+    assert call(logging_server, "GET", "/api/v1/items", token=None)[0] == 401
+    assert call(logging_server, "GET", "/api/v1/nothing")[0] == 404
+    assert run(logging_server, "create", {"title": "T", "item_type": "bug", "parent_id": None, "project": "TM"})[0] == 422
+    log = capsys.readouterr().err
+    assert len(log.splitlines()) == 3 and "Traceback" not in log and "failed with" not in log
+
+
+def test_not_ready_logs_the_database_error_on_one_line(logging_server, monkeypatch, capsys):
+    monkeypatch.setattr(logging_server.store, "projects", raiser(sqlite3.OperationalError("disk I/O error\nmore")))
+    status, answer = call(logging_server, "GET", "/readyz", token=None)
+    assert status == 503 and answer == {"error": {"kind": "server", "message": "The database is not reachable."}}
+    lines = capsys.readouterr().err.splitlines()
+    assert lines[0] == "GET /readyz failed with 503: OperationalError: disk I/O error"
+    assert len(lines) == 2 and '"GET /readyz HTTP/1.1" 503' in lines[1]
+
+
+def test_a_lost_postgres_database_logs_no_password(logging_server, monkeypatch, capsys):
+    pytest.importorskip("psycopg")
+    from taskman.storage import sql_store
+    from taskman.storage.settings import StorageSettings
+    from taskman.storage.sql import connect
+    from tests.conftest import end_connection
+
+    # Port 1 refuses the connection. The second address is not valid, and psycopg quotes a part of its password.
+    monkeypatch.setattr(sql_store, "RETRY_DELAYS", ())
+    for url in ("postgresql://taskman:hunter2@127.0.0.1:1/taskman", "postgresql://taskman:hunter2/x@127.0.0.1/taskman"):
+        settings = StorageSettings("postgres", postgres={"url": url})
+        monkeypatch.setattr(logging_server.store, "_reopen", lambda: connect(settings)[0])
+        end_connection(logging_server.store)
+        assert call(logging_server, "GET", "/readyz", token=None)[0] == 503
+        assert call(logging_server, "GET", "/api/v1/items")[0] == 500
+        log = capsys.readouterr().err
+        assert log.count("StorageConfigError: Cannot open the Taskman database: ") == 2
+        assert "hunter2" not in log
 
 
 # ---- both SQL dialects ----------------------------------------------------
