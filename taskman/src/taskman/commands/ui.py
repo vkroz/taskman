@@ -14,7 +14,7 @@ from taskman.storage.store import Item, Store, StorageError, key_order
 
 # ---- data preparation ----
 
-VIEWS = ("attention", "active", "ready", "blocked", "drafts", "backlog", "done")
+VIEWS = ("all", "attention", "drafts", "ready", "active", "done", "blocked")
 # Sort names the UI offers, and the row field each one orders by.
 SORTS = {"manual": "priority", "key": "id", "title": "title", "state": "state", "type": "type",
          "assignee": "assignee", "created": "created_at", "updated": "updated_at"}
@@ -80,13 +80,15 @@ def _derive(items: dict[str, Item]) -> dict[str, dict[str, Any]]:
 
 
 def _in_view(view: str, item: Item, signals: dict[str, Any]) -> bool:
+    if view == "all":
+        return True
     if view == "attention":
         return signals["attention"] is not None
     if view == "drafts":
         return signals["state"] == "draft"
     if view in ("ready", "blocked"):
         return signals["state"] == view
-    return item.status == view  # active, backlog, done
+    return item.status == view  # active, done
 
 
 def _snapshot(store: Store) -> tuple[dict[str, Item], list[dict], dict[str, dict[str, Any]]]:

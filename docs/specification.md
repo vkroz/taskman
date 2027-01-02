@@ -161,7 +161,7 @@ Taskman records each field change with the old value, the new value, the author 
 
 ## Command-line interface
 
-`taskman` is the command-line interface (CLI), and `tm` is a second name for it. It makes every change that the workspace UI makes, except deleting items. The advanced filter and the views Attention, Blocked and Drafts exist only in the UI.
+`taskman` is the command-line interface (CLI), and `tm` is a second name for it. It makes every change that the workspace UI makes, except deleting items. The advanced filter and the views All, Attention, Draft and Blocked exist only in the UI.
 
 - **All or nothing.** One command can change more than one field. If Taskman refuses one change, it saves none.
 - **Context for agents.** `taskman task context` prints, as JSON (JavaScript Object Notation), the item with its ancestors, descendants, dependencies, comments and history. It also prints a cursor. With that cursor, the next call prints only what is new.
@@ -177,13 +177,15 @@ The server hosts the workspace UI, a web page for people.
 
 | View | Items that it shows |
 | --- | --- |
+| All | All items, done items included. |
 | Attention | Open items that wait for a person or for the next agent. Each item has one of these reasons: its current verification failed or is blocked, its latest evidence comment is a handoff, or it can close. |
-| Active | Items with the status `active`. This is the default view. |
-| Ready | Items in the backlog that are ready. |
-| Blocked | Finalized open items that are not ready. |
-| Drafts | Drafts. |
-| Backlog | Items with the status `backlog`. |
+| Draft | Drafts. |
+| Ready | Finalized items in the backlog that are ready. |
+| Active | Items with the status `active`. |
 | Done | Closed items, the newest first. |
+| Blocked | Finalized open items that are not ready. |
+
+All opens on the first visit. After that, the browser keeps the last view that the person selected, and opens it for an address that names no view. A link that names a view opens that view and does not change the kept one.
 
 A project, a search and filters limit each view. The filters are state, type, assignee, label and draft. The advanced filter combines conditions on item fields. The address of the page holds the view, the filters and the open item, so a person can share it.
 

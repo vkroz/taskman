@@ -94,7 +94,7 @@ If you change the title or the description after the review, the review is out o
 taskman task edit TM-43 --add-dependency TM-42
 ```
 
-**Position.** In the UI, open the view **Active**, **Backlog** or **Drafts** and sort by **Manual**. Then drag the item among the items with the same parent. In the CLI, run `taskman task edit TM-43 --position 1`.
+**Position.** In the UI, open the view **All**, **Draft** or **Active** and sort by **Manual**. Then drag the item among the items with the same parent. In the CLI, run `taskman task edit TM-43 --position 1`.
 
 ## Work on an item
 
@@ -192,7 +192,7 @@ If Taskman refuses, it names each open condition. In the UI, the card **Close re
 
 ## Find items
 
-**UI.** The sidebar selects a view and a project. The view **Attention** shows the items that wait for you or for the next agent. Search finds text, and a key such as `TM-42` with Enter opens that item. The address of the page keeps the view and the filters, so you can save it or send it. Press `?` to see the keyboard shortcuts.
+**UI.** The sidebar selects a view and a project. The view **All** opens first. After that, Taskman opens the view that you selected last. The view **Attention** shows the items that wait for you or for the next agent. Search finds text, and a key such as `TM-42` with Enter opens that item. The address of the page keeps the view and the filters, so you can save it or send it. Press `?` to see the keyboard shortcuts.
 
 **CLI.** The filters combine:
 

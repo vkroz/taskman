@@ -755,10 +755,6 @@
         background: var(--surface-2);
         color: var(--text-2);
       }
-      .chip-draft {
-        background: transparent;
-        border: 1px dashed var(--border-input);
-      }
       .chip-reason {
         background: transparent;
         border: 1px solid currentColor;
@@ -2421,6 +2417,7 @@
         feat: [["path", { d: "M4.5 2.5h7v11L8 11l-3.5 2.5z" }]],
         task: [["rect", { x: 2.5, y: 2.5, width: 11, height: 11, rx: 2 }], ["path", { d: "M5.5 8l2 2 3-4" }]],
         bugfix: [["rect", { x: 5, y: 4.5, width: 6, height: 9, rx: 3 }], ["path", { d: "M8 8v5.5M5 9H2.5M13.5 9H11M6 4.5 4.5 2.5M10 4.5l1.5-2" }]],
+        "view-all": [["path", { d: "M2.5 4h11M2.5 8h11M2.5 12h11" }]],
         "st-backlog": [C()],
         "st-ready": [C()],
         "st-draft": [C(5.5, { "stroke-dasharray": "2.2 2" })],
@@ -2459,17 +2456,22 @@
       // =====================================================================
       // State
       // =====================================================================
+      // After All and Attention, the views follow the life cycle of an item.
       const VIEWS = [
+        { key: "all", name: "All", icon: "view-all" },
         { key: "attention", name: "Attention", icon: "alert" },
-        { key: "active", name: "Active", icon: "st-active", tone: "st-active" },
+        { key: "drafts", name: "Draft", icon: "st-draft", tone: "st-draft" },
         { key: "ready", name: "Ready", icon: "st-ready", tone: "st-ready" },
-        { key: "blocked", name: "Blocked", icon: "st-blocked", tone: "st-blocked" },
-        { key: "drafts", name: "Drafts", icon: "st-draft", tone: "st-draft" },
-        { key: "backlog", name: "Backlog", icon: "st-backlog", tone: "st-backlog" },
+        { key: "active", name: "Active", icon: "st-active", tone: "st-active" },
         { key: "done", name: "Done", icon: "st-done", tone: "st-done" },
+        { key: "blocked", name: "Blocked", icon: "st-blocked", tone: "st-blocked" },
       ];
-      // The view of an address without `view`, and of an unknown `view`.
-      const DEFAULT_VIEW = "active";
+      const isView = (key) => VIEWS.some((v) => v.key === key);
+      // The view of an address with an unknown `view`, such as the former "backlog", and of the first visit.
+      const DEFAULT_VIEW = "all";
+      // The browser keeps the last view that the person picked, for an address without `view`.
+      const VIEW_KEY = "taskman.view";
+      const rememberView = (view) => local.set(VIEW_KEY, view);
       const FLAT_VIEWS = new Set(["attention", "ready", "blocked", "done"]);
       const SORTS = [["manual", "Manual"], ["key", "Key"], ["title", "Title"], ["state", "State"], ["type", "Type"],
         ["assignee", "Assignee"], ["created", "Created"], ["updated", "Updated"]];
@@ -2601,7 +2603,8 @@
       function readURL() {
         const url = new URL(location.href);
         const p = url.searchParams;
-        S.view = VIEWS.some((v) => v.key === p.get("view")) ? p.get("view") : DEFAULT_VIEW;
+        const view = p.has("view") ? p.get("view") : local.get(VIEW_KEY);
+        S.view = isView(view) ? view : DEFAULT_VIEW;
         S.project = p.get("project") || "";
         S.q = p.get("q") || "";
         S.sort = SORTS.some(([key]) => key === p.get("sort")) ? p.get("sort") : "manual";
@@ -2627,7 +2630,7 @@
       function buildURL() {
         const p = new URLSearchParams();
         if (S.project) p.set("project", S.project);
-        if (S.view !== DEFAULT_VIEW) p.set("view", S.view);
+        p.set("view", S.view); // always, so that a link shows the same view to each person
         if (S.q) p.set("q", S.q);
         for (const facet of FACETS) if (S.facets[facet.key].length) p.set(facet.key, S.facets[facet.key].join(","));
         if (S.adv.length) p.set("adv", JSON.stringify(S.adv));
@@ -2635,8 +2638,7 @@
         if (S.sort !== "manual") p.set("sort", S.sort);
         if (S.desc) p.set("desc", "1");
         if (S.item) p.set("item", S.item);
-        const query = p.toString();
-        return "/" + (query ? "?" + query : "");
+        return "/?" + p;
       }
       /** Filters replace the history entry; opening an item pushes one, so Back closes it. */
       function writeURL(mode = "replace") {
@@ -2804,15 +2806,13 @@
         return h("span", { class: `type-icon type-${type}`, title: TYPE_NAME[type] || type }, icon(type in TYPE_NAME ? type : "task", TYPE_NAME[type] || type));
       }
       function stateLook(row) {
-        if (row.draft && row.state !== "done") return ["st-draft", "Backlog"];
-        if (row.state === "blocked") return ["st-blocked", "Blocked"];
         return [`st-${row.state}`, STATE_NAME[row.state] || cap(row.state)];
       }
       /** State icon plus text; blocked items name their blockers as clickable keys. */
       function StateChip(row) {
         const [tone, name] = stateLook(row);
         const refs = row.state === "blocked" ? row.blockers || [] : [];
-        const label = refs.length ? `${name} · ${refs.join(", ")}` : row.draft ? `${name}, draft` : name;
+        const label = refs.length ? `${name} · ${refs.join(", ")}` : name;
         const chip = h("span", { class: `state ${tone}`, "data-state": row.state, title: label }, icon(tone));
         const text = h("span", { class: "s-text" }, name);
         if (refs.length) {
@@ -2841,7 +2841,6 @@
         if (labels.length > max) chips.push(h("span", { class: "chip chip-label", title: labels.slice(max).join(", ") }, `+${labels.length - max}`));
         return chips;
       }
-      const DraftChip = () => h("span", { class: "chip chip-draft" }, "Draft");
       function Button(label, { kind = "", icon: name, onclick, size = "", title, attrs = {} } = {}) {
         const classes = ["btn", kind, size, label ? "" : "icon-only"].filter(Boolean).join(" ");
         return h("button", { class: classes, type: "button", title, "aria-label": label ? null : title, onclick, ...attrs },
@@ -3326,10 +3325,13 @@
         for (const facet of FACETS) S.facets[facet.key] = [];
         filtersChanged();
       }
-      /** A list change while an item is open shows the changed list; keepItem keeps the item view open. */
-      function filtersChanged({ keepItem = false } = {}) {
+      /**
+       * A list change while an item is open shows the changed list; keepItem keeps the item view open.
+       * apply runs unless the person keeps the item.
+       */
+      function filtersChanged({ keepItem = false, apply = applyFilters } = {}) {
         if (S.item && !keepItem) {
-          leaveItem(applyFilters, () => { // the person keeps the item: undo the change, which the URL does not hold yet
+          leaveItem(apply, () => { // the person keeps the item: undo the change, which the URL does not hold yet
             readURL();
             $("#search").value = S.q;
             syncControls();
@@ -3337,7 +3339,7 @@
           });
           return;
         }
-        applyFilters();
+        apply();
       }
       function applyFilters() {
         writeURL("replace");
@@ -3348,9 +3350,12 @@
       }
       function setView(view) {
         if (ACCOUNT_PAGE) return leaveTokens({ view });
-        if (view === S.view) return;
+        if (view === S.view) return rememberView(view);
         S.view = view;
-        filtersChanged();
+        filtersChanged({ apply: () => {
+          rememberView(view);
+          applyFilters();
+        } });
       }
       function setProject(project) {
         if (ACCOUNT_PAGE) return leaveTokens({ project });
@@ -3533,9 +3538,8 @@
         setText(c.crumb, entry.crumb ? `› ${entry.crumb}` : "");
         setAttr(c.crumb, "title", entry.crumb || null);
         const reason = S.view === "attention" ? row.attention : null;
-        swap(c.chips, JSON.stringify([row.labels, row.draft, reason, row.context]), () => [
+        swap(c.chips, JSON.stringify([row.labels, reason, row.context]), () => [
           ...LabelChips(row.labels || []),
-          row.draft ? DraftChip() : null,
           reason ? h("span", { class: "chip chip-reason", "data-reason": reason, text: REASON[reason] }) : null,
           row.context ? h("span", { class: "ctx", title: "Context: shown because a sub-item matches" },
             icon("context", "Context item")) : null,
@@ -3544,7 +3548,7 @@
         const progress = row.progress && row.progress.total ? row.progress : null;
         setText(c.prog, progress ? `${progress.done}/${progress.total}` : "");
         setAttr(c.prog, "title", progress ? `${progress.done} of ${progress.total} tasks done` : null);
-        swap(c.state, JSON.stringify([row.state, row.draft, row.blockers]), () => [StateChip(row)]);
+        swap(c.state, JSON.stringify([row.state, row.blockers]), () => [StateChip(row)]);
         swap(c.owner, row.assignee || "", () => (row.assignee ? Owner(row.assignee) : []));
         setAttr(c.owner, "title", row.assignee || null);
         setAttr(c.time, "datetime", row.updated_at);
@@ -3600,9 +3604,8 @@
             h("button", { class: "btn", type: "button", "data-clear": "", onclick: clearFilters }, "Clear filters"))];
         }
         const scope = S.project ? S.data.projects.find((p) => p.key === S.project) : null;
-        const total = Object.values(S.data.counts).reduce((sum, n) => sum + n, 0);
-        if (S.project && !total) {
-          return [EmptyState("No work yet", `${S.project} has no work items.`,
+        if (!S.data.counts.all) {
+          return [EmptyState("No work yet", S.project ? `${S.project} has no work items.` : "Taskman has no work items.",
             h("button", { class: "btn primary", type: "button", onclick: () => openCreate({ type: "epic" }) }, icon("plus"), "Create first epic"))];
         }
         if (S.view === "attention") {
@@ -3948,7 +3951,6 @@
         else lead.append(h("h2", { class: "d-title", id: "detail-title", tabindex: "-1", text: fm.title }));
         // Property strip: only values that exist.
         const props = h("div", { class: "props" }, StateChip(row));
-        if (row.draft && open) props.append(DraftChip());
         if (!open && fm.assignee) props.append(h("span", { class: "prop" }, Owner(fm.assignee)));
         if (!open && (fm.labels || []).length) props.append(h("span", { class: "prop" }, LabelChips(fm.labels, 10)));
         if (!open && (fm.repositories || []).length) {
@@ -4685,7 +4687,7 @@
         return section;
       }
       function relItem(item) {
-        const state = { state: item.state, blockers: [], draft: item.state === "draft" };
+        const state = { state: item.state, blockers: [] };
         return h("button", { class: "rel-item", type: "button", "data-ref": item.id, onclick: () => openItem(item.id) },
           item.type ? TypeIcon(item.type) : h("span"),
           h("span", { class: "key", text: item.id }),
@@ -5853,6 +5855,7 @@
       }
       /** A view or project of the sidebar opens the list. */
       function leaveTokens(change) {
+        if (change.view) rememberView(change.view);
         Object.assign(S, change);
         location.assign(buildURL());
       }
@@ -6053,7 +6056,7 @@
         buildToolbar();
         loadCollapsed();
         readURL();
-        if (location.pathname !== "/") history.replaceState({ panel: false }, "", buildURL());
+        writeURL("replace"); // names the view also in an address without one, and drops a /items/KEY path
         syncControls();
         renderTop();
         renderNav();
