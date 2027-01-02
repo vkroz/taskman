@@ -67,7 +67,7 @@ Closed tasks and their comments are immutable. New changes require a new task re
 
 ## Clean up after the merge
 
-When the pull request is merged into the project's shared branch, such as `staging` or `main`, delete its worktree and its local branch. This is a standard step and needs no separate approval. Delete only what you made for this work, or what the person names. First check that:
+Keep the worktree and its local branch after the pull request is merged. Delete them only after the person approves it. A merge is not an approval: the person may still need the folder to check the result. Name the worktree and the branch in your report, and ask if you can delete them. Delete only what the person approved. After the approval, first check that:
 
 1. The worktree is on the branch. The first line of `git status` must name BRANCH. In a worktree without a branch, a later commit can be lost.
 2. The pull request is merged, and it contains your last commit. `state` must be `MERGED`, and `git merge-base` must exit with 0.
@@ -92,4 +92,4 @@ git worktree remove WORKTREE
 git branch -D BRANCH
 ```
 
-`git branch -d` refuses a branch that was merged with a squash, so use `-D`, but only after these checks. Never use `git worktree remove --force`. If a check fails, keep both and tell the person why. If you finish before the merge, name the worktree and the branch in your report.
+`git branch -d` refuses a branch that was merged with a squash, so use `-D`, but only after these checks. Never use `git worktree remove --force`. If a check fails, keep both and tell the person why.
