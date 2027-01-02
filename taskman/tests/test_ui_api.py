@@ -84,14 +84,14 @@ def test_query_returns_projects_view_counts_and_view_rows(seeded):
     assert result["actor"] == "Vlad"
     assert result["projects"] == [{"key": "TM", "name": "TM", "open": 9}, {"key": "RES", "name": "RES", "open": 12},
                                   {"key": "DIV", "name": "DIV", "open": 1}]
-    assert result["counts"] == {"attention": 1, "active": 7, "ready": 5, "blocked": 4, "drafts": 6, "backlog": 15,
-                                "done": 6}
+    assert result["counts"] == {"all": 28, "attention": 1, "drafts": 6, "ready": 5, "active": 7, "done": 6,
+                                "blocked": 4}
+    assert seeded.ids(view="all") == seeded.ids() and len(seeded.ids(view="all")) == 28
     assert seeded.ids(view="attention") == ["RES-4"]
     assert set(seeded.ids(view="ready")) == {"RES-5", "RES-7", "RES-9", "RES-11", "RES-13"}
     assert set(seeded.ids(view="blocked")) == {"TM-8", "TM-9", "TM-10", "TM-11"}
     assert set(seeded.ids(view="drafts")) == {"TM-12", "TM-13", "RES-6", "RES-8", "RES-10", "RES-12"}
     assert len(seeded.ids(view="active")) == 7
-    assert len(seeded.ids(view="backlog")) == 15
     assert set(seeded.ids(view="done")) == {"TM-2", "TM-3", "TM-4", "TM-5", "RES-3", "DIV-2"}
     # Context ancestors come with the matches, flagged.
     rows = seeded.query(view="attention")["rows"]
@@ -126,11 +126,11 @@ def test_query_rows_are_slim_and_carry_derived_signals(seeded):
 
 
 def test_query_project_scope_facets_sort_and_filters(seeded):
-    scoped = seeded.query(project="RES", view="backlog")
+    scoped = seeded.query(project="RES", view="all")
     assert {row["project"] for row in scoped["rows"]} == {"RES"}
-    assert scoped["counts"]["backlog"] == 9 and scoped["counts"]["attention"] == 1
-    assert scoped["facets"]["labels"] == {"bug": 1, "ui": 1}
-    assert scoped["facets"]["state"] == {"draft": 4, "ready": 5}
+    assert scoped["counts"]["all"] == 13 and scoped["counts"]["attention"] == 1
+    assert scoped["facets"]["labels"] == {"aws": 1, "bug": 2, "ui": 1}
+    assert scoped["facets"]["state"] == {"active": 3, "done": 1, "draft": 4, "ready": 5}
     facets = seeded.query(view="active")["facets"]
     assert facets["assignee"] == {"Claude Code": 1, "Vlad": 1}
     assert facets["type"] == {"epic": 3, "feat": 2, "task": 2}
@@ -145,9 +145,9 @@ def test_query_project_scope_facets_sort_and_filters(seeded):
 
 
 def test_responses_are_compact_json(seeded):
-    _, _, text = seeded.raw("/api/query", {"view": "backlog"})
+    _, _, text = seeded.raw("/api/query", {"view": "all"})
     assert '", "' not in text and '": ' not in text
-    assert json.loads(text)["counts"]["backlog"] == 15
+    assert json.loads(text)["counts"]["all"] == 28
 
 
 def test_show_etag_reports_unchanged_until_the_item_changes(seeded):

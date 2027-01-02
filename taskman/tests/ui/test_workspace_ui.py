@@ -297,7 +297,7 @@ def test_density_and_chrome(rw, desktop):
     assert all(box["height"] <= 37 for box in boxes)
     expect(row(desktop, empty).locator(".progress")).to_have_text("")
     # All projects: the first project's group header takes that place, and rows keep their height.
-    visit(desktop, rw, "/?view=backlog")
+    visit(desktop, rw, "/?view=all")
     assert desktop.eval_on_selector(".group-header", "g => g.getBoundingClientRect().top") <= 130
     heights = desktop.eval_on_selector_all("#rows .row", "rows => rows.map(r => r.offsetHeight)")
     assert max(heights) <= 37
@@ -308,13 +308,13 @@ def test_density_and_chrome(rw, desktop):
     visit(desktop, rw, "/?view=done")
     row(desktop, "TM-3").hover()
     assert desktop.eval_on_selector('.row[data-id="TM-3"] .handle', "h => getComputedStyle(h).visibility") == "hidden"
-    visit(desktop, rw, "/?view=backlog")
+    visit(desktop, rw, "/?view=all")
     row(desktop, "RES-5").hover()
     assert desktop.eval_on_selector('.row[data-id="RES-5"] .handle', "h => getComputedStyle(h).visibility") == "visible"
 
     # A narrow list (536px, as beside the old 420px panel at 1180px) keeps its row height.
     desktop.set_viewport_size({"width": 760, "height": 800})
-    visit(desktop, rw, "/?view=backlog")
+    visit(desktop, rw, "/?view=all")
     heights = desktop.eval_on_selector_all("#rows .row", "rows => rows.map(r => r.offsetHeight)")
     assert max(heights) <= 37
     # Only owner avatars stay at this width; the header keeps a labelled icon.
@@ -326,7 +326,7 @@ def test_density_and_chrome(rw, desktop):
 
 
 def test_rows_show_keys_and_signals(ro, desktop):
-    for view in ("attention", "active", "backlog", "done", "blocked"):
+    for view in ("all", "attention", "drafts", "ready", "active", "done", "blocked"):
         visit(desktop, ro, f"/?view={view}")
         pairs = desktop.eval_on_selector_all("#rows .row", "rows => rows.map(r => [r.dataset.id, r.querySelector('.key').textContent])")
         assert pairs and all(key == text for key, text in pairs)
@@ -360,8 +360,11 @@ def test_rows_show_keys_and_signals(ro, desktop):
         document.body.append(p); const c = getComputedStyle(p).backgroundColor; p.remove(); return c; }""")
 
     visit(desktop, ro, "/?view=drafts")
-    chip = row(desktop, "TM-12").locator(".chip-draft")
-    assert chip.evaluate("c => getComputedStyle(c).borderTopStyle") == "dashed"
+    # A draft says so one time, in the State column.
+    draft = row(desktop, "TM-12")
+    expect(draft.locator("[data-state=draft]")).to_have_text("Draft")
+    expect(draft.locator("[data-state=draft]")).to_have_attribute("title", "Draft")
+    assert draft.inner_text().count("Draft") == 1
 
 
 # The boxes of the rendered text, not of the spans: a fixed-width key span can end before the title
@@ -431,8 +434,8 @@ def test_views_and_counts(ro, desktop):
     expect(desktop.locator("#view-title")).to_have_text("Attention")
     expect(desktop.locator("[data-view=done] .n-count")).to_have_text("6")
     counts = [desktop.inner_text(f"[data-view={view}] .n-count")
-              for view in ("attention", "active", "ready", "blocked", "drafts", "backlog", "done")]
-    assert counts == ["1", "7", "5", "4", "6", "15", "6"]
+              for view in ("all", "attention", "drafts", "ready", "active", "done", "blocked")]
+    assert counts == ["28", "1", "6", "5", "7", "6", "4"]
     assert row_ids(desktop) == ["RES-4"]
     assert desktop.locator("#hide-done").count() == 0
 
@@ -484,7 +487,7 @@ def test_projects(rw, desktop):
 
     # A drag onto another project's row is not a drop target and sends nothing.
     seen = queries(desktop)
-    visit(desktop, rw, "/?view=backlog")
+    visit(desktop, rw, "/?view=all")
     before = rw.api("/api/query", {})["rows"]
     roots = {project: [r["id"] for r in before if r["project"] == project and r["parent_id"] is None
                        and r["status"] != "done" and row(desktop, r["id"]).count()] for project in ("TM", "RES")}
@@ -518,7 +521,7 @@ def test_url_state(ro, desktop):
     expect(detail_key(desktop)).to_have_text("TM-7")
     visit(desktop, ro, "/TM-7")
     expect(detail_key(desktop)).to_have_text("TM-7")
-    assert desktop.url.endswith("/?item=TM-7")
+    assert desktop.url.endswith("/?view=all&item=TM-7")
 
     visit(desktop, ro, "/")
     row(desktop, "RES-4").click()
@@ -659,7 +662,7 @@ def test_an_item_opens_centered_in_place_of_the_list(ro, chromium, width):
 def test_esc_and_back_return_to_the_same_list_scroll_and_row(ro, chromium, width):
     context, page = _page(chromium, {"viewport": {"width": width, "height": 400}})
     try:
-        visit(page, ro, "/?view=backlog&type=task")
+        visit(page, ro, "/?view=all&type=task")
         ids = row_ids(page)
         # Esc: the item opened from the keyboard closes to its focused row at the same scroll position.
         row(page, ids[-2]).focus()
@@ -672,7 +675,7 @@ def test_esc_and_back_return_to_the_same_list_scroll_and_row(ro, chromium, width
         expect(page.locator("#preview")).to_be_hidden()
         assert page.evaluate("scrollY") == scroll
         assert page.evaluate("document.activeElement.dataset.id") == ids[-2]
-        assert page.url.endswith("/?view=backlog&type=task")
+        assert page.url.endswith("/?view=all&type=task")
         expect(page.locator("#applied .fchip")).to_have_count(1)
         # Back: the same for an item opened by a click.
         page.evaluate("scrollTo(0, document.documentElement.scrollHeight)")
@@ -683,7 +686,7 @@ def test_esc_and_back_return_to_the_same_list_scroll_and_row(ro, chromium, width
         expect(page.locator("#preview")).to_be_hidden()
         assert page.evaluate("scrollY") == scroll
         assert page.evaluate("document.activeElement.dataset.id") == ids[-1]
-        assert page.url.endswith("/?view=backlog&type=task")
+        assert page.url.endswith("/?view=all&type=task")
         assert row_ids(page) == ids
         # j in the item view moves the focus down the hidden list; Esc shows the focused row in the viewport.
         page.evaluate("scrollTo(0, 0)")
@@ -703,37 +706,134 @@ def test_esc_and_back_return_to_the_same_list_scroll_and_row(ro, chromium, width
         context.close()
 
 
-def test_the_page_opens_on_the_active_view_of_all_projects(ro, desktop):
-    visit(desktop, ro, "/?view=active")
-    active = set(row_ids(desktop))
-    assert {key.split("-")[0] for key in active} >= {"TM", "RES"}
-    # No view in the address: Active, for every project.
+VIEW_NAMES = ["All", "Attention", "Draft", "Ready", "Active", "Done", "Blocked"]
+
+
+@pytest.mark.parametrize("viewport", ["desktop", "mobile"])
+def test_the_menu_shows_all_then_the_stages_of_the_life_cycle(ro, request, viewport):
+    page = request.getfixturevalue(viewport)
+    visit(page, ro, "/")
+    assert page.eval_on_selector_all("#view-nav .n-label", "ns => ns.map(n => n.textContent)") == VIEW_NAMES
+    options = page.eval_on_selector_all("#view-select option", "os => os.map(o => o.textContent)")
+    assert [option.split(" (")[0] for option in options] == VIEW_NAMES
+    shown, hidden = ("#view-nav", "#view-select") if viewport == "desktop" else ("#view-select", "#view-nav")
+    expect(page.locator(shown)).to_be_visible()
+    expect(page.locator(hidden)).to_be_hidden()
+
+
+def test_the_first_visit_opens_all_items_of_each_status(ro, desktop):
     visit(desktop, ro, "/")
-    expect(desktop.locator("#view-title")).to_have_text("Active")
-    expect(desktop.locator("[data-view=active]")).to_have_attribute("aria-current", "true")
-    assert set(row_ids(desktop)) == active
-    # An unknown view: Active.
-    visit(desktop, ro, "/?view=nope")
-    expect(desktop.locator("#view-title")).to_have_text("Active")
-    assert set(row_ids(desktop)) == active
-    # A project and no view: Active of that project.
+    expect(desktop.locator("#view-title")).to_have_text("All")
+    expect(desktop.locator("[data-view=all]")).to_have_attribute("aria-current", "true")
+    expect(desktop).to_have_url(f"{ro.base}/?view=all")
+    rows = ro.api("/api/query", {})["rows"]
+    assert set(row_ids(desktop)) == {r["id"] for r in rows}
+    assert {r["state"] for r in rows} == {"draft", "ready", "active", "blocked", "done"}
+    expect(desktop.locator("[data-view=all] .n-count")).to_have_text(str(len(rows)))
+    # A project: its items only, in the list and in the count.
     visit(desktop, ro, "/?project=TM")
-    expect(desktop.locator("#view-title")).to_have_text("Active")
-    tm = set(row_ids(desktop))
-    assert tm and {key.split("-")[0] for key in tm} == {"TM"}
-    # Attention keeps its address, also after a reload.
-    visit(desktop, ro, "/?view=attention")
-    expect(desktop.locator("#view-title")).to_have_text("Attention")
-    desktop.reload()
-    expect(desktop.locator("#view-title")).to_have_text("Attention")
-    # The sidebar writes view=attention, and leaves the view out for Active.
+    expect(desktop.locator("#view-title")).to_have_text("All")
+    tm = {r["id"] for r in rows if r["project"] == "TM"}
+    assert set(row_ids(desktop)) == tm
+    expect(desktop.locator("[data-view=all] .n-count")).to_have_text(str(len(tm)))
+    # An unknown view, and the former view Backlog of old links.
+    for view in ("nope", "backlog"):
+        visit(desktop, ro, f"/?view={view}")
+        expect(desktop.locator("#view-title")).to_have_text("All")
+        expect(desktop).to_have_url(f"{ro.base}/?view=all")
+
+
+def test_an_address_without_a_view_opens_the_last_picked_view(ro, desktop):
+    title = desktop.locator("#view-title")
     visit(desktop, ro, "/")
-    desktop.click("[data-view=attention]")
-    expect(desktop.locator("#view-title")).to_have_text("Attention")
-    assert "view=attention" in desktop.url
-    desktop.click("[data-view=active]")
-    expect(desktop.locator("#view-title")).to_have_text("Active")
-    assert "view=" not in desktop.url
+    desktop.click("[data-view=ready]")
+    expect(title).to_have_text("Ready")
+    assert "view=ready" in desktop.url
+    # A new tab of the browser, without an address of a view.
+    tab = desktop.context.new_page()
+    visit(tab, ro, "/")
+    expect(tab.locator("#view-title")).to_have_text("Ready")
+    expect(tab).to_have_url(f"{ro.base}/?view=ready")
+    tab.close()
+    # A link names its own view, and does not change the remembered one. A project change is not a pick of a view.
+    visit(desktop, ro, "/?view=done")
+    expect(title).to_have_text("Done")
+    desktop.click("[data-project=TM]")
+    expect(desktop.locator("#scope")).to_have_text("· TM")
+    visit(desktop, ro, "/?view=backlog")
+    expect(title).to_have_text("All")
+    visit(desktop, ro, "/")
+    expect(title).to_have_text("Ready")
+    # A click on the view that a link opened picks it.
+    visit(desktop, ro, "/?view=done")
+    desktop.click("[data-view=done]")
+    visit(desktop, ro, "/")
+    expect(title).to_have_text("Done")
+    # An unknown remembered view, such as one of an older Taskman.
+    desktop.evaluate("localStorage.setItem('taskman.view', 'backlog')")
+    visit(desktop, ro, "/")
+    expect(title).to_have_text("All")
+
+
+def test_the_remembered_view_survives_a_browser_restart(ro, chromium):
+    context, page = _page(chromium, {"viewport": {"width": 1440, "height": 900}})
+    try:
+        visit(page, ro, "/")
+        page.click("[data-view=blocked]")
+        expect(page.locator("#view-title")).to_have_text("Blocked")
+        saved = context.storage_state()
+    finally:
+        context.close()
+    context, page = _page(chromium, {"viewport": {"width": 1440, "height": 900}, "storage_state": saved})
+    try:
+        visit(page, ro, "/")
+        expect(page.locator("#view-title")).to_have_text("Blocked")
+    finally:
+        context.close()
+
+
+def test_a_cancelled_view_change_is_not_remembered(rw, desktop):
+    visit(desktop, rw, "/?view=active&item=RES-5")
+    desktop.route("**/api/edit", lambda route: route.fulfill(
+        status=400, content_type="application/json", body=json.dumps({"error": "The database is not reachable"})))
+    title = desktop.locator("#title-field")
+    title.click()
+    title.fill("Typed while offline")
+    title.blur()
+    expect(title).to_have_attribute("data-unsaved", "")
+    desktop.click("[data-view=done]")
+    desktop.locator("dialog[open]").get_by_role("button", name="Cancel").click()
+    assert desktop.evaluate("localStorage.getItem('taskman.view')") is None
+    desktop.click("[data-view=done]")
+    desktop.locator("dialog[open]").get_by_role("button", name="Discard and show the list").click()
+    expect(desktop.locator("#view-title")).to_have_text("Done")
+    assert desktop.evaluate("localStorage.getItem('taskman.view')") == "done"
+
+
+def test_the_page_works_without_browser_storage(ro, desktop):
+    desktop.add_init_script("""Object.defineProperty(window, 'localStorage',
+        { get() { throw new DOMException('denied', 'SecurityError'); } });""")
+    visit(desktop, ro, "/")
+    expect(desktop.locator("#view-title")).to_have_text("All")
+    desktop.click("[data-view=ready]")
+    expect(desktop.locator("#view-title")).to_have_text("Ready")
+    eventually(lambda: set(row_ids(desktop)) == {"RES-5", "RES-7", "RES-9", "RES-11", "RES-13"})
+    desktop.reload()
+    expect(desktop.locator("#view-title")).to_have_text("Ready")
+    visit(desktop, ro, "/")
+    expect(desktop.locator("#view-title")).to_have_text("All")
+    assert not desktop.errors
+
+
+def test_back_returns_to_the_view_that_the_list_showed(ro, desktop):
+    """The address of the first page names its view, so a later pick does not change what Back shows."""
+    visit(desktop, ro, "/")
+    row(desktop, "TM-7").click()
+    expect(detail_key(desktop)).to_have_text("TM-7")
+    desktop.evaluate("localStorage.setItem('taskman.view', 'done')")  # a pick in another tab
+    desktop.go_back()
+    expect(desktop.locator("#preview")).to_be_hidden()
+    expect(desktop.locator("#view-title")).to_have_text("All")
 
 
 def test_a_view_project_search_or_scope_change_closes_the_item_view(ro, desktop):
@@ -745,9 +845,9 @@ def test_a_view_project_search_or_scope_change_closes_the_item_view(ro, desktop)
     # A sidebar view.
     visit(desktop, ro, "/?view=active&item=TM-6")
     expect(detail_key(desktop)).to_have_text("TM-6")
-    desktop.click("[data-view=backlog]")
+    desktop.click("[data-view=all]")
     list_shows()
-    expect(desktop.locator("#view-title")).to_have_text("Backlog")
+    expect(desktop.locator("#view-title")).to_have_text("All")
     # The project in the breadcrumb.
     visit(desktop, ro, "/?view=active&item=TM-6")
     desktop.locator("#preview .crumbs").get_by_role("button", name="TM", exact=True).click()
@@ -789,13 +889,12 @@ def test_a_view_project_search_or_scope_change_closes_the_item_view(ro, desktop)
     # Cancel keeps the text and the item, and undoes the view change.
     expect(title).to_have_text("Typed while offline")
     expect(desktop.locator("#view-title")).to_have_text("Active")
-    # Active is the default view: the address leaves it out.
-    assert "view=" not in desktop.url and "item=RES-5" in desktop.url
-    desktop.click("[data-view=backlog]")
+    assert "view=active" in desktop.url and "item=RES-5" in desktop.url
+    desktop.click("[data-view=all]")
     dialog.get_by_role("button", name="Discard and show the list").click()
     list_shows()
-    expect(desktop.locator("#view-title")).to_have_text("Backlog")
-    assert "view=backlog" in desktop.url
+    expect(desktop.locator("#view-title")).to_have_text("All")
+    assert "view=all" in desktop.url
 
 
 ITEM_WIDTHS = [1440, 800, 375]
@@ -1181,15 +1280,15 @@ def test_a_draft_shows_its_readiness_checks_and_finalizes_when_they_pass(chromiu
     expect(page.locator('#preview [data-card="ready"] .verdict')).to_have_text("Ready to finalize")
     expect(page.locator("#finalize")).to_be_enabled()
     expect(row(page, "TM-13")).to_have_count(1)
-    expect(page.locator("#preview .props .chip-draft")).to_have_count(1)
+    expect(page.locator("#preview .props [data-state]")).to_have_text("Draft")
     drafts = page.locator('button[data-view="drafts"] .n-count')
     before = int(drafts.inner_text())
     page.locator("#finalize").click()
     expect(page.locator("#toasts")).to_contain_text("TM-13 finalized")
     eventually(lambda: rw.api("/api/show/TM-13")["frontmatter"]["draft"] is False)
     expect(page.locator('#preview [data-card="ready"]')).to_have_count(0)
-    expect(page.locator("#preview .props .chip-draft")).to_have_count(0)
-    expect(row(page, "TM-13")).to_have_count(0)  # the Drafts view no longer holds it
+    expect(page.locator("#preview .props [data-state]")).not_to_have_text("Draft")
+    expect(row(page, "TM-13")).to_have_count(0)  # the Draft view no longer holds it
     expect(drafts).to_have_text(str(before - 1))
     expect(page.locator("#detail-title")).to_be_focused()
 
@@ -1782,7 +1881,7 @@ def test_keyboard(ro, desktop):
 
 
 def test_create_and_comment(rw, desktop):
-    visit(desktop, rw, "/?item=TM-6")
+    visit(desktop, rw, "/?view=active&item=TM-6")
     desktop.click("#add-sub-item")
     expect(desktop.locator("dialog[open] input[name=title]")).to_be_focused()
     with desktop.expect_request(lambda r: r.url.endswith("/api/items") and r.method == "POST") as info:
@@ -1798,7 +1897,7 @@ def test_create_and_comment(rw, desktop):
     expect(desktop.locator("#view-title")).to_have_text("Active")
     assert "view=drafts" not in desktop.url
     # An item created while another item is open: the item view closes and the list shows the new row.
-    visit(desktop, rw, "/?item=RES-5")
+    visit(desktop, rw, "/?view=active&item=RES-5")
     expect(detail_key(desktop)).to_have_text("RES-5")
     desktop.click("#new")
     desktop.fill("dialog[open] input[name=title]", "Unrelated probe")
@@ -1810,6 +1909,9 @@ def test_create_and_comment(rw, desktop):
     expect(desktop.locator("#preview")).to_be_hidden()
     expect(row(desktop, other_id)).to_be_visible()
     assert "item=" not in desktop.url
+    # Active does not hold the new draft, so the list shows Draft. The person did not pick that view.
+    assert "view=drafts" in desktop.url
+    assert desktop.evaluate("localStorage.getItem('taskman.view')") is None
 
     desktop.click("#new")
     parent = desktop.locator("dialog[open] select[name=parent]")
@@ -1916,7 +2018,7 @@ def test_offline_indicator_keeps_its_place(ro, desktop):
 
 
 def test_mobile_layout(ro, mobile):
-    visit(mobile, ro, "/?view=backlog")
+    visit(mobile, ro, "/?view=all")
     first = mobile.eval_on_selector("#rows .row", "r => r.getBoundingClientRect().top")
     assert first <= 200
     assert set(mobile.eval_on_selector_all("#rows .row", "rs => rs.map(r => r.offsetHeight)")) == {52}
@@ -1986,7 +2088,7 @@ CONTRAST = """() => {
 def test_theme_and_contrast(ro, chromium, scheme):
     context, page = _page(chromium, DESKTOP, scheme)
     try:
-        for path in ("/?view=active&item=RES-4", "/?view=backlog&item=TM-11", "/?view=done"):
+        for path in ("/?view=active&item=RES-4", "/?view=all&item=TM-11", "/?view=done"):
             visit(page, ro, path)
             page.wait_for_timeout(300)
             result = page.evaluate(CONTRAST)
@@ -2910,7 +3012,7 @@ def _sign_in_with_token(page, server, path):
     page.goto(f"{server.url}{path}")
     page.fill("input[name=token]", server.token)
     page.get_by_role("button", name="Sign in").click()
-    expect(page).to_have_url(f"{server.url}{path}")
+    expect(page).to_have_url(f"{server.url}{'/?view=all' if path == '/' else path}")
 
 
 def _status(server, token: str) -> int:
@@ -2956,7 +3058,7 @@ def test_the_account_menu_shows_the_person_tokens_and_sign_out(chromium, token_s
         expect(page.locator("#view-title")).to_have_text("Tokens")
         expect(page.locator("#tokens-page table")).to_be_visible()
         page.click("#back-to-list")
-        expect(page).to_have_url(f"{token_server.url}/")
+        expect(page).to_have_url(f"{token_server.url}/?view=all")
         account.click()
         page.get_by_role("menu", name="Account").get_by_role("menuitem", name="Tokens").click()
         expect(page).to_have_url(f"{token_server.url}/tokens")
@@ -3610,7 +3712,7 @@ def test_a_refused_project_shows_the_error_under_its_field(chromium, rw, request
 
 
 def test_create_scopes_the_list_to_the_new_project(rw, desktop):
-    visit(desktop, rw, "/?view=backlog")
+    visit(desktop, rw, "/?view=all")
     dialog = open_new_project(desktop)
     dialog.get_by_label("Name", exact=True).fill("Ops tools")
     dialog.get_by_label("Key", exact=True).press("Enter")
@@ -3622,7 +3724,7 @@ def test_create_scopes_the_list_to_the_new_project(rw, desktop):
     expect(last.locator(".n-count")).to_have_text("0")
     expect(last).to_have_attribute("aria-current", "true")
     expect(desktop).to_have_url(re.compile(r"[?&]project=OT(&|$)"))
-    assert "view=backlog" in desktop.url
+    assert "view=all" in desktop.url
     empty = desktop.locator("#empty")
     expect(empty.get_by_role("heading")).to_have_text("No work yet")
     expect(empty.get_by_role("button", name="Create first epic")).to_be_visible()
@@ -3646,7 +3748,7 @@ def test_create_with_a_search_keeps_the_view_and_the_search(chromium, rw, reques
     dialog.get_by_role("button", name="Create project").click()
     expect(page.locator("#toasts")).to_contain_text("Project OT created")
     expect(page).to_have_url(re.compile(r"[?&]project=OT(&|$)"))
-    assert "q=zzz" in page.url and "view=" not in page.url  # the default view, Active, stays
+    assert "q=zzz" in page.url and "view=active" in page.url
     expect(page.locator("#search")).to_have_value("zzz")
     expect(page.locator("#empty").get_by_role("heading")).to_have_text("No matching work")
 
@@ -3657,7 +3759,7 @@ def test_create_from_the_tokens_page_opens_the_list_of_the_project(rw, desktop):
     dialog = open_new_project(desktop)
     dialog.get_by_label("Name", exact=True).fill("Ops tools")
     dialog.get_by_role("button", name="Create project").click()
-    expect(desktop).to_have_url(re.compile(r"/\?project=OT$"))
+    expect(desktop).to_have_url(re.compile(r"/\?project=OT&view=all$"))
     expect(desktop.locator("#toasts")).to_contain_text("Project OT created")
     expect(desktop.locator("#project-nav [data-project=OT]")).to_have_attribute("aria-current", "true")
 
@@ -4092,7 +4194,7 @@ def test_the_comment_box_and_threads_fit_a_phone(rw, mobile):
 def _typed_draft(rw, page, text="Half a comment"):
     """Open a task from the list, so Back closes it, and type in the comment box."""
     key = _open_task(rw)
-    visit(page, rw, "/?view=backlog")
+    visit(page, rw, "/?view=all")
     row(page, key).click()
     expect(detail_key(page)).to_have_text(key)
     comment_box(page).locator("textarea").click()
@@ -4317,7 +4419,7 @@ def test_a_closed_item_shows_its_state_while_the_focus_is_outside_the_comments(r
     _say(rw, key, "My question")
     desktop.clock.install()
     if focus == "row":
-        visit(desktop, rw, "/?view=backlog")
+        visit(desktop, rw, "/?view=all")
         row(desktop, key).click()
     else:
         visit(desktop, rw, f"/?item={key}")
