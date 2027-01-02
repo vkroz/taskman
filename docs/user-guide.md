@@ -13,7 +13,7 @@ Taskman has four types of work: epic, feature, task and bugfix. This guide calls
 
 This is the usual path of one item. The next sections explain each step.
 
-The agent has skills for this work, written here as in Claude Code and Copilot, for example `/tm:review`. In Codex, type `$` and select the skill of the same name.
+The agent has skills for this work, written here as in Claude Code and Copilot, for example `/tm:review`. In Codex, type `$` and select the skill of the same name. In Grok Build, type `/` and select it.
 
 1. In the UI, create an item and describe the outcome.
 2. Open the item and select **Copy link**.
@@ -225,7 +225,7 @@ taskman auth login
 taskman auth status
 ```
 
-`taskman auth login` opens the browser, and you sign in with your Google account. `taskman auth status` must print `Logged in to https://taskman.example.com as` and your name. Then install the plugin with `taskman install claude-code`, `taskman install codex` or `taskman install copilot`.
+`taskman auth login` opens the browser, and you sign in with your Google account. `taskman auth status` must print `Logged in to https://taskman.example.com as` and your name. Then install the plugin with `taskman install` and the name of your coding tool, for example `taskman install claude-code`. Without a name, the command lists the tools.
 
 **On a machine without a browser**, or on a server without Google sign-in, use a personal access token:
 
@@ -380,6 +380,8 @@ codex plugin marketplace remove taskman
 copilot plugin marketplace remove taskman --force
 ```
 
+**`taskman install grok-build` does not replace a folder.** The folder `~/.cursor/plugins/local/tm` did not come from this command. Move it away, then run the command again.
+
 #### Login
 
 **No Taskman server is set.** For a local server, run `taskmanctl init`. For a shared server, [log in to it](#log-in-to-a-shared-server).
@@ -408,7 +410,9 @@ Earlier changes keep the old name.
 
 **An agent uses a command that does not exist.** Its plugin is old. [Update Taskman](#update-taskman).
 
-**A skill shows two times.** Another tool copied the skills into a folder such as `.agents/skills/`. Compare each copy with the [skills of the plugin](../plugins/tm/skills), then delete the copy.
+**A skill shows two times in Grok Build.** It has its own copy of the plugin and also uses the one of Claude Code. Run `taskman install grok-build` to remove the copy.
+
+**A skill shows two times in another tool.** Another tool copied the skills into a folder such as `.agents/skills/`. Compare each copy with the [skills of the plugin](../plugins/tm/skills), then delete the copy.
 
 For problems of the local server itself, see the [operations runbook](operations-runbook.md#local-server).
 
@@ -423,6 +427,7 @@ For problems of the local server itself, see the [operations runbook](operations
    codex plugin marketplace remove taskman
    copilot plugin uninstall tm@taskman
    copilot plugin marketplace remove taskman
+   rm -rf ~/.cursor/plugins/local/tm   # Grok Build
    ```
 
 2. Log out while the server still runs:

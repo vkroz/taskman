@@ -1,0 +1,9 @@
+{
+  "name": "tm",
+  "description": "Taskman tracks tasks for AI agents and clarifies specs so work is unambiguous and executable.",
+  "author": {
+    "name": "Vladimir Kroz"
+  },
+  "repository": "https://github.com/vkroz/taskman",
+  "rules": []
+}

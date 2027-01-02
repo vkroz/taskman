@@ -1,6 +1,6 @@
 # Taskman
 
-Taskman is the flight deck for building software products. It links goals to projects, projects to plans and tasks, and lets people and coding agents fly them together. It works with Claude Code, Codex and GitHub Copilot.
+Taskman is the flight deck for building software products. It links goals to projects, projects to plans and tasks, and lets people and coding agents fly them together. It works with Claude Code, Codex, GitHub Copilot and Grok Build.
 
 Today Taskman covers planning and execution. It solves two problems of work with agents:
 
@@ -21,7 +21,7 @@ You need:
 
 - Git, Python 3.11 or later, and [uv](https://docs.astral.sh/uv/)
 - Docker with Docker Compose, for example Docker Desktop
-- Claude Code, Codex or GitHub Copilot CLI, with its command `claude`, `codex` or `copilot` in the terminal
+- One of these coding tools: Claude Code, Codex or GitHub Copilot CLI, with its command `claude`, `codex` or `copilot` in the terminal, or the Grok Build app (formerly Cursor)
 
 1. Install the command-line tool:
 
@@ -43,7 +43,10 @@ You need:
    taskman install claude-code
    taskman install codex
    taskman install copilot
+   taskman install grok-build
    ```
+
+   Grok Build also uses the plugin of Claude Code. If you have that plugin, the last line installs nothing and says so. The terminal tool `grok` has no install of its own: it uses the plugin of Claude Code.
 
 5. Check the login. The output starts with `Logged in to` and the server address.
 
@@ -64,7 +67,7 @@ You need a git repository with a remote address, for example on GitHub.
 5. When the agent asks to finalize the task, answer yes to approve it.
 6. In Claude Code or Copilot, type `/tm:implement`. In Codex, type `$` and select `implement` from the `tm` plugin. Then type the key of your task, for example `TM-1`, and press Enter. The agent does the work, records the test results and closes the task.
 
-In Copilot, type the full name with `tm:`. The short names `/review` and `/plan` start commands of Copilot itself.
+In Copilot, type the full name with `tm:`. The short names `/review` and `/plan` start commands of Copilot itself. In Grok Build, type `/` and select the skill of the same name.
 
 The browser shows each step while the agent works.
 
