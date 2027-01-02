@@ -21,6 +21,9 @@ import json
 import os
 import re
 import secrets
+import sqlite3
+import sys
+import traceback
 import types
 import typing
 from collections.abc import Callable
@@ -41,7 +44,7 @@ from taskman.storage.accounts import (
     revoke_token, token_info,
 )
 from taskman.storage.sql_store import SqlStore
-from taskman.storage.store import Item, StorageError, item_data
+from taskman.storage.store import Item, StorageConfigError, StorageError, item_data
 
 API = "/api/v1"
 MAX_REQUEST_BYTES = 1024 * 1024
@@ -65,6 +68,9 @@ LOGIN_SECONDS = int(LOGIN_TIME.total_seconds())
 # The workspace page has its script and styles inline, and calls only this server.
 _WORKSPACE_POLICY = ("default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; "
                      "connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+
+# The user and password of an address, and any text as long as a token, a login code or a fingerprint.
+_SECRET = re.compile(r"(?<=://)\S*@|[\w-]{32,}")
 
 OPERATIONS: dict[str, Callable] = {
     operation.__name__: operation
@@ -189,6 +195,35 @@ def authority(scheme: str, netloc: str) -> str:
     return (parts.hostname or "").lower() + (f":{port}" if port and port != default else "")
 
 
+def _database_error(exc: BaseException) -> bool:
+    """Whether the database cannot be used. The message of such an error holds no data of a request."""
+    psycopg = sys.modules.get("psycopg")  # loaded only for a Postgres database
+    return (isinstance(exc, (StorageConfigError, sqlite3.OperationalError))
+            or psycopg is not None and isinstance(exc, psycopg.OperationalError))
+
+
+def _with_message(exc: BaseException) -> str:
+    """The type and the first line of the message, without secrets. Postgres puts row data on the next lines."""
+    line = next(iter(str(exc).splitlines()), "")
+    return f"{type(exc).__name__}: {_SECRET.sub('***', line)}"
+
+
+def _name(exc: BaseException) -> str:
+    """The type of an error, and its message when the database cannot be used.
+
+    Another message can quote the request, for example a token or the text of a task.
+    """
+    return _with_message(exc) if _database_error(exc) else f"{type(exc).__name__} (message not logged)"
+
+
+def _trace(exc: BaseException) -> str:
+    """The traceback of an error and of the errors that caused it."""
+    cause = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
+    before = _trace(cause) + "\nThen this error occurred:\n\n" if cause else ""
+    frames = "".join(traceback.format_tb(exc.__traceback__))
+    return f"{before}Traceback (most recent call last):\n{frames}{_name(exc)}\n"
+
+
 def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None) -> type[BaseHTTPRequestHandler]:
     # The administrators of TASKMAN_ADMINS, in lower case. The server reads them once, at start.
     admins = admin_names()
@@ -216,6 +251,14 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
                 self.requestline = f"{self.command} {url.path} {self.request_version}"
             super().log_request(code, size)
 
+        def _log_failure(self, status: int, cause: str, trace: str = "") -> None:
+            """Write why the server failed. The query is left out: it can hold a login code."""
+            if log:
+                path = quote(urlsplit(self.path).path, safe="/%")
+                # One write, so that entries of other threads do not mix with this one.
+                sys.stderr.write(f"{self.command} {path} failed with {status}: {cause}\n{trace}")
+                sys.stderr.flush()
+
         def _send(self, status: int, data: dict[str, Any]) -> None:
             body = json.dumps(data, default=str, separators=(",", ":")).encode("utf-8")
             self.send_response(status)
@@ -237,7 +280,8 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
                 if exc.usage:
                     error["usage"] = True
                 status, data = exc.status, {"error": error}
-            except Exception:  # noqa: BLE001 - the caller always gets JSON, never a traceback
+            except Exception as exc:  # noqa: BLE001 - the caller always gets JSON, never a traceback
+                self._log_failure(500, _name(exc), _trace(exc))
                 status, data = 500, {"error": {"kind": "server", "message": "The Taskman server failed."}}
             self._send(status, data)
 
@@ -318,7 +362,8 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
                     raise LoginError(404, f"Not found: {path}")
             except LoginError as exc:
                 self._send_page(exc.status, error_page(exc.message))
-            except Exception:  # noqa: BLE001 - the browser gets a page, never a traceback
+            except Exception as exc:  # noqa: BLE001 - the browser gets a page, never a traceback
+                self._log_failure(500, _name(exc), _trace(exc))
                 self._send_page(500, error_page("The Taskman server failed."))
 
         def _exchange(self) -> tuple[int, dict[str, Any]]:
@@ -386,7 +431,8 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
                 status, data = exc.status, {"error": exc.message}
             except UI_ERRORS as exc:
                 status, data = 400, {"error": str(exc)}
-            except Exception:  # noqa: BLE001 - the page always gets JSON, never a traceback
+            except Exception as exc:  # noqa: BLE001 - the page always gets JSON, never a traceback
+                self._log_failure(500, _name(exc), _trace(exc))
                 status, data = 500, {"error": "The Taskman server failed."}
             self._send(status, data)
 
@@ -512,7 +558,8 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
                     self._send_page(200, sign_in_page(next_page), referrer="same-origin")
             except LoginError as exc:
                 self._send_page(exc.status, error_page(exc.message))
-            except Exception:  # noqa: BLE001 - the browser gets a page, never a traceback
+            except Exception as exc:  # noqa: BLE001 - the browser gets a page, never a traceback
+                self._log_failure(500, _name(exc), _trace(exc))
                 self._send_page(500, error_page("The Taskman server failed."))
 
         def _token_sign_in(self) -> None:
@@ -539,7 +586,8 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
                 self._send_page(302, "", next_page, self._cookie(session))
             except LoginError as exc:
                 self._send_page(exc.status, error_page(exc.message))
-            except Exception:  # noqa: BLE001 - the browser gets a page, never a traceback
+            except Exception as exc:  # noqa: BLE001 - the browser gets a page, never a traceback
+                self._log_failure(500, _name(exc), _trace(exc))
                 self._send_page(500, error_page("The Taskman server failed."))
 
         def _sign_out(self) -> None:
@@ -587,7 +635,9 @@ def make_handler(store: SqlStore, log: bool = True, logins: Logins | None = None
             if path == "/readyz":
                 try:
                     store.projects()
-                except Exception:  # noqa: BLE001 - any database failure means not ready
+                except Exception as exc:  # noqa: BLE001 - any database failure means not ready
+                    # One line, because health checks repeat.
+                    self._log_failure(503, _with_message(exc))
                     raise _Refused(503, "server", "The database is not reachable.") from None
                 return 200, {"ok": True}
             if not path.startswith(API + "/"):

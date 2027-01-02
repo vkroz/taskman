@@ -510,3 +510,41 @@ def test_a_server_with_google_takes_no_token_form(login_server):
     browser = Browser(login_server, "https", "taskman.example.com")
     status, headers, _ = browser.sign_in(login_server.token)
     assert status == 404 and "Set-Cookie" not in headers
+
+
+# ---- the log of a failure --------------------------------------------------
+
+
+@pytest.mark.parametrize("method, path, broken", [
+    ("POST", "/api/query", "taskman.server.ui_post"),
+    ("GET", "/auth/callback", "taskman.login.Logins.finish"),
+    ("GET", "/auth/web", "taskman.server.person_for_token"),
+    ("POST", "/auth/web", "taskman.server.person_for_token"),
+])
+def test_a_failure_logs_the_traceback_without_secrets(sqlite_db, google, monkeypatch, capsys, method, path, broken):
+    login = settings("https://taskman.example.com") if path == "/auth/callback" else None
+    running = RunningServer(sqlite_db, login=login, post_form=google.post_form if login else None, log=True)
+    try:
+        browser = Browser(running)
+        browser.cookies["taskman_session"] = running.token
+        hidden = [running.token, "login-code", "body-text"]
+
+        def fail(*args, **kwargs):
+            raise RuntimeError(" ".join(hidden))
+
+        monkeypatch.setattr(broken, fail)
+        if path == "/api/query":
+            status, answer = browser.api(path, {"text": "body-text"})
+            assert answer == {"error": "The Taskman server failed."}
+        else:
+            form = {"token": running.token, "next": "/body-text"}
+            status, _, text = (browser.form(path, form) if method == "POST"
+                               else browser.get(path + "?code=login-code&state=login-code"))
+            assert "The Taskman server failed." in text and "RuntimeError" not in text
+    finally:
+        running.stop()
+    log = capsys.readouterr().err
+    assert status == 500
+    assert f"{method} {path} failed with 500: RuntimeError (message not logged)\nTraceback (most recent call last):\n" in log
+    assert "in fail" in log and "RuntimeError (message not logged)" in log
+    assert not [text for text in hidden if text in log]

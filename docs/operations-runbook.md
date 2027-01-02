@@ -409,7 +409,14 @@ gcloud secrets versions disable <old version> --secret "$SECRET_GOOGLE_CLIENT" -
 
 ### Read the logs
 
-The log of the server is in the Google Cloud console: open Cloud Run, select the service, then **Logs**. It has one line for each request and no token values. It does not give the cause of a status 500 or 503.
+The log of the server is in the Google Cloud console: open Cloud Run, select the service, then **Logs**. It has one line for each request and no token values.
+
+Before the line of a request with status 500 or 503, the log gives the cause:
+
+- **500:** one line with the type of the error, then a traceback, which shows where the server failed. The line has the error message only when the database cannot be used. Other messages can hold private data.
+- **503 from `/readyz`:** one line with the database error.
+
+Search for `failed with` to find these lines.
 
 This command prints the log of the schema upgrade:
 
@@ -436,7 +443,7 @@ These steps are for Google Cloud. For your own computer, see [Local server](#loc
 
 ### `/readyz` gives 503
 
-The server runs, but the database does not answer.
+The server runs, but the database does not answer. [The log](#read-the-logs) gives the database error.
 
 1. In the Google Cloud console, check that the Cloud SQL instance runs.
 2. If it runs, wait 3 minutes. The server connects again by itself, and Cloud Run replaces an instance that stays in this state.
